@@ -66,6 +66,19 @@
   <section id="screen-game" class="screen hud">
     <button id="btn-pause" class="icon-btn" aria-label="Menü">❚❚</button>
     <button id="btn-reload" class="icon-btn reload" aria-label="Nachladen">R</button>
+    <div id="results" class="pause hidden">
+      <div class="panel small results">
+        <h2 class="over">Überrannt</h2>
+        <p class="res-time" id="res-time"></p>
+        <p class="hint" id="res-sub"></p>
+        <ul id="res-list" class="players"></ul>
+        <p class="hint" id="res-hint"></p>
+        <div class="row">
+          <button id="btn-res-menu" class="btn">Menü</button>
+          <button id="btn-again" class="btn primary">Nochmal</button>
+        </div>
+      </div>
+    </div>
     <div id="pause" class="pause hidden">
       <div class="panel small">
         <h2>Pause</h2>

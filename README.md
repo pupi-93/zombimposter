@@ -1,6 +1,11 @@
 # ZOMBIMPOSTER – Prototyp v0.1
 
-Top-down Koop-Zombie-Shooter mit Online-Lobby. Map 1: **Ash Street** – eine dunkle, verlassene Straße nach der Apokalypse.
+Top-down Koop-Zombie-Shooter mit Online-Lobby. Map: **Ash District** – ein dunkles Stadtviertel nach der Apokalypse
+(Hauptstraße, Querstraßen, Häuserblöcke mit Gassen, Park, Supermarkt-Parkplatz).
+
+**Runde:** 5:00 Countdown bis zur Horde. Jede Minute eine neue Welle – mehr, schnellere, zähere Zombies, die
+zunehmend gezielt auf euch zukommen. Welle 3: Renner, Welle 4: Brecher. Bei 0:00 kommt **die Horde**: alle
+Gefallenen kommen ein letztes Mal zurück, danach kein Respawn – wer zuletzt fällt, beendet die Runde (Ergebnis-Screen).
 
 ## Starten
 

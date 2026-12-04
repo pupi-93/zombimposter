@@ -132,6 +132,13 @@ input:focus { box-shadow: inset var(--px) var(--px) 0 #000, inset 0 0 0 calc(var
   }
 }
 @keyframes fade { to { opacity: 0; } }
+h2.over { font-size: 22px; color: var(--blood); text-shadow: 3px 3px 0 #000; text-align: center; }
+.res-time { margin: 0; text-align: center; font: 400 16px/1.3 var(--pix); color: var(--text); }
+.results { gap: 10px; }
+#res-hint:empty { display: none; }
+.results .players li { font-size: 22px; }
+.results .players .state + .state { margin-left: 10px; }
+
 @media (max-height: 500px) {
   .panel { padding: 14px 16px; gap: 10px; }
   .code { font-size: 28px; padding: 10px 0 10px 0.15em; }

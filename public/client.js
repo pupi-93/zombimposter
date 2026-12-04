@@ -73,10 +73,26 @@
     reload() { this.tone(0.15, 500, 300, 0.05, 'square'); setTimeout(() => this.tone(0.2, 900, 1300, 0.04, 'square'), 380); },
     hurt() { this.tone(0.7, 110, 40, 0.25, 'sine'); this.noiseHit(0.4, 500, 0.15); },
     zdie(v) { this.tone(0.4 * v, 160, 50, 0.4, 'sawtooth'); this.noiseHit(0.4 * v, 400, 0.25); },
-    growl(v) {
+    siren() {
+      if (!this.ctx) return;
+      const c = this.ctx, t = c.currentTime;
+      const o = c.createOscillator(); o.type = 'square';
+      o.frequency.setValueAtTime(420, t); o.frequency.linearRampToValueAtTime(760, t + 0.6); o.frequency.linearRampToValueAtTime(420, t + 1.2); o.frequency.linearRampToValueAtTime(760, t + 1.8);
+      const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1400;
+      const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.1); g.gain.setValueAtTime(0.12, t + 1.7); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
+      o.connect(f).connect(g).connect(this.master); o.start(t); o.stop(t + 2.3);
+    },
+    horde() {
+      if (!this.ctx) return;
+      this.siren();
+      for (let i = 0; i < 6; i++) setTimeout(() => this.growl(0.7, 0.5 + Math.random() * 0.8), i * 160);
+      this.tone(0.6, 70, 30, 2.5, 'sawtooth');
+    },
+    growl(v, pitch) {
       if (!this.ctx || v <= 0.02) return;
-      const c = this.ctx, t = c.currentTime, dur = 0.7 + Math.random() * 0.3;
-      const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(75 + Math.random() * 30, t); o.frequency.linearRampToValueAtTime(55, t + dur);
+      pitch = pitch || 1;
+      const c = this.ctx, t = c.currentTime, dur = (0.7 + Math.random() * 0.3) / Math.sqrt(pitch);
+      const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime((75 + Math.random() * 30) * pitch, t); o.frequency.linearRampToValueAtTime(55 * pitch, t + dur);
       const l = c.createOscillator(); l.frequency.value = 11 + Math.random() * 6; const lg = c.createGain(); lg.gain.value = 18; l.connect(lg).connect(o.frequency);
       const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700; f.Q.value = 6;
       const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5 * v, t + 0.08); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -212,14 +228,15 @@
   let particles = [], flashes = [], markers = [];
   let snap = null;
   let shake = 0, hurtFx = 0, gameTime = 0, hintT = 0, reloadStart = 0;
-  let myLastShot = 0;
+  let lastGrowl = 0, banner = null;
   const cam = { x: 0, y: 0 };
 
   function resetWorldState() {
     ents.p.clear(); ents.z.clear();
     bullets = []; particles = []; flashes = []; markers = [];
-    snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0;
-    buildStatic();
+    snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0; banner = null;
+    if (!worldClean.width || worldClean.width !== world.width) buildStatic();
+    else { wctx.globalCompositeOperation = 'copy'; wctx.drawImage(worldClean, 0, 0); wctx.globalCompositeOperation = 'source-over'; }
   }
 
   function applySnapshot(s, myId) {
@@ -233,11 +250,11 @@
       if (p.d) { e.x = p.x; e.y = p.y; }
     }
     for (const id of ents.p.keys()) if (!seenP.has(id)) ents.p.delete(id);
-    for (const z of s.z) {
-      seenZ.add(z.id);
-      let e = ents.z.get(z.id);
-      if (!e) { e = { x: z.x, y: z.y, a: z.a, hitT: 0, atkT: 0, phase: Math.random() * 10 }; ents.z.set(z.id, e); }
-      Object.assign(e, { tx: z.x, ty: z.y, ta: z.a, s: z.s });
+    for (const [id, x, y, a100, st, k] of s.z) { // compact: [id, x, y, angle*100, state, kind]
+      seenZ.add(id);
+      let e = ents.z.get(id);
+      if (!e) { e = { x, y, a: a100 / 100, hitT: 0, atkT: 0, phase: Math.random() * 10 }; ents.z.set(id, e); }
+      e.tx = x; e.ty = y; e.ta = a100 / 100; e.s = st; e.k = k;
     }
     for (const id of ents.z.keys()) if (!seenZ.has(id)) ents.z.delete(id);
     bullets = s.b; bulletsAt = performance.now();
@@ -266,7 +283,7 @@
       }
       case 'zdie':
         blood(ev.x, ev.y, ev.a, 22);
-        stampCorpse(ev.x, ev.y, ev.a);
+        stampCorpse(ev.x, ev.y, ev.a, ev.k);
         Sfx.zdie(vol(ev.x, ev.y));
         if (ev.by === myId) { shake = Math.max(shake, 4); vibrate(15); }
         break;
@@ -274,9 +291,24 @@
         for (let i = 0; i < 6; i++) particles.push({ x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 300, vy: (Math.random() - 0.5) * 300, life: 0.25, max: 0.25, c: '#ffd27a', s: 2, glow: 1 });
         Sfx.spark(vol(ev.x, ev.y));
         break;
-      case 'alert':
+      case 'alert': {
         markers.push({ id: ev.id, t: 0.9 });
-        Sfx.growl(vol(ev.x, ev.y));
+        const now = performance.now(); // don't let a horde turn into white noise
+        if (now - lastGrowl > 180) { lastGrowl = now; Sfx.growl(vol(ev.x, ev.y), ev.k === 2 ? 0.6 : ev.k === 1 ? 1.4 : 1); }
+        break;
+      }
+      case 'wave': {
+        const w = ZSim.WAVES[ev.n] || {};
+        banner = { title: w.title, sub: w.sub, t: 3.5 };
+        Sfx.siren(); vibrate([40, 40, 40]);
+        break;
+      }
+      case 'horde':
+        banner = { title: 'DIE HORDE', sub: 'Alle zurück – kein Respawn mehr. Haltet durch!', t: 4.5, red: 1 };
+        Sfx.horde(); shake = 12; vibrate([120, 60, 120, 60, 300]);
+        break;
+      case 'gameover':
+        showResults(ev, myId);
         break;
       case 'zatk': { const z = ents.z.get(ev.id); if (z) z.atkT = 0.25; break; }
       case 'phurt':
@@ -328,45 +360,99 @@
     const AW = C.W * A, AH = C.H * A;
     world.width = AW; world.height = AH; world.built = true;
     const g = wctx, rnd = ZSim.mulberry32(7);
-    // dirt / alleys
+    const a = (v) => Math.round(v * A);
+    // dirt / back yards
     R(g, 0, 0, AW, AH, '#17161a');
     noise(g, rnd, 0, 0, AW, AH, ['#1d1b1f', '#121115', '#211e20', '#1a1a16'], 0.14);
-    for (let i = 0; i < 60; i++) R(g, rnd() * AW, rnd() * AH, 4 + rnd() * 18, 3 + rnd() * 10, rnd() < 0.5 ? '#141317' : '#1b191c');
-    // sidewalks
-    for (const [y0, y1] of [[252, 300], [500, 548]]) {
-      R(g, 0, y0, AW, y1 - y0, '#2a2a31');
-      noise(g, rnd, 0, y0, AW, y1 - y0, ['#303038', '#24242a', '#2e2d33'], 0.18);
-      for (let x = (y0 > 400 ? 6 : 0); x < AW; x += 12) R(g, x, y0, 1, y1 - y0, '#202026');
-      R(g, 0, y0 + 24, AW, 1, '#202026');
-      for (let i = 0; i < 40; i++) R(g, Math.floor(rnd() * AW / 12) * 12 + 1, y0 + (rnd() < 0.5 ? 1 : 25), 11, 23, rnd() < 0.5 ? '#25252b' : '#2f2f36'); // odd tiles
+    for (let i = 0; i < 260; i++) R(g, rnd() * AW, rnd() * AH, 4 + rnd() * 18, 3 + rnd() * 10, rnd() < 0.5 ? '#141317' : '#1b191c');
+    // zones
+    for (const z of MAP.zones) {
+      const x = a(z.x), y = a(z.y), w = a(z.w), h = a(z.h);
+      if (z.kind === 'park') {
+        R(g, x, y, w, h, '#14200f');
+        noise(g, rnd, x, y, w, h, ['#1a2a13', '#101a0c', '#1f3017', '#16220f', '#253a1b'], 0.35);
+        const cx = x + w / 2, cy = y + h / 2; // gravel paths
+        R(g, cx - 18, y, 36, h, '#2a2620'); R(g, x, cy - 18, w, 36, '#2a2620');
+        noise(g, rnd, cx - 18, y, 36, h, ['#332e27', '#221f1a'], 0.3); noise(g, rnd, x, cy - 18, w, 36, ['#332e27', '#221f1a'], 0.3);
+        pcircle(g, cx, cy, 75, '#2a2620');
+      } else if (z.kind === 'lot') {
+        R(g, x, y, w, h, '#18181c');
+        noise(g, rnd, x, y, w, h, ['#1c1c21', '#141418', '#202026'], 0.22);
+        for (const ry of [a(z.y + 420), a(z.y + 650)]) {
+          for (let lx = a(z.x + 70); lx < x + w - 60; lx += a(110)) for (let i = 0; i < 85; i++) if (rnd() < 0.85) R(g, lx, ry - 2 + i, 1, 1, '#55554f');
+          for (let i = a(z.x + 70); i < x + w - 60; i++) if (rnd() < 0.8) R(g, i, ry + 86, 1, 1, '#55554f');
+        }
+      }
     }
-    // road
-    R(g, 0, 300, AW, 200, '#141418');
-    noise(g, rnd, 0, 300, AW, 200, ['#18181d', '#101013', '#1c1c21', '#16161a'], 0.22);
-    for (let i = 0; i < 50; i++) R(g, rnd() * AW, 300 + rnd() * 196, 6 + rnd() * 30, 3 + rnd() * 12, rnd() < 0.5 ? '#121216' : '#17171c'); // patches
-    // curbs
-    R(g, 0, 298, AW, 2, '#4a4a53'); R(g, 0, 300, AW, 1, '#0b0b0e');
-    R(g, 0, 500, AW, 2, '#4a4a53'); R(g, 0, 499, AW, 1, '#0b0b0e');
-    // worn lane markings
-    for (let x = 0; x < AW; x++) {
-      if (rnd() < 0.82) R(g, x, 397, 1, 1, '#6f5d26');
-      if (rnd() < 0.82) R(g, x, 400, 1, 1, '#6f5d26');
+    // sidewalks (under every road)
+    const SW = MAP.SW;
+    for (const r of MAP.roads) {
+      const x = a(r.o === 'h' ? r.x : r.x - SW), y = a(r.o === 'h' ? r.y - SW : r.y), w = a(r.o === 'h' ? r.w : r.w + SW * 2), h = a(r.o === 'h' ? r.h + SW * 2 : r.h);
+      R(g, x, y, w, h, '#2a2a31');
+      noise(g, rnd, x, y, w, h, ['#303038', '#24242a', '#2e2d33'], 0.18);
+      if (r.o === 'h') { for (let i = x; i < x + w; i += 12) R(g, i, y, 1, h, '#202026'); for (let i = y; i < y + h; i += 12) R(g, x, i, w, 1, '#202026'); }
+      else { for (let i = y; i < y + h; i += 12) R(g, x, i, w, 1, '#202026'); for (let i = x; i < x + w; i += 12) R(g, i, y, 1, h, '#202026'); }
     }
-    for (const ly of [349, 449]) for (let x = (ly > 400 ? 20 : 0); x < AW; x += 60) for (let i = 0; i < 30; i++) if (rnd() < 0.85) R(g, x + i, ly, 1, 2, rnd() < 0.3 ? '#5f5f5b' : '#7b7b76');
-    for (let i = 0; i < 9; i++) for (let x = 0; x < 45; x++) if (rnd() < 0.8) R(g, 1190 + x, 306 + i * 21, 1, 11, rnd() < 0.3 ? '#4f4f4c' : '#6a6a66');
-    // decals
+    // asphalt + curbs + worn markings
+    for (const r of MAP.roads) {
+      const x = a(r.x), y = a(r.y), w = a(r.w), h = a(r.h);
+      R(g, x, y, w, h, '#141418');
+      noise(g, rnd, x, y, w, h, ['#18181d', '#101013', '#1c1c21', '#16161a'], 0.22);
+      for (let i = 0; i < (w * h) / 900; i++) R(g, x + rnd() * w, y + rnd() * h, 6 + rnd() * 30, 3 + rnd() * 12, rnd() < 0.5 ? '#121216' : '#17171c');
+      if (r.o === 'h') {
+        R(g, x, y - 2, w, 2, '#4a4a53'); R(g, x, y, w, 1, '#0b0b0e'); R(g, x, y + h, w, 2, '#4a4a53'); R(g, x, y + h - 1, w, 1, '#0b0b0e');
+        const cy = y + Math.floor(h / 2);
+        for (let i = x; i < x + w; i++) { if (rnd() < 0.82) R(g, i, cy - 2, 1, 1, '#6f5d26'); if (rnd() < 0.82) R(g, i, cy + 1, 1, 1, '#6f5d26'); }
+        if (r.lanes === 4) for (const ly of [y + Math.floor(h / 4), y + Math.floor((3 * h) / 4)]) for (let i = x; i < x + w; i += 60) for (let k = 0; k < 30; k++) if (rnd() < 0.85) R(g, i + k, ly, 1, 2, rnd() < 0.3 ? '#5f5f5b' : '#7b7b76');
+      } else {
+        R(g, x - 2, y, 2, h, '#4a4a53'); R(g, x, y, 1, h, '#0b0b0e'); R(g, x + w, y, 2, h, '#4a4a53'); R(g, x + w - 1, y, 1, h, '#0b0b0e');
+        const cx = x + Math.floor(w / 2);
+        for (let i = y; i < y + h; i++) { if (rnd() < 0.82) R(g, cx - 2, i, 1, 1, '#6f5d26'); if (rnd() < 0.82) R(g, cx + 1, i, 1, 1, '#6f5d26'); }
+      }
+    }
+    // crossings: clean asphalt + zebra stripes on all four sides
+    for (const c of MAP.crossings) {
+      const x = a(c.x), y = a(c.y), w = a(c.w), h = a(c.h);
+      R(g, x, y, w, h, '#141418');
+      noise(g, rnd, x, y, w, h, ['#18181d', '#101013', '#1c1c21'], 0.22);
+      const stripe = (sx, sy, sw, sh) => { for (let i = 0; i < sw; i++) for (let k = 0; k < sh; k++) if (rnd() < 0.8) R(g, sx + i, sy + k, 1, 1, rnd() < 0.3 ? '#4f4f4c' : '#6a6a66'); };
+      for (let i = 4; i < h - 8; i += 14) { stripe(x - 26, y + i, 20, 8); stripe(x + w + 6, y + i, 20, 8); }
+      for (let i = 4; i < w - 8; i += 14) { stripe(x + i, y - 26, 8, 20); stripe(x + i, y + h + 6, 8, 20); }
+    }
     for (const d of MAP.decals) drawDecal(g, d, rnd);
-    // building base grime + shadows
-    for (const s of MAP.solids) if (s.kind !== 'border') R(g, s.x * A + 5, s.y * A + 6, s.w * A, s.h * A, 'rgba(0,0,0,0.5)');
+    for (const s of MAP.solids) if (s.kind !== 'border' && s.kind !== 'tree') R(g, s.x * A + 5, s.y * A + 6, s.w * A, s.h * A, 'rgba(0,0,0,0.5)');
     for (const s of MAP.solids) drawSolid(g, s, rnd);
-    // street lamps (pole on building side, head over the sidewalk)
+    // street lamps: pole points away from the road, head over the sidewalk
     for (const l of MAP.lights) if (l.kind === 'lamp') {
-      const x = Math.round(l.x * A), y = Math.round(l.y * A), up = l.y < 800 ? -1 : 1;
-      pcircle(g, x, y + up * 26, 3, '#0e0e12'); pcircle(g, x, y + up * 26, 2, '#2c2c33');
-      R(g, x - 1, Math.min(y, y + up * 25), 2, 25, '#24242a'); R(g, x - 1, Math.min(y, y + up * 25), 1, 25, '#34343c');
+      const x = a(l.x), y = a(l.y);
+      if (l.post) { pcircle(g, x + 2, y + 3, 4, 'rgba(0,0,0,0.5)'); pcircle(g, x, y, 4, '#0e0e12'); pcircle(g, x, y, 3, '#2c2c33'); }
+      else {
+        const dx = l.dx || 0, dy = l.dy || 0, bx = x + dx * 26, by = y + dy * 26;
+        pcircle(g, bx, by, 3, '#0e0e12'); pcircle(g, bx, by, 2, '#2c2c33');
+        if (dy) { R(g, x - 1, Math.min(y, by), 2, 25, '#24242a'); R(g, x - 1, Math.min(y, by), 1, 25, '#34343c'); }
+        else { R(g, Math.min(x, bx), y - 1, 25, 2, '#24242a'); R(g, Math.min(x, bx), y - 1, 25, 1, '#34343c'); }
+      }
       R(g, x - 3, y - 2, 7, 4, '#0e0e12'); R(g, x - 2, y - 1, 5, 2, l.broken ? '#2a2a30' : '#efe2a8');
       if (l.broken) for (let i = 0; i < 10; i++) R(g, x + (rnd() - 0.5) * 16, y + (rnd() - 0.5) * 16, 1, 1, '#8fa6b8');
     }
+    buildMinimap();
+    worldClean.width = AW; worldClean.height = AH;
+    worldClean.getContext('2d').drawImage(world, 0, 0);
+  }
+  const worldClean = document.createElement('canvas');
+  worldClean.width = 0;
+
+  // minimap: 1 px = 50 world units
+  const mini = document.createElement('canvas');
+  const MM = 1 / 50;
+  function buildMinimap() {
+    mini.width = Math.round(C.W * MM); mini.height = Math.round(C.H * MM);
+    const g = mini.getContext('2d');
+    const m = (v) => Math.round(v * MM);
+    R(g, 0, 0, mini.width, mini.height, '#0d0d12');
+    for (const z of MAP.zones) R(g, m(z.x), m(z.y), m(z.w), m(z.h), z.kind === 'park' ? '#16301a' : '#1d1d24');
+    for (const r of MAP.roads) R(g, m(r.x), m(r.y), Math.max(2, m(r.w)), Math.max(2, m(r.h)), '#3a3a44');
+    for (const s of MAP.solids) if (s.kind === 'building') R(g, m(s.x), m(s.y), Math.max(1, m(s.w)), Math.max(1, m(s.h)), '#22222b');
   }
 
   function drawDecal(g, d, rnd) {
@@ -406,7 +492,32 @@
   function drawSolid(g, s, rnd) {
     const x = Math.round(s.x * A), y = Math.round(s.y * A), w = Math.round(s.w * A), h = Math.round(s.h * A);
     switch (s.kind) {
-      case 'building': drawRoof(g, x, y, w, h, rnd); break;
+      case 'building':
+        drawRoof(g, x, y, w, h, rnd);
+        if (s.store) { // supermarket: faded sign band + loading hatches
+          R(g, x + 3, y + h - 12, w - 6, 9, '#0b0b0e'); R(g, x + 4, y + h - 11, w - 8, 7, '#5a1c1c');
+          for (let i = x + 10; i < x + w - 10; i += 7) if (rnd() < 0.7) R(g, i, y + h - 9, 4, 3, rnd() < 0.3 ? '#3a1212' : '#b8473a');
+        }
+        break;
+      case 'tree': {
+        const cx = x + w / 2, cy = y + h / 2, r = 14 + Math.round(s.s * 5);
+        pcircle(g, cx + 5, cy + 6, r, 'rgba(0,0,0,0.5)');
+        pcircle(g, cx, cy, r + 1, '#08100a'); pcircle(g, cx, cy, r, '#16301a');
+        for (let i = 0; i < r * r * 1.2; i++) { const an = rnd() * 6.283, d = Math.sqrt(rnd()) * (r - 1); R(g, cx + Math.cos(an) * d, cy + Math.sin(an) * d, 1, 1, ['#1f4022', '#122a15', '#2a5229', '#0f2211'][(rnd() * 4) | 0]); }
+        pcircle(g, cx - r / 3, cy - r / 3, Math.round(r / 3), '#25482a');
+        break;
+      }
+      case 'fountain': {
+        const cx = x + w / 2, cy = y + h / 2, r = Math.round(w / 2);
+        pcircle(g, cx, cy, r, '#0b0b0e'); pcircle(g, cx, cy, r - 1, '#4a4a50'); pcircle(g, cx, cy, r - 5, '#0b0b0e'); pcircle(g, cx, cy, r - 6, '#101820');
+        noise(g, rnd, cx - r + 6, cy - r + 6, (r - 6) * 2, (r - 6) * 2, ['#16222c', '#0c1218'], 0.15);
+        pcircle(g, cx, cy, 8, '#0b0b0e'); pcircle(g, cx, cy, 7, '#55555c'); R(g, cx - 3, cy - 3, 3, 2, '#77777e');
+        break;
+      }
+      case 'bench':
+        R(g, x, y, w, h, '#0b0b0e'); R(g, x + 1, y + 1, w - 2, h - 2, '#4a3524');
+        for (let i = y + 2; i < y + h - 1; i += 3) R(g, x + 1, i, w - 2, 1, '#5e4630');
+        break;
       case 'car': case 'bus': {
         const vert = h > w, L = vert ? h : w, T = vert ? w : h;
         g.save();
@@ -493,9 +604,9 @@
   }
 
   function stampBlood(x, y, r) { stampBloodArt(wctx, Math.round(x * A), Math.round(y * A), Math.max(2, Math.round(r * A))); }
-  function stampCorpse(x, y, a) {
-    stampBlood(x, y, 26);
-    const spr = ZSprites.zombie(a + Math.PI, 0, false, 'dead');
+  function stampCorpse(x, y, a, kind) {
+    stampBlood(x, y, kind === 2 ? 40 : 26);
+    const spr = ZSprites.zombie(a + Math.PI, 0, false, 'dead', kind);
     wctx.drawImage(spr, Math.round(x * A) - ZSprites.SIZE / 2, Math.round(y * A) - ZSprites.SIZE / 2);
   }
 
@@ -570,13 +681,45 @@
     $('#pause').classList.add('hidden');
     $('#btn-reload').classList.toggle('hidden', !isTouch);
     $('#btn-end').style.display = s.local ? 'none' : '';
+    hideResults();
     show('screen-game');
   }
   function endSession() {
     if (session) session.leave();
     session = null;
     sticks.L.id = sticks.R.id = null;
+    hideResults();
   }
+
+  // ---------------------------------------------------------- results after being overrun
+  const fmtTime = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+  let resultsTimer = null;
+  function hideResults() { $('#results').classList.add('hidden'); clearInterval(resultsTimer); }
+  function showResults(ev, myId) {
+    const extra = Math.max(0, ev.time - C.ROUND);
+    $('#res-time').textContent = `Überlebt ${fmtTime(ev.time)}`;
+    $('#res-sub').textContent = extra ? `davon ${fmtTime(extra)} gegen die Horde` : 'Die Horde hat euch sofort erwischt.';
+    const stats = ev.stats.slice().sort((a, b) => b.k - a.k);
+    $('#res-list').innerHTML = stats.map((p) => `<li><span class="swatch" style="color:${C.COLORS[p.c]}"></span>${esc(p.n)}${p.id === myId ? ' <span class="crown" style="color:var(--mute)">(du)</span>' : ''}<span class="state ready">☠ ${p.k}</span><span class="state">✝ ${p.d}</span></li>`).join('');
+    const again = $('#btn-again'), hint = $('#res-hint');
+    if (session.local) {
+      again.textContent = 'Nochmal'; again.style.display = ''; hint.textContent = '';
+    } else {
+      const isHost = room && room.host === net.id;
+      again.textContent = 'Zur Lobby'; again.style.display = isHost ? '' : 'none';
+      let left = Math.round(ZLobby.RESULTS_MS / 1000);
+      const tick = () => { hint.textContent = `Zurück zur Lobby in ${left--} s…`; if (left < 0) clearInterval(resultsTimer); };
+      clearInterval(resultsTimer); tick(); resultsTimer = setInterval(tick, 1000);
+    }
+    $('#pause').classList.add('hidden');
+    setTimeout(() => $('#results').classList.remove('hidden'), 1200); // let the last bite land
+    vibrate([200, 100, 400]);
+  }
+  $('#btn-again').addEventListener('click', () => {
+    if (session && session.local) startSession(new LocalSession(playerName()));
+    else net.send({ t: 'end' });
+  });
+  $('#btn-res-menu').addEventListener('click', () => $('#btn-quit').click());
   function togglePause() {
     const p = $('#pause');
     const open = p.classList.contains('hidden');
@@ -878,11 +1021,16 @@
         e.x = lerp(e.x, e.tx, k); e.y = lerp(e.y, e.ty, k); e.a += ZSim.angDiff(e.ta, e.a) * k;
       }
       for (const z of ents.z.values()) { z.x = lerp(z.x, z.tx, k); z.y = lerp(z.y, z.ty, k); z.a += ZSim.angDiff(z.ta, z.a) * k; z.hitT -= dt; z.atkT -= dt; }
-      const meE = ents.p.get(myId), la = meE ? meE.a : 0;
+      let focus = ents.p.get(myId), fx = mp.x, fy = mp.y;
+      if (meData && meData.d && snap.g && snap.g.h) { // out during the horde: spectate a survivor
+        const mate = [...ents.p.values()].find((e) => e.data && !e.data.d);
+        if (mate) { focus = mate; fx = mate.x; fy = mate.y; }
+      }
+      const la = focus ? focus.a : 0;
       const ck = 1 - Math.exp(-dt * 6);
-      cam.x = lerp(cam.x, mp.x + Math.cos(la) * 60, ck); cam.y = lerp(cam.y, mp.y + Math.sin(la) * 60, ck);
+      cam.x = lerp(cam.x, fx + Math.cos(la) * 60, ck); cam.y = lerp(cam.y, fy + Math.sin(la) * 60, ck);
     } else {
-      cam.x = 1600 + Math.sin(t * 0.05) * 1100; cam.y = 800 + Math.sin(t * 0.07) * 120;
+      cam.x = 3000 + Math.sin(t * 0.03) * 2600; cam.y = 1700 + Math.sin(t * 0.05) * 60;
     }
     const viewW = BW / A, viewH = BH / A;
     cam.x = viewW > C.W ? C.W / 2 : clamp(cam.x, viewW / 2 - 30, C.W - viewW / 2 + 30);
@@ -926,19 +1074,19 @@
     }
 
     // entities
-    const SZ = ZSprites.SIZE / 2, shadowSpr = ZSprites.shadow();
+    const SZ = ZSprites.SIZE / 2;
     if (live) {
       const draw = [];
       for (const z of ents.z.values()) draw.push(['z', z]);
       for (const [id, e] of ents.p) if (e.data && !e.data.d) draw.push(['p', e, id]);
       draw.sort((a, b) => a[1].y - b[1].y);
-      for (const [kind, e] of draw) B.drawImage(shadowSpr, ap(e.x) - SZ + 2, ap(e.y) - SZ + 3);
+      for (const [kind, e] of draw) B.drawImage(ZSprites.shadow(kind === 'z' ? e.k : 0), ap(e.x) - SZ + 2, ap(e.y) - SZ + 3);
       for (const [kind, e, id] of draw) {
         const fr = walkFrame(e, e.x, e.y);
         let spr;
         if (kind === 'z') {
           const lunge = e.atkT > 0 ? Math.sin((e.atkT / 0.25) * Math.PI) * 4 : 0;
-          spr = ZSprites.zombie(e.a, fr, e.s === 1, e.hitT > 0 ? 'flash' : '');
+          spr = ZSprites.zombie(e.a, fr, e.s === 1, e.hitT > 0 ? 'flash' : '', e.k);
           B.drawImage(spr, ap(e.x + Math.cos(e.a) * lunge * 2) - SZ, ap(e.y + Math.sin(e.a) * lunge * 2) - SZ);
         } else {
           if (e.data.inv && Math.floor(t * 10) % 2) continue;
@@ -1025,9 +1173,9 @@
     // glowing eyes of hunting zombies
     for (const z of ents.z.values()) {
       if (z.s !== 1) continue;
-      const c = Math.cos(z.a), s = Math.sin(z.a);
+      const c = Math.cos(z.a), s = Math.sin(z.a), sc = ZSprites.scaleOf(z.k);
       for (const k of [-1, 1]) {
-        const u = 3.2, v = -0.5 + 1.2 * k;
+        const u = 3.2 * sc, v = (-0.5 + 1.2 * k) * sc;
         const ex = Math.round(z.x * A + c * u - s * v), ey = Math.round(z.y * A + s * u + c * v);
         B.fillStyle = 'rgba(255,0,0,0.35)'; B.fillRect(ex - 1, ey - 1, 3, 3);
         B.fillStyle = '#ff3a22'; B.fillRect(ex, ey, 1, 1);
@@ -1164,16 +1312,54 @@
       bitmap(SKULL, x0, ay + 10 * U, { '#': '#d9d4c3' });
       pixText(String(me.k), x0 + 10 * U, ay + 10 * U, Math.round(6 * U), '#d9d4c3');
     }
+    // round timer: countdown to the horde, then survival time
+    const small = Math.max(16, Math.round(9 * U));
+    let cy = top;
+    if (snap && snap.g) {
+      if (!snap.g.h) {
+        const left = Math.max(0, Math.ceil(C.ROUND - snap.t));
+        const urgent = left <= 30;
+        if (!urgent || Math.floor(t * 4) % 2) pixText(fmtTime(left), W / 2, cy, Math.round(10 * U), urgent ? '#ff3b3b' : '#e8e6df', 'center');
+        cy += 13 * U;
+        txt(`WELLE ${snap.g.w + 1} · bis zur Horde`, W / 2, cy, small, urgent ? '#ff8a6a' : '#8b8f98', 'center');
+      } else {
+        pixText('HORDE', W / 2, cy, Math.round(10 * U), Math.floor(t * 3) % 2 ? '#ff3b3b' : '#a01818', 'center');
+        cy += 13 * U;
+        txt(`überlebt ${fmtTime(snap.t)}`, W / 2, cy, small, '#e8e6df', 'center');
+      }
+      cy += small + 2;
+      let hunting = 0;
+      for (const z of snap.z) if (z[4] === 1) hunting++;
+      if (hunting && Math.floor(t * 3) % 3) pixText(`${hunting} ${hunting === 1 ? 'JAGT' : 'JAGEN'} DICH`, W / 2, cy, Math.round(6 * U), '#ff3b3b', 'center');
+    }
+    // minimap under the pause button, team list below it
+    const mk = Math.max(1, Math.floor(U * 0.66 * DPR)) / DPR;
+    const mw = mini.width * mk, mh = mini.height * mk, mx = Math.round(W - 12 - mw), my = Math.round(top + 52);
+    ctx.fillStyle = '#000'; ctx.fillRect(mx - 3, my - 3, mw + 6, mh + 6);
+    ctx.globalAlpha = 0.85; ctx.drawImage(mini, mx, my, mw, mh); ctx.globalAlpha = 1;
+    if (snap) for (const p of snap.p) {
+      if (p.d) continue;
+      const px = mx + p.x * MM * mk, py = my + p.y * MM * mk, isMe = p.id === session.myId;
+      if (isMe && Math.floor(t * 3) % 2) { ctx.fillStyle = '#fff'; ctx.fillRect(px - 3, py - 3, 6, 6); }
+      ctx.fillStyle = C.COLORS[p.c]; ctx.fillRect(px - 2, py - 2, 4, 4);
+    }
     if (snap && !session.local) {
-      let y = top + 34 * U;
-      txt(`RAUM ${room ? room.code : ''}`, W - 14, y, Math.max(16, Math.round(9 * U)), '#8b8f98', 'right'); y += Math.max(16, 9 * U);
-      for (const p of snap.p) { txt(`${p.n} ${p.d ? '✝' : p.hp} ☠${p.k}`, W - 14, y, Math.max(16, Math.round(9 * U)), C.COLORS[p.c], 'right'); y += Math.max(16, 9 * U); }
+      let y = my + mh + 8;
+      txt(`RAUM ${room ? room.code : ''}`, W - 14, y, small, '#8b8f98', 'right'); y += small;
+      for (const p of snap.p) { txt(`${p.n} ${p.d ? '✝' : p.hp} ☠${p.k}`, W - 14, y, small, C.COLORS[p.c], 'right'); y += small; }
     }
-    if (snap) {
-      const hunting = snap.z.filter((z) => z.s === 1).length;
-      if (hunting && Math.floor(t * 3) % 3) pixText(`${hunting} ${hunting === 1 ? 'JAGT' : 'JAGEN'} DICH`, W / 2, top, Math.round(6 * U), '#ff3b3b', 'center');
+    // wave banner
+    if (banner) {
+      banner.t -= 1 / 60;
+      if (banner.t <= 0) banner = null;
+      else {
+        ctx.globalAlpha = clamp(banner.t, 0, 1);
+        pixText(banner.title, W / 2, H * 0.3, Math.round(13 * U), banner.red ? '#ff3b3b' : '#9be33a', 'center');
+        txt(banner.sub, W / 2, H * 0.3 + 18 * U, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
+        ctx.globalAlpha = 1;
+      }
     }
-    if (hintT > 0) {
+    if (hintT > 0 && !banner) {
       hintT -= 1 / 60;
       ctx.globalAlpha = clamp(hintT, 0, 1);
       txt(usingTouch ? 'LINKS laufen  ·  RECHTS zielen – weiter ziehen = feuern' : 'WASD laufen · Maus zielen · Klick feuern · R nachladen', W / 2, H * 0.24, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
@@ -1182,7 +1368,7 @@
     }
     if (me && me.d) {
       pixText('GEFRESSEN', W / 2, H / 2 - 14 * U, Math.round(12 * U), '#ff3b3b', 'center');
-      txt(`Respawn in ${Math.max(0, me.rs)}…`, W / 2, H / 2 + 4 * U, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
+      txt(me.rs < 0 ? 'Kein Respawn in der Horde – du schaust zu…' : `Respawn in ${Math.max(0, me.rs)}…`, W / 2, H / 2 + 4 * U, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
     }
   }
 

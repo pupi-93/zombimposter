@@ -9,6 +9,7 @@
 })(typeof self !== 'undefined' ? self : this, function (Sim) {
   'use strict';
   const MAX_PLAYERS = 6;
+  const RESULTS_MS = 12000; // results screen before returning to the lobby
 
   function makeCode(taken) {
     const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -112,13 +113,18 @@
       this.game.step(Sim.C.TICK);
       const msg = { t: 'snap', s: this.game.snapshot() };
       for (const m of this.members.values()) m.send(msg);
+      // overrun → show results for a moment, then everybody goes back to the lobby
+      if (this.game.over && !this.endT) {
+        this.endT = setTimeout(() => { this.endT = null; if (this.state === 'game') { this.stop(); this.broadcast(); this.onChange(); } }, RESULTS_MS);
+      }
     }
 
     stop() {
       if (this.loop) clearInterval(this.loop);
-      this.loop = null; this.game = null; this.state = 'lobby';
+      if (this.endT) clearTimeout(this.endT);
+      this.loop = null; this.endT = null; this.game = null; this.state = 'lobby';
     }
   }
 
-  return { Room, makeCode, MAX_PLAYERS };
+  return { Room, makeCode, MAX_PLAYERS, RESULTS_MS };
 });

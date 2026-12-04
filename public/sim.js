@@ -1,7 +1,7 @@
 /*
  * ZOMBIMPOSTER – shared simulation
- * Runs on the server (authoritative, multiplayer) and in the browser (solo mode
- * + client-side prediction of the own player). No DOM access in here.
+ * Runs on the server (authoritative, multiplayer), in the P2P host's browser and in
+ * solo mode; the client also uses movePlayer() for prediction. No DOM access in here.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -12,10 +12,10 @@
   // ---------------------------------------------------------------- tuning
   const C = {
     TICK: 1 / 30,
-    W: 3200,
-    H: 1600,
+    W: 6000,
+    H: 4000,
     PR: 14, // player radius
-    ZR: 15, // zombie radius
+    ZR: 15, // walker radius
     P_SPEED: 175,
     P_HP: 100,
     RESPAWN: 5,
@@ -26,14 +26,12 @@
     SPREAD: 0.045,
     BULLET_SPEED: 1100,
     BULLET_LIFE: 0.5,
-    Z_COUNT: 9,
-    Z_MAX: 12,
-    Z_RESPAWN: 7,
-    Z_HP: 3,
+    ROUND: 300, // seconds until the horde
+    Z_START: 24,
+    Z_MAX: 110,
     Z_WANDER: 32,
     Z_SEARCH: 80,
     Z_CHASE: 108,
-    Z_DMG: 14,
     Z_ATK_CD: 0.9,
     Z_SIGHT: 300, // sees you in the dark within this range (with line of sight)
     Z_HEAR: 105, // notices you no matter what
@@ -42,6 +40,41 @@
     Z_FORGET: 5,
     COLORS: ['#4fd1ff', '#ffb547', '#c77dff', '#5dff9b', '#ff6b8b', '#f4f1de'],
   };
+
+  // zombie types: walker, runner (wave 3+), brute (wave 4+)
+  const KINDS = [
+    { r: 15, hp: 3, speed: 1, dmg: 14, push: 9 },
+    { r: 13, hp: 2, speed: 1.7, dmg: 9, push: 12 },
+    { r: 21, hp: 12, speed: 0.72, dmg: 30, push: 2 },
+  ];
+
+  const WAVES = [
+    { title: 'WELLE 1', sub: 'Bleib im Licht. Sie hören Schüsse.' },
+    { title: 'WELLE 2', sub: 'Es werden mehr.' },
+    { title: 'WELLE 3', sub: 'Renner gesichtet!' },
+    { title: 'WELLE 4', sub: 'Brecher im Anmarsch.' },
+    { title: 'WELLE 5', sub: 'Die Stadt kippt.' },
+  ];
+
+  // difficulty curve over the round (f: 0 → 1 at the horde)
+  function difficulty(t) {
+    const f = Math.min(1, t / C.ROUND);
+    const horde = t >= C.ROUND;
+    return {
+      f, horde,
+      wave: horde ? 5 : Math.min(4, Math.floor(t / 60)),
+      target: horde ? C.Z_MAX : Math.round(C.Z_START + 50 * Math.pow(f, 1.3)),
+      spawnEvery: horde ? 0.12 : 3 - 2.5 * f,
+      speed: horde ? 1.45 : 1 + 0.35 * f,
+      hpBonus: f > 0.6 ? 1 : 0,
+      dmg: 1 + 0.5 * f,
+      sight: 1 + 0.35 * f,
+      hunt: horde ? 1 : 0.15 + 0.6 * f, // chance a new zombie already hunts a player
+      runner: t >= 120 ? Math.min(0.4, 0.15 + 0.4 * (f - 0.4)) : 0,
+      brute: t >= 180 ? Math.min(0.15, 0.06 + 0.2 * (f - 0.6)) : 0,
+      respawn: C.RESPAWN + 5 * f,
+    };
+  }
 
   // ---------------------------------------------------------------- rng
   function mulberry32(a) {
@@ -54,92 +87,175 @@
   }
 
   // ---------------------------------------------------------------- map
-  // "Ash Street": a dark, abandoned four-lane street, buildings north and south,
-  // dead-end alleys between them, wrecked cars on the road.
+  // "Ash District": a dark neighbourhood – main road (Ash Street), cross streets,
+  // building blocks with back alleys, a park and a supermarket parking lot.
   function buildMap() {
-    const W = C.W, H = C.H;
-    const solids = [];
-    const S = (x, y, w, h, kind, extra) => solids.push(Object.assign({ x, y, w, h, kind }, extra || {}));
+    const W = C.W, H = C.H, SW = 90; // sidewalk width
+    const rnd = mulberry32(4242);
+    const solids = [], lights = [], zones = [], alleys = [];
+    const S = (x, y, w, h, kind, extra) => { const s = Object.assign({ x, y, w, h, kind }, extra || {}); solids.push(s); return s; };
 
-    // world border
-    S(-200, -200, W + 400, 200, 'border');
-    S(-200, H, W + 400, 200, 'border');
-    S(-200, 0, 200, H, 'border');
-    S(W, 0, 200, H, 'border');
+    S(-200, -200, W + 400, 200, 'border'); S(-200, H, W + 400, 200, 'border');
+    S(-200, 0, 200, H, 'border'); S(W, 0, 200, H, 'border');
 
-    // north block (sidewalk starts at y≈510)
-    S(0, 0, 560, 500, 'building');
-    S(700, 0, 420, 470, 'building');
-    S(1260, 0, 560, 505, 'building');
-    S(1960, 0, 380, 480, 'building');
-    S(2480, 0, 720, 500, 'building');
-    // south block (sidewalk ends at y≈1090)
-    S(0, 1100, 420, 500, 'building');
-    S(560, 1090, 600, 510, 'building');
-    S(1300, 1110, 380, 490, 'building');
-    S(1820, 1095, 640, 505, 'building');
-    S(2600, 1100, 600, 500, 'building');
-
-    // wrecks on the road (road y 600..1000)
-    S(470, 655, 176, 82, 'car', { color: '#5b3a2e' });
-    S(1000, 800, 82, 176, 'car', { color: '#38455c' });
-    S(1530, 700, 176, 82, 'car', { color: '#6b6b63' });
-    S(2010, 865, 330, 100, 'bus', { color: '#8a7a2c' });
-    S(2700, 630, 82, 176, 'car', { color: '#3e5a43' });
-    S(2890, 880, 176, 82, 'car', { color: '#702b2b' });
-    // concrete barriers + dumpsters
-    S(1330, 925, 26, 110, 'barrier');
-    S(1330, 565, 26, 70, 'barrier');
-    S(600, 300, 70, 44, 'dumpster');
-    S(1990 - 120, 250, 44, 70, 'dumpster'); // alley 1820..1960
-    S(460, 1300, 70, 44, 'dumpster'); // alley 420..560
-    S(2490, 1380, 70, 44, 'dumpster'); // alley 2460..2600
-    S(2245, 935, 30, 30, 'barrel'); // burning barrel next to bus
-
-    const lights = [
-      // street lamps (top sidewalk / bottom sidewalk)
-      { x: 300, y: 585, r: 230, kind: 'lamp' },
-      { x: 900, y: 585, r: 230, kind: 'lamp', broken: true },
-      { x: 1500, y: 585, r: 230, kind: 'lamp' },
-      { x: 2100, y: 585, r: 230, kind: 'lamp', flicker: true },
-      { x: 2780, y: 585, r: 230, kind: 'lamp', broken: true },
-      { x: 600, y: 1015, r: 230, kind: 'lamp' },
-      { x: 1200, y: 1015, r: 230, kind: 'lamp', flicker: true },
-      { x: 1800, y: 1015, r: 230, kind: 'lamp', broken: true },
-      { x: 2420, y: 1015, r: 230, kind: 'lamp' },
-      { x: 3020, y: 1015, r: 230, kind: 'lamp', flicker: true },
-      // fires
-      { x: 2260, y: 950, r: 260, kind: 'fire' },
-      { x: 1190, y: 220, r: 200, kind: 'fire' },
+    const roads = [
+      { x: 0, y: 1500, w: W, h: 400, o: 'h', lanes: 4 }, // Ash Street
+      { x: 0, y: 3000, w: W, h: 260, o: 'h', lanes: 2 },
+      { x: 1800, y: 0, w: 260, h: H, o: 'v', lanes: 2 },
+      { x: 4000, y: 0, w: 260, h: H, o: 'v', lanes: 2 },
     ];
-    // fire in alley needs a barrel too
-    S(1175, 205, 30, 30, 'barrel');
+    const hRoads = roads.filter((r) => r.o === 'h'), vRoads = roads.filter((r) => r.o === 'v');
+    const crossings = [];
+    for (const h of hRoads) for (const v of vRoads) crossings.push({ x: v.x, y: h.y, w: v.w, h: h.h });
+    const nearCrossing = (x, y, pad) => crossings.some((c) => x > c.x - pad && x < c.x + c.w + pad && y > c.y - pad && y < c.y + c.h + pad);
 
-    // decorative, deterministic (same on every client)
-    const rnd = mulberry32(1337);
+    const xs = [[0, 1800 - SW], [2060 + SW, 4000 - SW], [4260 + SW, W]];
+    const ys = [[0, 1500 - SW], [1900 + SW, 3000 - SW], [3260 + SW, H]];
+
+    function dumpster(x, y) { if (rnd() < 0.5) S(x - 22, y - 35, 44, 70, 'dumpster'); else S(x - 35, y - 22, 70, 44, 'dumpster'); }
+
+    function buildingBlock(x0, y0, x1, y1) {
+      const h = y1 - y0, rows = h > 900 ? 2 : 1, back = 150, pad = 14;
+      const rowH = rows === 2 ? (h - pad * 2 - back) / 2 : h - pad * 2;
+      for (let r = 0; r < rows; r++) {
+        const ry = y0 + pad + r * (rowH + back);
+        const faceTop = rows === 2 ? r === 0 : true;
+        let x = x0 + (x0 === 0 ? 0 : pad);
+        const xe = x1 - (x1 === W ? 0 : pad);
+        while (x < xe - 160) {
+          let bw = 320 + rnd() * 380;
+          if (x + bw > xe - 260) bw = xe - x;
+          const bh = rowH - rnd() * 60;
+          S(x, faceTop ? ry : ry + rowH - bh, bw, bh, 'building');
+          x += bw;
+          if (x >= xe - 10) break;
+          const aw = 120 + rnd() * 60;
+          const ax = x + aw / 2, ay = ry + rowH / 2;
+          alleys.push({ x: ax, y: ay });
+          if (rnd() < 0.45) dumpster(ax + (rnd() - 0.5) * 30, ay + (rnd() - 0.5) * rowH * 0.5);
+          x += aw;
+        }
+        if (rows === 2) alleys.push({ x: (x0 + x1) / 2, y: ry + rowH + back / 2 });
+      }
+    }
+
+    function park(x0, y0, x1, y1) {
+      zones.push({ kind: 'park', x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      S(cx - 90, cy - 90, 180, 180, 'fountain');
+      const trees = [];
+      for (let i = 0; i < 200 && trees.length < 30; i++) {
+        const x = x0 + 60 + rnd() * (x1 - x0 - 120), y = y0 + 60 + rnd() * (y1 - y0 - 120);
+        if (Math.hypot(x - cx, y - cy) < 240) continue;
+        if (Math.abs(x - cx) < 70 || Math.abs(y - cy) < 70) continue; // keep paths free
+        if (trees.some((t) => Math.hypot(t.x - x, t.y - y) < 150)) continue;
+        trees.push({ x, y });
+        S(x - 18, y - 18, 36, 36, 'tree', { s: rnd() });
+      }
+      for (const [bx, by, w, h] of [[cx - 200, cy - 150, 70, 22], [cx + 130, cy - 150, 70, 22], [cx - 200, cy + 128, 70, 22], [cx + 130, cy + 128, 70, 22]]) S(bx, by, w, h, 'bench');
+      lights.push({ x: cx - 160, y: cy - 160, r: 220, kind: 'lamp', post: 1 }, { x: cx + 160, y: cy + 160, r: 220, kind: 'lamp', post: 1, flicker: true });
+      lights.push({ x: x0 + 140, y: y1 - 140, r: 230, kind: 'fire' }); S(x0 + 125, y1 - 155, 30, 30, 'barrel');
+      alleys.push({ x: x0 + 120, y: y0 + 120 }, { x: x1 - 120, y: y0 + 120 }, { x: x1 - 120, y: y1 - 120 });
+    }
+
+    function parkingLot(x0, y0, x1, y1) {
+      zones.push({ kind: 'lot', x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+      S(x0 + 14, y0 + 14, 560, 300, 'building', { store: 1 }); // supermarket
+      const cols = ['#5b3a2e', '#38455c', '#6b6b63', '#3e5a43', '#702b2b', '#4a4a52', '#2f3d4f'];
+      for (const ry of [y0 + 420, y0 + 650]) {
+        for (let x = x0 + 80; x < x1 - 120; x += 110) {
+          if (rnd() < 0.55) S(x, ry, 82, 170, 'car', { color: cols[(rnd() * cols.length) | 0], parked: 1 });
+        }
+      }
+      for (const lx of [x0 + 700, x0 + 1200]) lights.push({ x: lx, y: y0 + 610, r: 260, kind: 'lamp', post: 1, broken: rnd() < 0.3 });
+      lights.push({ x: x1 - 160, y: y0 + 170, r: 230, kind: 'fire' }); S(x1 - 175, y0 + 155, 30, 30, 'barrel');
+      alleys.push({ x: x1 - 200, y: y0 + 100 }, { x: x0 + 900, y: y0 + 120 });
+    }
+
+    for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
+      const [x0, x1] = xs[i], [y0, y1] = ys[j];
+      if (i === 0 && j === 1) park(x0, y0, x1, y1);
+      else if (i === 1 && j === 1) parkingLot(x0, y0, x1, y1);
+      else buildingBlock(x0, y0, x1, y1);
+    }
+
+    // wrecks on the roads (crossings stay passable)
+    const cols = ['#5b3a2e', '#38455c', '#6b6b63', '#3e5a43', '#702b2b', '#4a4a52'];
+    const spawnArea = { x: 2950, y: 1700 };
+    for (const r of roads) {
+      const len = r.o === 'h' ? r.w : r.h, n = Math.round(len / 520);
+      for (let k = 0; k < n; k++) {
+        const along = 200 + rnd() * (len - 400);
+        const lane = (rnd() - 0.5) * (r.o === 'h' ? r.h : r.w) * 0.6;
+        const cx = r.o === 'h' ? along : r.x + r.w / 2 + lane, cy = r.o === 'h' ? r.y + r.h / 2 + lane : along;
+        if (nearCrossing(cx, cy, 160) || Math.hypot(cx - spawnArea.x, cy - spawnArea.y) < 350) continue;
+        const sideways = rnd() < 0.3;
+        const horiz = (r.o === 'h') !== sideways;
+        const w = horiz ? 176 : 82, h = horiz ? 82 : 176;
+        const box = { x: cx - w / 2, y: cy - h / 2, w, h };
+        if (solids.some((s) => s.kind !== 'border' && box.x < s.x + s.w + 40 && box.x + w + 40 > s.x && box.y < s.y + s.h + 40 && box.y + h + 40 > s.y)) continue;
+        S(box.x, box.y, w, h, 'car', { color: cols[(rnd() * cols.length) | 0] });
+      }
+    }
+    S(3300, 1745, 330, 100, 'bus', { color: '#8a7a2c' });
+    lights.push({ x: 3690, y: 1820, r: 260, kind: 'fire' }); S(3675, 1805, 30, 30, 'barrel');
+    for (const [x, y, w, h] of [[2380, 1525, 26, 110], [2380, 1765, 26, 110], [4520, 3020, 26, 90], [1550, 3150, 26, 90]]) S(x, y, w, h, 'barrier');
+
+    // street lamps along every road (pole points away from the road)
+    for (const r of roads) {
+      if (r.o === 'h') {
+        for (let x = 250 + rnd() * 100; x < W - 150; x += 520 + rnd() * 120) {
+          for (const [y, dy] of [[r.y - 15, -1], [r.y + r.h + 15, 1]]) {
+            if (nearCrossing(x, y, 120)) continue;
+            lights.push({ x, y, r: 240, kind: 'lamp', dx: 0, dy, broken: rnd() < 0.25, flicker: rnd() < 0.2 });
+          }
+        }
+      } else {
+        for (let y = 250 + rnd() * 100; y < H - 150; y += 520 + rnd() * 120) {
+          for (const [x, dx] of [[r.x - 15, -1], [r.x + r.w + 15, 1]]) {
+            if (nearCrossing(x, y, 120)) continue;
+            lights.push({ x, y, r: 240, kind: 'lamp', dx, dy: 0, broken: rnd() < 0.25, flicker: rnd() < 0.2 });
+          }
+        }
+      }
+    }
+    // burning barrels in some alleys
+    for (let i = 0; i < 7; i++) {
+      const a = alleys[Math.floor(rnd() * alleys.length)];
+      if (lights.some((l) => l.kind === 'fire' && Math.hypot(l.x - a.x, l.y - a.y) < 400)) continue;
+      if (blocked(a.x, a.y, 30)) continue;
+      lights.push({ x: a.x, y: a.y, r: 210, kind: 'fire' }); S(a.x - 15, a.y - 15, 30, 30, 'barrel');
+    }
+
+    function blocked(x, y, pad) { return solids.some((s) => x > s.x - pad && x < s.x + s.w + pad && y > s.y - pad && y < s.y + s.h + pad); }
+
+    // decoration (same on every client)
     const decals = [];
-    for (let i = 0; i < 260; i++) {
-      const x = rnd() * W, y = 480 + rnd() * 640;
+    for (let i = 0; i < 1600; i++) {
+      const r = roads[Math.floor(rnd() * roads.length)];
+      const x = r.o === 'h' ? rnd() * W : r.x - SW + rnd() * (r.w + SW * 2);
+      const y = r.o === 'h' ? r.y - SW + rnd() * (r.h + SW * 2) : rnd() * H;
       const k = rnd();
       decals.push({ x, y, k: k < 0.35 ? 'crack' : k < 0.6 ? 'debris' : k < 0.8 ? 'paper' : k < 0.93 ? 'oil' : 'blood', r: 6 + rnd() * 26, a: rnd() * Math.PI * 2, s: rnd() });
     }
-    for (let i = 0; i < 90; i++) {
-      // alleys + gaps
-      const x = rnd() * W, y = rnd() < 0.5 ? rnd() * 500 : 1090 + rnd() * 510;
-      decals.push({ x, y, k: rnd() < 0.5 ? 'debris' : 'paper', r: 5 + rnd() * 14, a: rnd() * Math.PI * 2, s: rnd() });
-    }
+    for (const a of alleys) for (let i = 0; i < 5; i++) decals.push({ x: a.x + (rnd() - 0.5) * 120, y: a.y + (rnd() - 0.5) * 200, k: rnd() < 0.5 ? 'debris' : 'paper', r: 5 + rnd() * 14, a: rnd() * 6.28, s: rnd() });
 
     const playerSpawns = [
-      { x: 160, y: 760 }, { x: 160, y: 840 }, { x: 220, y: 720 },
-      { x: 220, y: 880 }, { x: 100, y: 800 }, { x: 260, y: 800 },
+      { x: 2900, y: 1660 }, { x: 2900, y: 1740 }, { x: 2960, y: 1620 },
+      { x: 2960, y: 1780 }, { x: 2840, y: 1700 }, { x: 3020, y: 1700 },
     ];
-    const zombieSpawns = [
-      { x: 630, y: 120 }, { x: 1190, y: 420 }, { x: 1890, y: 120 }, { x: 2410, y: 300 },
-      { x: 490, y: 1500 }, { x: 1230, y: 1450 }, { x: 1750, y: 1500 }, { x: 2530, y: 1520 },
-      { x: 1250, y: 820 }, { x: 1800, y: 640 }, { x: 2500, y: 760 }, { x: 3100, y: 760 },
-      { x: 2950, y: 560 }, { x: 900, y: 1040 }, { x: 2200, y: 540 },
-    ];
-    return { solids, lights, decals, playerSpawns, zombieSpawns };
+    // zombie spawn candidates: alleys, road ends, random free spots
+    const zombieSpawns = alleys.filter((a) => !blocked(a.x, a.y, 22));
+    for (const r of roads) {
+      if (r.o === 'h') zombieSpawns.push({ x: 60, y: r.y + r.h / 2 }, { x: W - 60, y: r.y + r.h / 2 });
+      else zombieSpawns.push({ x: r.x + r.w / 2, y: 60 }, { x: r.x + r.w / 2, y: H - 60 });
+    }
+    for (let i = 0; i < 400 && zombieSpawns.length < 140; i++) {
+      const r = roads[Math.floor(rnd() * roads.length)];
+      const x = r.o === 'h' ? rnd() * W : r.x + rnd() * r.w, y = r.o === 'h' ? r.y + rnd() * r.h : rnd() * H;
+      if (!blocked(x, y, 22)) zombieSpawns.push({ x, y });
+    }
+    return { solids, lights, decals, roads, zones, crossings, playerSpawns, zombieSpawns, SW };
   }
 
   const MAP = buildMap();
@@ -206,11 +322,13 @@
     return -1;
   }
 
-  // buildings block sight, cars/barriers are low and don't
+  // buildings block sight, cars/trees/barriers don't
+  const BUILDINGS = MAP.solids.filter((s) => s.kind === 'building');
   function lineOfSight(x1, y1, x2, y2) {
     const dx = x2 - x1, dy = y2 - y1;
-    for (const s of MAP.solids) {
-      if (s.kind !== 'building') continue;
+    const minX = Math.min(x1, x2), maxX = Math.max(x1, x2), minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
+    for (const s of BUILDINGS) {
+      if (s.x > maxX || s.x + s.w < minX || s.y > maxY || s.y + s.h < minY) continue;
       if (segRect(x1, y1, dx, dy, s) >= 0) return false;
     }
     return true;
@@ -240,21 +358,27 @@
       this.bullets = [];
       this.events = [];
       this.nextId = 1;
-      this.zRespawnT = C.Z_RESPAWN;
+      this.spawnT = 0;
+      this.wave = 0;
+      this.horde = false;
+      this.over = false;
       this.rnd = opts.random || Math.random;
-      const spawns = MAP.zombieSpawns.slice();
-      for (let i = 0; i < C.Z_COUNT && spawns.length; i++) {
+      const spawns = MAP.zombieSpawns.filter((s) => MAP.playerSpawns.every((p) => Math.hypot(p.x - s.x, p.y - s.y) > 700));
+      for (let i = 0; i < C.Z_START && spawns.length; i++) {
         const sp = spawns.splice(Math.floor(this.rnd() * spawns.length), 1)[0];
-        this.spawnZombie(sp.x, sp.y);
+        this.spawnZombie(sp.x, sp.y, 0, difficulty(0));
       }
     }
 
-    spawnZombie(x, y) {
+    spawnZombie(x, y, kind, d) {
+      const K = KINDS[kind || 0];
+      d = d || difficulty(this.time);
       const z = {
-        id: this.nextId++, x, y, a: this.rnd() * Math.PI * 2, hp: C.Z_HP,
+        id: this.nextId++, x, y, a: this.rnd() * Math.PI * 2, kind: kind || 0, r: K.r,
+        hp: K.hp + (kind === 0 ? d.hpBonus : 0),
         state: 0, // 0 idle, 1 chase, 2 search
         target: null, lx: x, ly: y, searchT: 0, wanderT: 0, wx: 0, wy: 0,
-        atkCd: 0, side: this.rnd() < 0.5 ? 1 : -1, speedMul: 0.85 + this.rnd() * 0.3,
+        atkCd: 0, side: this.rnd() < 0.5 ? 1 : -1, speedMul: (0.85 + this.rnd() * 0.3) * K.speed,
       };
       this.zombies.push(z);
       return z;
@@ -267,7 +391,7 @@
       const sp = MAP.playerSpawns[this.players.size % MAP.playerSpawns.length];
       const p = {
         id, name: String(name || 'Survivor').slice(0, 14), ci, x: sp.x, y: sp.y, a: 0,
-        hp: C.P_HP, ammo: C.MAG, reloadT: 0, fireCd: 0, dead: false, respawnT: 0,
+        hp: C.P_HP, ammo: C.MAG, reloadT: 0, fireCd: 0, dead: this.horde, respawnT: this.horde ? 1e9 : 0,
         inv: C.SPAWN_INVULN, kills: 0, deaths: 0, inputs: [], last: sanitizeInput(null), ack: 0,
       };
       this.players.set(id, p);
@@ -289,24 +413,55 @@
     step(dt) {
       dt = dt || C.TICK;
       this.time += dt;
-      for (const p of this.players.values()) this.stepPlayer(p, dt);
-      this.stepBullets(dt);
-      this.stepZombies(dt);
-      // keep the street haunted
-      if (this.zombies.length < C.Z_COUNT) {
-        this.zRespawnT -= dt;
-        if (this.zRespawnT <= 0) {
-          this.zRespawnT = C.Z_RESPAWN;
-          const far = MAP.zombieSpawns.filter((s) => [...this.players.values()].every((p) => Math.hypot(p.x - s.x, p.y - s.y) > 650));
-          if (far.length) {
-            const s = far[Math.floor(this.rnd() * far.length)];
-            this.spawnZombie(s.x, s.y);
+      const d = difficulty(this.time);
+      if (!this.over) {
+        if (d.horde && !this.horde) {
+          this.horde = true; this.wave = 5; this.emit({ t: 'horde' });
+          // last stand: everybody who is down comes back once more
+          for (const p of this.players.values()) if (p.dead) {
+            const sp = this.safeSpawn();
+            Object.assign(p, { dead: false, hp: C.P_HP, ammo: C.MAG, reloadT: 0, x: sp.x, y: sp.y, inv: C.SPAWN_INVULN });
+            this.emit({ t: 'spawn', id: p.id, x: p.x, y: p.y });
           }
         }
+        else if (d.wave > this.wave) { this.wave = d.wave; this.emit({ t: 'wave', n: d.wave }); }
+      }
+      for (const p of this.players.values()) this.stepPlayer(p, dt, d);
+      this.stepBullets(dt);
+      this.stepZombies(dt, d);
+      if (!this.over) this.spawnWaves(dt, d);
+      // overrun: during the horde nobody respawns – when everyone is down, the round ends
+      if (this.horde && !this.over && this.players.size && [...this.players.values()].every((p) => p.dead)) {
+        this.over = true;
+        this.emit({ t: 'gameover', time: Math.round(this.time), stats: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci, k: p.kills, d: p.deaths })) });
       }
     }
 
-    stepPlayer(p, dt) {
+    spawnWaves(dt, d) {
+      this.spawnT -= dt;
+      if (this.spawnT > 0 || this.zombies.length >= d.target) return;
+      this.spawnT = d.spawnEvery;
+      const alive = [...this.players.values()].filter((p) => !p.dead);
+      if (!alive.length) return;
+      // spawn out of sight but not too far away, so pressure finds the players on a big map
+      const near = d.horde ? [500, 1100] : [700, 1800];
+      const cands = MAP.zombieSpawns.filter((s) => {
+        let min = 1e9;
+        for (const p of alive) min = Math.min(min, Math.hypot(p.x - s.x, p.y - s.y));
+        return min > near[0] && min < near[1];
+      });
+      const pool = cands.length ? cands : MAP.zombieSpawns;
+      const s = pool[Math.floor(this.rnd() * pool.length)];
+      const r = this.rnd();
+      const kind = r < d.brute ? 2 : r < d.brute + d.runner ? 1 : 0;
+      const z = this.spawnZombie(s.x + (this.rnd() - 0.5) * 20, s.y + (this.rnd() - 0.5) * 20, kind, d);
+      if (this.rnd() < d.hunt) {
+        const target = alive[Math.floor(this.rnd() * alive.length)];
+        z.state = 2; z.lx = target.x; z.ly = target.y; z.searchT = 30;
+      }
+    }
+
+    stepPlayer(p, dt, d) {
       // consume one queued input per tick (two when the client runs ahead), so the
       // client can replay exactly the same movement for prediction/reconciliation
       const batch = p.inputs.length > 2 ? p.inputs.splice(0, 2) : p.inputs.length ? [p.inputs.shift()] : [p.last];
@@ -314,9 +469,10 @@
       p.last = inp;
       p.ack = inp.seq;
       if (p.dead) {
+        if (this.horde) return; // no respawn during the horde
         p.respawnT -= dt;
         if (p.respawnT <= 0) {
-          const sp = MAP.playerSpawns[Math.floor(this.rnd() * MAP.playerSpawns.length)];
+          const sp = this.safeSpawn();
           Object.assign(p, { dead: false, hp: C.P_HP, ammo: C.MAG, reloadT: 0, x: sp.x, y: sp.y, inv: C.SPAWN_INVULN });
           this.emit({ t: 'spawn', id: p.id, x: p.x, y: p.y });
         }
@@ -340,6 +496,19 @@
       }
     }
 
+    // respawn next to a living teammate if possible, else at the start
+    safeSpawn() {
+      const mates = [...this.players.values()].filter((p) => !p.dead);
+      if (mates.length) {
+        const m = mates[Math.floor(this.rnd() * mates.length)];
+        for (let i = 0; i < 12; i++) {
+          const a = this.rnd() * Math.PI * 2, x = m.x + Math.cos(a) * 60, y = m.y + Math.sin(a) * 60;
+          if (!pointBlocked(x, y, C.PR + 2)) return { x, y };
+        }
+      }
+      return MAP.playerSpawns[Math.floor(this.rnd() * MAP.playerSpawns.length)];
+    }
+
     startReload(p) {
       p.reloadT = C.RELOAD;
       this.emit({ t: 'reload', id: p.id });
@@ -355,7 +524,8 @@
       // noise attracts the undead
       for (const z of this.zombies) {
         if (z.state === 1) continue;
-        if (Math.hypot(z.x - p.x, z.y - p.y) < C.Z_SHOT_HEAR) { z.state = 2; z.lx = p.x; z.ly = p.y; z.searchT = C.Z_FORGET; }
+        const dx = z.x - p.x, dy = z.y - p.y;
+        if (dx * dx + dy * dy < C.Z_SHOT_HEAR * C.Z_SHOT_HEAR) { z.state = 2; z.lx = p.x; z.ly = p.y; z.searchT = C.Z_FORGET; }
       }
       if (p.ammo === 0) this.startReload(p);
     }
@@ -365,12 +535,16 @@
       for (const b of this.bullets) {
         const dx = b.vx * dt, dy = b.vy * dt;
         let bestT = 2, hitZ = null, hitWall = false;
+        const minX = Math.min(b.x, b.x + dx) - 30, maxX = Math.max(b.x, b.x + dx) + 30;
+        const minY = Math.min(b.y, b.y + dy) - 30, maxY = Math.max(b.y, b.y + dy) + 30;
         for (const s of MAP.solids) {
+          if (s.kind === 'bench' || s.x > maxX || s.x + s.w < minX || s.y > maxY || s.y + s.h < minY) continue;
           const t = segRect(b.x, b.y, dx, dy, s);
           if (t >= 0 && t < bestT) { bestT = t; hitWall = true; }
         }
         for (const z of this.zombies) {
-          const t = segCircle(b.x, b.y, dx, dy, z.x, z.y, C.ZR + 2);
+          if (z.x < minX || z.x > maxX || z.y < minY || z.y > maxY) continue;
+          const t = segCircle(b.x, b.y, dx, dy, z.x, z.y, z.r + 2);
           if (t >= 0 && t < bestT) { bestT = t; hitZ = z; hitWall = false; }
         }
         if (bestT <= 1) {
@@ -387,42 +561,44 @@
 
     hitZombie(z, b, hx, hy) {
       z.hp--;
-      const a = Math.atan2(b.vy, b.vx);
-      z.x += Math.cos(a) * 9; z.y += Math.sin(a) * 9;
-      collideCircle(z, C.ZR);
+      const a = Math.atan2(b.vy, b.vx), push = KINDS[z.kind].push;
+      z.x += Math.cos(a) * push; z.y += Math.sin(a) * push;
+      collideCircle(z, z.r);
       const shooter = this.players.get(b.owner);
-      if (z.state !== 1 && shooter && !shooter.dead) { z.state = 1; z.target = shooter.id; z.lx = shooter.x; z.ly = shooter.y; this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y }); }
+      if (z.state !== 1 && shooter && !shooter.dead) { z.state = 1; z.target = shooter.id; z.lx = shooter.x; z.ly = shooter.y; this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y, k: z.kind }); }
       this.emit({ t: 'hit', id: z.id, x: hx, y: hy, a });
       if (z.hp <= 0) {
         this.zombies.splice(this.zombies.indexOf(z), 1);
         if (shooter) shooter.kills++;
-        this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by: b.owner });
+        this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by: b.owner, k: z.kind });
       }
     }
 
-    stepZombies(dt) {
+    stepZombies(dt, d) {
       const players = [...this.players.values()].filter((p) => !p.dead);
+      const sight = C.Z_SIGHT * d.sight;
       for (const z of this.zombies) {
         z.atkCd -= dt;
         // ---- perception
         let best = null, bd = 1e9;
         for (const p of players) {
-          const d = Math.hypot(p.x - z.x, p.y - z.y);
-          if (d > C.Z_LIGHT * 1.2) continue;
-          let seen = d < C.Z_HEAR;
+          const dist = Math.hypot(p.x - z.x, p.y - z.y);
+          if (dist > Math.max(C.Z_LIGHT, sight * 1.6)) continue;
+          let seen = dist < C.Z_HEAR;
           if (!seen) {
             const chasingThis = z.state === 1 && z.target === p.id;
-            const range = chasingThis ? C.Z_SIGHT * 1.6 : C.Z_SIGHT;
-            const lit = d < C.Z_LIGHT && Math.abs(angDiff(Math.atan2(z.y - p.y, z.x - p.x), p.a)) < 0.42;
-            if ((d < range || lit) && lineOfSight(z.x, z.y, p.x, p.y)) seen = true;
+            const range = chasingThis || d.horde ? sight * 1.6 : sight;
+            const lit = dist < C.Z_LIGHT && Math.abs(angDiff(Math.atan2(z.y - p.y, z.x - p.x), p.a)) < 0.42;
+            if ((dist < range || lit) && lineOfSight(z.x, z.y, p.x, p.y)) seen = true;
           }
-          if (seen && d < bd) { bd = d; best = p; }
+          if (seen && dist < bd) { bd = dist; best = p; }
         }
         if (best) {
-          if (z.state !== 1) this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y });
+          if (z.state !== 1) this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y, k: z.kind });
           z.state = 1; z.target = best.id; z.lx = best.x; z.ly = best.y;
         } else if (z.state === 1) {
           z.state = 2; z.searchT = C.Z_FORGET; // run to last known position
+          if (d.horde && players.length) { const p = players[Math.floor(this.rnd() * players.length)]; z.lx = p.x; z.ly = p.y; z.searchT = 30; }
         }
 
         // ---- movement goal
@@ -440,18 +616,18 @@
           }
           tx = z.x + z.wx * 50; ty = z.y + z.wy * 50; spd = z.wx || z.wy ? C.Z_WANDER : 0;
         }
-        spd *= z.speedMul;
+        spd *= z.speedMul * (z.state === 0 ? 1 : d.speed);
 
         if (spd > 0) {
           let a = Math.atan2(ty - z.y, tx - z.x);
           // simple obstacle avoidance: probe ahead, swing around blockers
-          const probe = 30;
-          if (pointBlocked(z.x + Math.cos(a) * probe, z.y + Math.sin(a) * probe, C.ZR - 4)) {
+          const probe = 30 + z.r;
+          if (pointBlocked(z.x + Math.cos(a) * probe, z.y + Math.sin(a) * probe, z.r - 4)) {
             let found = false;
             for (const off of [0.5, 1.0, 1.5, 2.0]) {
               for (const sgn of [z.side, -z.side]) {
                 const na = a + off * sgn;
-                if (!pointBlocked(z.x + Math.cos(na) * probe, z.y + Math.sin(na) * probe, C.ZR - 4)) { a = na; z.side = sgn; found = true; break; }
+                if (!pointBlocked(z.x + Math.cos(na) * probe, z.y + Math.sin(na) * probe, z.r - 4)) { a = na; z.side = sgn; found = true; break; }
               }
               if (found) break;
             }
@@ -463,14 +639,14 @@
         }
 
         // ---- attack
-        if (z.state === 1 && best && bd < C.PR + C.ZR + 8 && z.atkCd <= 0) {
+        if (z.state === 1 && best && bd < C.PR + z.r + 8 && z.atkCd <= 0) {
           z.atkCd = C.Z_ATK_CD;
           this.emit({ t: 'zatk', id: z.id });
           if (best.inv <= 0) {
-            best.hp -= C.Z_DMG;
+            best.hp -= Math.round(KINDS[z.kind].dmg * d.dmg);
             this.emit({ t: 'phurt', id: best.id, x: best.x, y: best.y });
             if (best.hp <= 0) {
-              best.hp = 0; best.dead = true; best.respawnT = C.RESPAWN; best.deaths++;
+              best.hp = 0; best.dead = true; best.respawnT = d.respawn; best.deaths++;
               this.emit({ t: 'pdie', id: best.id, x: best.x, y: best.y });
             }
           }
@@ -481,15 +657,20 @@
         const a = this.zombies[i];
         for (let j = i + 1; j < this.zombies.length; j++) {
           const b = this.zombies[j];
-          const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = C.ZR * 2;
-          if (d < min && d > 0.01) { const push = (min - d) / 2; a.x -= (dx / d) * push; a.y -= (dy / d) * push; b.x += (dx / d) * push; b.y += (dy / d) * push; }
+          const dx = b.x - a.x, dy = b.y - a.y, min = a.r + b.r;
+          if (dx > min || dx < -min || dy > min || dy < -min) continue;
+          const dd = Math.hypot(dx, dy);
+          if (dd < min && dd > 0.01) {
+            const wa = b.r / min, wb = a.r / min, push = min - dd; // bigger ones get pushed less
+            a.x -= (dx / dd) * push * wa; a.y -= (dy / dd) * push * wa; b.x += (dx / dd) * push * wb; b.y += (dy / dd) * push * wb;
+          }
         }
         // don't overlap players (zombies get pushed, players stay deterministic)
         for (const p of players) {
-          const dx = a.x - p.x, dy = a.y - p.y, d = Math.hypot(dx, dy), min = C.ZR + C.PR;
-          if (d < min && d > 0.01) { a.x += (dx / d) * (min - d); a.y += (dy / d) * (min - d); }
+          const dx = a.x - p.x, dy = a.y - p.y, dd = Math.hypot(dx, dy), min = a.r + C.PR;
+          if (dd < min && dd > 0.01) { a.x += (dx / dd) * (min - dd); a.y += (dy / dd) * (min - dd); }
         }
-        collideCircle(a, C.ZR);
+        collideCircle(a, a.r);
       }
     }
 
@@ -497,11 +678,13 @@
       const r = (v) => Math.round(v * 10) / 10;
       const snap = {
         t: r(this.time),
+        g: { w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length },
         p: [...this.players.values()].map((p) => ({
           id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp,
-          am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: Math.ceil(p.respawnT), k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack,
+          am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: this.horde ? -1 : Math.ceil(p.respawnT), k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack,
         })),
-        z: this.zombies.map((z) => ({ id: z.id, x: r(z.x), y: r(z.y), a: Math.round(z.a * 100) / 100, s: z.state })),
+        // compact: [id, x, y, angle*100, state, kind]
+        z: this.zombies.map((z) => [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind]),
         b: this.bullets.map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) })),
         e: this.events,
       };
@@ -510,5 +693,5 @@
     }
   }
 
-  return { C, MAP, Game, movePlayer, collideCircle, lineOfSight, sanitizeInput, mulberry32, angDiff, clamp };
+  return { C, MAP, KINDS, WAVES, difficulty, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp };
 });
