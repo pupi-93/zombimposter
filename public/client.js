@@ -1716,11 +1716,17 @@
       for (let i = 0; i < n / 12; i++) { const sx = oxi + Math.floor(Math.random() * BW), sy = oyi + Math.floor(Math.random() * BH); B.rect(sx - 1, sy, 1, 1); B.rect(sx + 1, sy, 1, 1); }
       B.fill();
     } else if (wx === 'fog') {
-      for (let i = 0; i < 26; i++) {
-        const fx = (i * 97.3 + t * (6 + (i % 4) * 3)) % (BW + 160) - 80, fy = (i * 61.7 + Math.sin(t * 0.2 + i) * 20) % (BH + 120) - 60;
-        const r = 40 + (i % 5) * 14;
-        B.fillStyle = banded(B, oxi + fx, oyi + fy, r, 0.16, '120,128,140');
-        B.fillRect(oxi + fx - r, oyi + fy - r, r * 2, r * 2);
+      // banks of fog anchored to the world (one per grid cell), they only sway in place
+      const CELL = 80, M = 100;
+      for (let cy = Math.floor((oyi - M) / CELL); cy <= Math.floor((oyi + BH + M) / CELL); cy++) {
+        for (let cx = Math.floor((oxi - M) / CELL); cx <= Math.floor((oxi + BW + M) / CELL); cx++) {
+          const h = ZSprites.hash(cx, cy, 71), h2 = ZSprites.hash(cx, cy, 72);
+          const fx = Math.round((cx + h) * CELL + Math.sin(t * 0.15 + h * 6.28) * 12);
+          const fy = Math.round((cy + h2) * CELL + Math.cos(t * 0.12 + h2 * 6.28) * 8);
+          const r = 40 + Math.floor(ZSprites.hash(cx, cy, 73) * 5) * 14;
+          B.fillStyle = banded(B, fx, fy, r, 0.16, '120,128,140');
+          B.fillRect(fx - r, fy - r, r * 2, r * 2);
+        }
       }
     }
     if (lightning > 0.2) { B.fillStyle = `rgba(220,230,255,${(lightning - 0.2) * 2})`; B.fillRect(oxi, oyi, BW + 2, BH + 2); }
