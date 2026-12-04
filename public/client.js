@@ -998,12 +998,15 @@
       : Math.hypot(lastInput.mx, lastInput.my) > 0.15 ? Math.atan2(lastInput.my, lastInput.mx) : e.a;
     return e.a + ZSim.angDiff(a, e.a) * 0.5;
   }
-  function walkFrame(e, nx, ny) {
+  // 8-frame walk cycle driven by distance travelled (no foot sliding), 2 idle frames driven by time
+  function walkFrame(e, nx, ny, cycle, t) {
     const d = Math.hypot(nx - (e.lx ?? nx), ny - (e.ly ?? ny));
     e.lx = nx; e.ly = ny;
-    e.moveT = d > 0.3 ? 0.12 : Math.max(0, (e.moveT || 0) - 1 / 60);
-    e.walk = (e.walk || 0) + d;
-    return e.moveT > 0 ? Math.floor(e.walk / 11) % 4 : 0;
+    if (e.ph == null) e.ph = Math.random();
+    e.moveT = d > 0.3 ? 0.15 : Math.max(0, (e.moveT || 0) - 1 / 60);
+    if (d < 40) e.walk = (e.walk || e.ph * cycle) + d; // ignore teleports (respawn)
+    if (e.moveT > 0) return Math.floor((e.walk / cycle) * 8) % 8;
+    return 8 + (Math.floor(t * 1.4 + e.ph * 2) % 2);
   }
 
   let ox = 0, oy = 0, oxi = 0, oyi = 0;
@@ -1085,7 +1088,7 @@
       draw.sort((a, b) => a[1].y - b[1].y);
       for (const [kind, e] of draw) B.drawImage(ZSprites.shadow(kind === 'z' ? e.k : 0), ap(e.x) - SZ + 2, ap(e.y) - SZ + 3);
       for (const [kind, e, id] of draw) {
-        const fr = walkFrame(e, e.x, e.y);
+        const fr = walkFrame(e, e.x, e.y, ZSprites.cycleOf(kind, e.k), t);
         let spr;
         if (kind === 'z') {
           const lunge = e.atkT > 0 ? Math.sin((e.atkT / 0.25) * Math.PI) * 4 : 0;
