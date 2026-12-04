@@ -12,6 +12,14 @@ npm test           # Headless-Tests der Simulation
 
 Im gleichen WLAN mitspielen: `http://<deine-LAN-IP>:3000` auf dem Handy öffnen.
 
+## GitHub Pages
+
+Der Workflow `.github/workflows/pages.yml` testet die Simulation und veröffentlicht `public/` bei jedem Push.
+Einmalig aktivieren: **Settings → Pages → Source: GitHub Actions**.
+
+Auf Pages läuft nur **Solo** (statisches Hosting, kein WebSocket-Server). Für Online-Spiel
+`server.js` z. B. auf Render/Fly.io hosten und in `public/config.js` `window.ZI_SERVER = 'wss://…'` setzen.
+
 ## Steuerung
 
 | | Touch (Handy) | Desktop |

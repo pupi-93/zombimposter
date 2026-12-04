@@ -519,8 +519,12 @@
   const net = {
     ws: null, id: null, ok: false, retry: 0,
     connect() {
-      if (location.protocol === 'file:') return this.status('off', 'offline');
-      const ws = (this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`));
+      const custom = window.ZI_SERVER;
+      const staticHost = location.protocol === 'file:' || /github\.io$|claudeusercontent|claude\.ai/.test(location.hostname);
+      if (!custom && staticHost) return this.status('off', 'nur Solo – kein Server');
+      let ws;
+      try { ws = this.ws = new WebSocket(custom || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`); }
+      catch (e) { return this.status('off', 'nur Solo – kein Server'); }
       this.status('', 'verbinde…');
       ws.onopen = () => { this.ok = true; this.retry = 0; this.status('ok', 'online'); this.send({ t: 'name', name: playerName() }); autoJoin(); };
       ws.onclose = () => {
