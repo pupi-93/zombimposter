@@ -61,6 +61,109 @@ for (let i = 0; i < 150; i++) { g3.pushInput(1, {}); g3.step(); }
 assert.strictEqual(zz.state, 1, 'zombie chasing');
 assert.ok(v.hp < C.P_HP, 'player got hurt: ' + v.hp);
 
+// ---- special zombies
+function arena(kind, dx) {
+  const ga = new Game();
+  ga.zombies.length = 0; ga.spawnT = 1e9;
+  const pl = ga.addPlayer(1, 'P'); pl.inv = 0;
+  const z = ga.spawnZombie(pl.x + dx, pl.y, kind);
+  return { ga, pl, z };
+}
+function run(ga, n, input, onEvent) {
+  for (let i = 0; i < n; i++) { ga.pushInput(1, input || {}); ga.step(); for (const e of ga.snapshot().e) onEvent && onEvent(e); }
+}
+
+// spitter: winds up, spits acid from range and hurts the player without walking up to him
+{
+  const { ga, pl, z } = arena(4, 240);
+  z.state = 1; z.target = 1;
+  const ev = {};
+  let sawWind = false, sawGlob = false;
+  for (let i = 0; i < 120; i++) {
+    ga.pushInput(1, {}); ga.step();
+    if (z.act === Sim.ACT.SPIT) sawWind = true;
+    const sn = ga.snapshot();
+    if (sn.s.length) sawGlob = true;
+    for (const e of sn.e) ev[e.t] = (ev[e.t] || 0) + 1;
+  }
+  assert.ok(sawWind && sawGlob && ev.spit >= 1 && ev.acid >= 1, 'spitter spits: ' + JSON.stringify(ev));
+  assert.ok(pl.hp < C.P_HP, 'acid hurts: ' + pl.hp);
+  assert.ok(Math.hypot(z.x - pl.x, z.y - pl.y) > 100, 'spitter keeps its distance');
+}
+// spit can be dodged: walking sideways makes it miss
+{
+  const { ga, pl, z } = arena(4, 300);
+  z.state = 1; z.target = 1; z.act = Sim.ACT.SPIT; z.actT = 0.01;
+  ga.step();
+  assert.strictEqual(ga.spits.length, 1, 'glob in the air');
+  run(ga, 30, { my: 1 });
+  assert.strictEqual(pl.hp, C.P_HP, 'dodged the glob');
+}
+
+// bloater: fuses next to the player and bursts, hurting him and nearby zombies
+{
+  const { ga, pl, z } = arena(5, 60);
+  const walker = ga.spawnZombie(pl.x + 60, pl.y + 40, 0);
+  const ev = {};
+  run(ga, 60, {}, (e) => { ev[e.t] = (ev[e.t] || 0) + 1; });
+  assert.ok(ev.fuse === 1 && ev.boom === 1, 'bloater burst: ' + JSON.stringify(ev));
+  assert.ok(!ga.zombies.includes(z) && !ga.zombies.includes(walker), 'burst took the walker along');
+  assert.ok(pl.hp < C.P_HP - 20, 'burst hurts: ' + pl.hp);
+}
+// shooting a bloater from range pops it and kills the crowd around it – credited to the shooter
+{
+  const { ga, pl, z } = arena(5, 300);
+  ga.spawnZombie(pl.x + 330, pl.y + 50, 0); ga.spawnZombie(pl.x + 320, pl.y - 60, 0);
+  const other = ga.spawnZombie(pl.x + 340, pl.y + 10, 5); // chain reaction
+  let booms = 0;
+  for (let i = 0; i < 90 && ga.zombies.length; i++) {
+    ga.pushInput(1, { ax: 1, ay: 0, fire: true }); ga.step();
+    for (const e of ga.snapshot().e) if (e.t === 'boom') booms++;
+    if (ga.zombies.includes(z)) { z.x = pl.x + 300; z.y = pl.y; }
+  }
+  assert.strictEqual(ga.zombies.length, 0, 'crowd gone');
+  assert.strictEqual(booms, 2, 'chain reaction');
+  assert.ok(!ga.zombies.includes(other) && pl.kills === 4, 'kills credited: ' + pl.kills);
+  assert.strictEqual(pl.hp, C.P_HP, 'safe at range');
+}
+
+// screamer: shrieks when it spots you, every zombie around comes running (enraged), then it backs off
+{
+  const { ga, pl, z } = arena(6, 200);
+  const far = ga.spawnZombie(pl.x + 800, pl.y + 300, 0);
+  far.state = 0;
+  let screams = 0;
+  run(ga, 45, {}, (e) => { if (e.t === 'scream') screams++; });
+  assert.strictEqual(screams, 1, 'screamed');
+  assert.ok(far.state !== 0 && far.rage > 0, 'far zombie called + enraged');
+  const d0 = Math.hypot(z.x - pl.x, z.y - pl.y);
+  run(ga, 45);
+  assert.ok(Math.hypot(z.x - pl.x, z.y - pl.y) >= d0 - 5, 'screamer keeps away');
+}
+
+// crawler: lies still, does not see you at mid range in the dark, but grabs you up close
+{
+  const { ga, pl, z } = arena(3, 230);
+  const x0 = z.x;
+  run(ga, 60);
+  assert.ok(z.state === 0 && Math.abs(z.x - x0) < 1, 'crawler lies still and unnoticing');
+  z.x = pl.x + 120;
+  run(ga, 90);
+  assert.strictEqual(z.state, 1, 'crawler noticed you up close');
+  assert.ok(pl.hp < C.P_HP, 'crawler bites');
+}
+
+// spawn mix: all kinds show up over a round
+{
+  const counts = {};
+  for (const t of [30, 90, 150, 210, 270, 310]) {
+    const d = Sim.difficulty(t);
+    for (let i = 0; i < 1000; i++) { const k = Sim.pickKind(d, i / 1000); counts[k] = (counts[k] || 0) + 1; }
+  }
+  for (let k = 0; k < Sim.KINDS.length; k++) assert.ok(counts[k] > 0, 'kind spawns: ' + k);
+  assert.ok(Sim.pickKind(Sim.difficulty(10), 0.99) === 0 && Sim.pickKind(Sim.difficulty(10), 0.05) === 3, 'wave 1: walkers + crawlers');
+}
+
 // difficulty rises over the round
 const d0 = Sim.difficulty(0), d4 = Sim.difficulty(250), dh = Sim.difficulty(C.ROUND);
 assert.ok(d4.target > d0.target && d4.speed > d0.speed && d4.spawnEvery < d0.spawnEvery, 'harder over time');

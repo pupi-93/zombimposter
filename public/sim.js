@@ -41,18 +41,33 @@
     COLORS: ['#4fd1ff', '#ffb547', '#c77dff', '#5dff9b', '#ff6b8b', '#f4f1de'],
   };
 
-  // zombie types: walker, runner (wave 3+), brute (wave 4+)
+  // zombie types (index = kind):
+  // 0 walker · 1 runner (wave 3+) · 2 brute (wave 4+) · 3 crawler (from the start: lies still like a
+  // corpse, only notices you up close) · 4 spitter (wave 2+: acid from range) · 5 bloater (wave 4+:
+  // bursts next to you – or when shot, taking its friends with it) · 6 screamer (wave 2+: shrieks and
+  // calls every zombie around, then keeps its distance)
   const KINDS = [
-    { r: 15, hp: 3, speed: 1, dmg: 14, push: 9 },
-    { r: 13, hp: 2, speed: 1.7, dmg: 9, push: 12 },
-    { r: 21, hp: 12, speed: 0.72, dmg: 30, push: 2 },
+    { name: 'Walker', r: 15, hp: 3, speed: 1, dmg: 14, push: 9 },
+    { name: 'Renner', r: 13, hp: 2, speed: 1.7, dmg: 9, push: 12 },
+    { name: 'Brecher', r: 21, hp: 12, speed: 0.72, dmg: 30, push: 2 },
+    { name: 'Kriecher', r: 12, hp: 2, speed: 0.6, dmg: 12, push: 6, sight: 0.35, still: true },
+    { name: 'Spucker', r: 14, hp: 3, speed: 0.85, dmg: 8, push: 8 },
+    { name: 'Platzer', r: 19, hp: 4, speed: 0.7, dmg: 0, push: 3 },
+    { name: 'Schreier', r: 13, hp: 2, speed: 1.15, dmg: 6, push: 11 },
   ];
+  const Z = {
+    SPIT_RANGE: 330, SPIT_WIND: 0.55, SPIT_CD: 2.6, SPIT_SPEED: 360, SPIT_LIFE: 1.3, SPIT_DMG: 16,
+    FUSE: 0.75, FUSE_DIST: 62, BOOM_R: 135, BOOM_DMG: 45, BOOM_ZDMG: 5,
+    SCREAM_T: 1.1, SCREAM_CD: 9, SCREAM_R: 950, RAGE_T: 5, RAGE: 1.3, SCREAMER_KEEP: 280,
+  };
+  // what a zombie is doing right now (sent to clients so they can animate the telegraph)
+  const ACT = { NONE: 0, SPIT: 1, FUSE: 2, SCREAM: 3 };
 
   const WAVES = [
-    { title: 'WELLE 1', sub: 'Bleib im Licht. Sie hören Schüsse.' },
-    { title: 'WELLE 2', sub: 'Es werden mehr.' },
+    { title: 'WELLE 1', sub: 'Bleib im Licht. Nicht jede Leiche ist tot.' },
+    { title: 'WELLE 2', sub: 'Spucker und Schreier! Schalt sie zuerst aus.' },
     { title: 'WELLE 3', sub: 'Renner gesichtet!' },
-    { title: 'WELLE 4', sub: 'Brecher im Anmarsch.' },
+    { title: 'WELLE 4', sub: 'Brecher und Platzer im Anmarsch.' },
     { title: 'WELLE 5', sub: 'Die Stadt kippt.' },
   ];
 
@@ -72,6 +87,10 @@
       hunt: horde ? 1 : 0.15 + 0.6 * f, // chance a new zombie already hunts a player
       runner: t >= 120 ? Math.min(0.4, 0.15 + 0.4 * (f - 0.4)) : 0,
       brute: t >= 180 ? Math.min(0.15, 0.06 + 0.2 * (f - 0.6)) : 0,
+      crawler: horde ? 0.06 : 0.12,
+      spitter: t >= 60 ? Math.min(0.12, 0.07 + 0.1 * (f - 0.2)) : 0,
+      screamer: t >= 60 ? (horde ? 0.03 : 0.05) : 0,
+      bloater: t >= 180 ? Math.min(0.1, 0.06 + 0.1 * (f - 0.6)) : 0,
       respawn: C.RESPAWN + 5 * f,
     };
   }
@@ -343,6 +362,13 @@
     collideCircle(p, C.PR);
   }
 
+  // pick a zombie kind for a spawn from the current difficulty mix
+  function pickKind(d, r) {
+    const mix = [[2, d.brute], [5, d.bloater], [1, d.runner], [4, d.spitter], [6, d.screamer], [3, d.crawler]];
+    for (const [k, w] of mix) { if (r < w) return k; r -= w; }
+    return 0;
+  }
+
   function sanitizeInput(i) {
     const n = (v) => (typeof v === 'number' && isFinite(v) ? clamp(v, -1, 1) : 0);
     return { mx: n(i && i.mx), my: n(i && i.my), ax: n(i && i.ax), ay: n(i && i.ay), fire: !!(i && i.fire), reload: !!(i && i.reload), seq: (i && i.seq) | 0 };
@@ -356,6 +382,7 @@
       this.players = new Map();
       this.zombies = [];
       this.bullets = [];
+      this.spits = [];
       this.events = [];
       this.nextId = 1;
       this.spawnT = 0;
@@ -366,7 +393,8 @@
       const spawns = MAP.zombieSpawns.filter((s) => MAP.playerSpawns.every((p) => Math.hypot(p.x - s.x, p.y - s.y) > 700));
       for (let i = 0; i < C.Z_START && spawns.length; i++) {
         const sp = spawns.splice(Math.floor(this.rnd() * spawns.length), 1)[0];
-        this.spawnZombie(sp.x, sp.y, 0, difficulty(0));
+        // a few of the "corpses" lying around at the start are crawlers waiting for you
+        this.spawnZombie(sp.x, sp.y, this.rnd() < 0.2 ? 3 : 0, difficulty(0));
       }
     }
 
@@ -379,6 +407,7 @@
         state: 0, // 0 idle, 1 chase, 2 search
         target: null, lx: x, ly: y, searchT: 0, wanderT: 0, wx: 0, wy: 0,
         atkCd: 0, side: this.rnd() < 0.5 ? 1 : -1, speedMul: (0.85 + this.rnd() * 0.3) * K.speed,
+        act: ACT.NONE, actT: 0, abilityCd: 0, rage: 0,
       };
       this.zombies.push(z);
       return z;
@@ -428,6 +457,7 @@
       }
       for (const p of this.players.values()) this.stepPlayer(p, dt, d);
       this.stepBullets(dt);
+      this.stepSpits(dt, d);
       this.stepZombies(dt, d);
       if (!this.over) this.spawnWaves(dt, d);
       // overrun: during the horde nobody respawns – when everyone is down, the round ends
@@ -452,8 +482,7 @@
       });
       const pool = cands.length ? cands : MAP.zombieSpawns;
       const s = pool[Math.floor(this.rnd() * pool.length)];
-      const r = this.rnd();
-      const kind = r < d.brute ? 2 : r < d.brute + d.runner ? 1 : 0;
+      const kind = pickKind(d, this.rnd());
       const z = this.spawnZombie(s.x + (this.rnd() - 0.5) * 20, s.y + (this.rnd() - 0.5) * 20, kind, d);
       if (this.rnd() < d.hunt) {
         const target = alive[Math.floor(this.rnd() * alive.length)];
@@ -560,41 +589,95 @@
     }
 
     hitZombie(z, b, hx, hy) {
-      z.hp--;
-      const a = Math.atan2(b.vy, b.vx), push = KINDS[z.kind].push;
-      z.x += Math.cos(a) * push; z.y += Math.sin(a) * push;
-      collideCircle(z, z.r);
+      const a = Math.atan2(b.vy, b.vx);
       const shooter = this.players.get(b.owner);
       if (z.state !== 1 && shooter && !shooter.dead) { z.state = 1; z.target = shooter.id; z.lx = shooter.x; z.ly = shooter.y; this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y, k: z.kind }); }
       this.emit({ t: 'hit', id: z.id, x: hx, y: hy, a });
-      if (z.hp <= 0) {
-        this.zombies.splice(this.zombies.indexOf(z), 1);
-        if (shooter) shooter.kills++;
-        this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by: b.owner, k: z.kind });
+      this.damageZombie(z, 1, a, b.owner);
+    }
+
+    damageZombie(z, dmg, a, by) {
+      if (z.hp <= 0) return;
+      z.hp -= dmg;
+      const push = KINDS[z.kind].push * Math.min(3, dmg);
+      z.x += Math.cos(a) * push; z.y += Math.sin(a) * push;
+      collideCircle(z, z.r);
+      if (z.act === ACT.SPIT) { z.act = ACT.NONE; z.abilityCd = 1; } // a hit interrupts the spit
+      if (z.hp > 0) return;
+      const i = this.zombies.indexOf(z);
+      if (i >= 0) this.zombies.splice(i, 1);
+      const shooter = this.players.get(by);
+      if (shooter) shooter.kills++;
+      this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by, k: z.kind });
+      if (z.kind === 5) this.explode(z, by);
+    }
+
+    // bloater bursts: hurts players and tears apart zombies around it (chains into other bloaters)
+    explode(z, by) {
+      this.emit({ t: 'boom', x: Math.round(z.x), y: Math.round(z.y) });
+      const R = Z.BOOM_R, d = difficulty(this.time);
+      for (const p of this.players.values()) {
+        if (p.dead) continue;
+        const dist = Math.hypot(p.x - z.x, p.y - z.y);
+        if (dist < R && lineOfSight(z.x, z.y, p.x, p.y)) this.hurtPlayer(p, Math.round(Z.BOOM_DMG * (1 - 0.6 * dist / R) * (0.8 + 0.2 * d.dmg)), d);
       }
+      const victims = this.zombies.filter((o) => Math.hypot(o.x - z.x, o.y - z.y) < R + o.r);
+      for (const o of victims) this.damageZombie(o, Z.BOOM_ZDMG, Math.atan2(o.y - z.y, o.x - z.x), by);
+    }
+
+    hurtPlayer(p, dmg, d) {
+      if (p.dead || p.inv > 0 || dmg <= 0) return;
+      p.hp -= dmg;
+      this.emit({ t: 'phurt', id: p.id, x: p.x, y: p.y });
+      if (p.hp <= 0) {
+        p.hp = 0; p.dead = true; p.respawnT = d.respawn; p.deaths++;
+        this.emit({ t: 'pdie', id: p.id, x: p.x, y: p.y, a: Math.round(p.a * 100) / 100 });
+      }
+    }
+
+    // acid globs from spitters: fly straight, burst on players, walls or after their range
+    stepSpits(dt, d) {
+      const out = [];
+      for (const s of this.spits) {
+        s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+        let hit = null;
+        for (const p of this.players.values()) {
+          if (!p.dead && Math.hypot(p.x - s.x, p.y - s.y) < C.PR + 7) { hit = p; break; }
+        }
+        if (hit) { this.hurtPlayer(hit, Math.round(Z.SPIT_DMG * d.dmg), d); this.emit({ t: 'acid', x: Math.round(s.x), y: Math.round(s.y), p: 1 }); continue; }
+        if (s.life <= 0 || pointBlocked(s.x, s.y, 3)) { this.emit({ t: 'acid', x: Math.round(s.x), y: Math.round(s.y) }); continue; }
+        out.push(s);
+      }
+      this.spits = out;
     }
 
     stepZombies(dt, d) {
       const players = [...this.players.values()].filter((p) => !p.dead);
       const sight = C.Z_SIGHT * d.sight;
-      for (const z of this.zombies) {
-        z.atkCd -= dt;
-        // ---- perception
+      for (const z of [...this.zombies]) {
+        if (z.hp <= 0) continue; // burst by a chain explosion this tick
+        const K = KINDS[z.kind];
+        z.atkCd -= dt; z.abilityCd -= dt; z.rage -= dt;
+        // ---- perception (crawlers lie low: they barely see, but hear and feel you up close)
+        const zs = sight * (K.sight || 1);
         let best = null, bd = 1e9;
         for (const p of players) {
           const dist = Math.hypot(p.x - z.x, p.y - z.y);
-          if (dist > Math.max(C.Z_LIGHT, sight * 1.6)) continue;
-          let seen = dist < C.Z_HEAR;
+          if (dist > Math.max(C.Z_LIGHT, zs * 1.6)) continue;
+          let seen = dist < C.Z_HEAR * (K.still ? 1.5 : 1);
           if (!seen) {
             const chasingThis = z.state === 1 && z.target === p.id;
-            const range = chasingThis || d.horde ? sight * 1.6 : sight;
-            const lit = dist < C.Z_LIGHT && Math.abs(angDiff(Math.atan2(z.y - p.y, z.x - p.x), p.a)) < 0.42;
+            const range = chasingThis || d.horde ? Math.max(sight, zs * 1.6) : zs;
+            const lit = !K.still && dist < C.Z_LIGHT && Math.abs(angDiff(Math.atan2(z.y - p.y, z.x - p.x), p.a)) < 0.42;
             if ((dist < range || lit) && lineOfSight(z.x, z.y, p.x, p.y)) seen = true;
           }
           if (seen && dist < bd) { bd = dist; best = p; }
         }
         if (best) {
-          if (z.state !== 1) this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y, k: z.kind });
+          if (z.state !== 1) {
+            this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y, k: z.kind });
+            if (z.kind === 6 && z.abilityCd <= 0 && z.act === ACT.NONE) { z.act = ACT.SCREAM; z.actT = Z.SCREAM_T; }
+          }
           z.state = 1; z.target = best.id; z.lx = best.x; z.ly = best.y;
         } else if (z.state === 1) {
           z.state = 2; z.searchT = C.Z_FORGET; // run to last known position
@@ -611,15 +694,56 @@
           z.wanderT -= dt;
           if (z.wanderT <= 0) {
             z.wanderT = 2 + this.rnd() * 4;
-            if (this.rnd() < 0.35) { z.wx = 0; z.wy = 0; }
+            if (this.rnd() < 0.35 || K.still) { z.wx = 0; z.wy = 0; }
             else { const a = this.rnd() * Math.PI * 2; z.wx = Math.cos(a); z.wy = Math.sin(a); }
           }
           tx = z.x + z.wx * 50; ty = z.y + z.wy * 50; spd = z.wx || z.wy ? C.Z_WANDER : 0;
         }
-        spd *= z.speedMul * (z.state === 0 ? 1 : d.speed);
+        spd *= z.speedMul * (z.state === 0 ? 1 : d.speed) * (z.rage > 0 ? Z.RAGE : 1);
+        let flee = false;
+
+        // ---- special abilities (each has a telegraph the clients animate via z.act)
+        if (z.act !== ACT.NONE) {
+          z.actT -= dt; spd = 0;
+          if (best) z.a += angDiff(Math.atan2(best.y - z.y, best.x - z.x), z.a) * Math.min(1, dt * 10);
+          if (z.actT <= 0) {
+            const act = z.act;
+            z.act = ACT.NONE;
+            if (act === ACT.SPIT) {
+              z.abilityCd = Z.SPIT_CD * (0.8 + this.rnd() * 0.4);
+              const tgt = best || this.players.get(z.target);
+              if (tgt && !tgt.dead) {
+                // lead the target a little, but keep it dodgeable
+                const ta = Math.atan2(tgt.y - z.y, tgt.x - z.x) + (this.rnd() - 0.5) * 0.12;
+                const sx = z.x + Math.cos(ta) * (z.r + 4), sy = z.y + Math.sin(ta) * (z.r + 4);
+                this.spits.push({ id: this.nextId++, x: sx, y: sy, vx: Math.cos(ta) * Z.SPIT_SPEED, vy: Math.sin(ta) * Z.SPIT_SPEED, life: Z.SPIT_LIFE });
+                this.emit({ t: 'spit', id: z.id, x: Math.round(sx), y: Math.round(sy), a: Math.round(ta * 100) / 100 });
+              }
+            } else if (act === ACT.FUSE) {
+              z.hp = 0;
+              this.zombies.splice(this.zombies.indexOf(z), 1);
+              this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a: z.a, by: 0, k: z.kind });
+              this.explode(z, 0);
+              continue;
+            } else if (act === ACT.SCREAM) {
+              z.abilityCd = Z.SCREAM_CD;
+              this.emit({ t: 'scream', id: z.id, x: Math.round(z.x), y: Math.round(z.y) });
+              for (const o of this.zombies) {
+                if (o === z || Math.hypot(o.x - z.x, o.y - z.y) > Z.SCREAM_R) continue;
+                o.rage = Z.RAGE_T;
+                if (o.state !== 1) { o.state = 2; o.lx = z.lx; o.ly = z.ly; o.searchT = 12; }
+              }
+            }
+          }
+        } else if (z.state === 1 && best) {
+          if (z.kind === 4 && z.abilityCd <= 0 && bd < Z.SPIT_RANGE && bd > 70 && lineOfSight(z.x, z.y, best.x, best.y)) { z.act = ACT.SPIT; z.actT = Z.SPIT_WIND; spd = 0; }
+          else if (z.kind === 4 && bd < Z.SPIT_RANGE * 0.8 && bd > 90) spd *= 0.25; // hangs back between spits
+          else if (z.kind === 5 && bd < Z.FUSE_DIST + z.r) { z.act = ACT.FUSE; z.actT = Z.FUSE; spd = 0; this.emit({ t: 'fuse', id: z.id }); }
+          else if (z.kind === 6 && bd < Z.SCREAMER_KEEP) { flee = true; spd = C.Z_SEARCH * z.speedMul; }
+        }
 
         if (spd > 0) {
-          let a = Math.atan2(ty - z.y, tx - z.x);
+          let a = flee ? Math.atan2(z.y - ty, z.x - tx) : Math.atan2(ty - z.y, tx - z.x);
           // simple obstacle avoidance: probe ahead, swing around blockers
           const probe = 30 + z.r;
           if (pointBlocked(z.x + Math.cos(a) * probe, z.y + Math.sin(a) * probe, z.r - 4)) {
@@ -635,21 +759,14 @@
           }
           z.x += Math.cos(a) * spd * dt;
           z.y += Math.sin(a) * spd * dt;
-          z.a += angDiff(a, z.a) * Math.min(1, dt * 8);
+          z.a += angDiff(flee ? a + Math.PI : a, z.a) * Math.min(1, dt * 8);
         }
 
         // ---- attack
-        if (z.state === 1 && best && bd < C.PR + z.r + 8 && z.atkCd <= 0) {
+        if (z.state === 1 && best && z.act === ACT.NONE && K.dmg > 0 && bd < C.PR + z.r + 8 && z.atkCd <= 0) {
           z.atkCd = C.Z_ATK_CD;
-          this.emit({ t: 'zatk', id: z.id });
-          if (best.inv <= 0) {
-            best.hp -= Math.round(KINDS[z.kind].dmg * d.dmg);
-            this.emit({ t: 'phurt', id: best.id, x: best.x, y: best.y });
-            if (best.hp <= 0) {
-              best.hp = 0; best.dead = true; best.respawnT = d.respawn; best.deaths++;
-              this.emit({ t: 'pdie', id: best.id, x: best.x, y: best.y });
-            }
-          }
+          this.emit({ t: 'zatk', id: z.id, k: z.kind });
+          this.hurtPlayer(best, Math.round(K.dmg * d.dmg), d);
         }
       }
       // separation (no zombie stacking) + walls
@@ -683,8 +800,9 @@
           id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp,
           am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: this.horde ? -1 : Math.ceil(p.respawnT), k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack,
         })),
-        // compact: [id, x, y, angle*100, state, kind]
-        z: this.zombies.map((z) => [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind]),
+        // compact: [id, x, y, angle*100, state, kind, act]
+        z: this.zombies.map((z) => [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind, z.act]),
+        s: this.spits.map((s) => [Math.round(s.x), Math.round(s.y), Math.round(s.vx), Math.round(s.vy)]),
         b: this.bullets.map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) })),
         e: this.events,
       };
@@ -693,5 +811,5 @@
     }
   }
 
-  return { C, MAP, KINDS, WAVES, difficulty, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp };
+  return { C, Z, ACT, MAP, KINDS, WAVES, difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp };
 });

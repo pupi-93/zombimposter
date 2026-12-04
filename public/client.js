@@ -73,6 +73,22 @@
     reload() { this.tone(0.15, 500, 300, 0.05, 'square'); setTimeout(() => this.tone(0.2, 900, 1300, 0.04, 'square'), 380); },
     hurt() { this.tone(0.7, 110, 40, 0.25, 'sine'); this.noiseHit(0.4, 500, 0.15); },
     zdie(v) { this.tone(0.4 * v, 160, 50, 0.4, 'sawtooth'); this.noiseHit(0.4 * v, 400, 0.25); },
+    spit(v) { this.noiseHit(0.5 * v, 1200, 0.12); this.tone(0.3 * v, 300, 900, 0.1, 'sine'); },
+    acid(v) { this.noiseHit(0.35 * v, 5000, 0.35, 'highpass'); this.tone(0.15 * v, 220, 120, 0.2, 'sine'); },
+    fuse(v) { this.tone(0.35 * v, 90, 260, 0.7, 'sawtooth'); this.tone(0.25 * v, 600, 1800, 0.7, 'square'); },
+    boom(v) { this.noiseHit(1.0 * v, 900, 0.6); this.tone(0.9 * v, 90, 25, 0.7, 'sine'); this.noiseHit(0.5 * v, 300, 0.9); },
+    scream(v) {
+      if (!this.ctx || v <= 0.02) return;
+      const c = this.ctx, t = c.currentTime;
+      for (const [f, d] of [[880, 0], [1240, 0.02], [660, 0.05]]) {
+        const o = c.createOscillator(); o.type = 'sawtooth';
+        o.frequency.setValueAtTime(f, t + d); o.frequency.linearRampToValueAtTime(f * 1.35, t + 0.35); o.frequency.linearRampToValueAtTime(f * 0.8, t + 1.1);
+        const l = c.createOscillator(); l.frequency.value = 24; const lg = c.createGain(); lg.gain.value = f * 0.04; l.connect(lg).connect(o.frequency);
+        const fl = c.createBiquadFilter(); fl.type = 'bandpass'; fl.frequency.value = 1600; fl.Q.value = 1.5;
+        const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.22 * v, t + 0.06); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.15);
+        o.connect(fl).connect(g).connect(this.master); o.start(t + d); l.start(t); o.stop(t + 1.2); l.stop(t + 1.2);
+      }
+    },
     siren() {
       if (!this.ctx) return;
       const c = this.ctx, t = c.currentTime;
@@ -226,6 +242,7 @@
   const ents = { p: new Map(), z: new Map() };
   let bullets = [], bulletsAt = 0;
   let particles = [], flashes = [], markers = [];
+  let spits = [], dying = [], rings = [], booms = [];
   let snap = null;
   let shake = 0, hurtFx = 0, gameTime = 0, hintT = 0, reloadStart = 0;
   let lastGrowl = 0, banner = null;
@@ -234,6 +251,7 @@
   function resetWorldState() {
     ents.p.clear(); ents.z.clear();
     bullets = []; particles = []; flashes = []; markers = [];
+    spits = []; dying = []; rings = []; booms = [];
     snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0; banner = null;
     if (!worldClean.width || worldClean.width !== world.width) buildStatic();
     else { wctx.globalCompositeOperation = 'copy'; wctx.drawImage(worldClean, 0, 0); wctx.globalCompositeOperation = 'source-over'; }
@@ -250,14 +268,14 @@
       if (p.d) { e.x = p.x; e.y = p.y; }
     }
     for (const id of ents.p.keys()) if (!seenP.has(id)) ents.p.delete(id);
-    for (const [id, x, y, a100, st, k] of s.z) { // compact: [id, x, y, angle*100, state, kind]
+    for (const [id, x, y, a100, st, k, act] of s.z) { // compact: [id, x, y, angle*100, state, kind, act]
       seenZ.add(id);
       let e = ents.z.get(id);
-      if (!e) { e = { x, y, a: a100 / 100, hitT: 0, atkT: 0, phase: Math.random() * 10 }; ents.z.set(id, e); }
-      e.tx = x; e.ty = y; e.ta = a100 / 100; e.s = st; e.k = k;
+      if (!e) { e = { id, x, y, a: a100 / 100, hitT: 0, atkT: 0, phase: Math.random() * 10 }; ents.z.set(id, e); }
+      e.tx = x; e.ty = y; e.ta = a100 / 100; e.s = st; e.k = k; e.act = act || 0;
     }
     for (const id of ents.z.keys()) if (!seenZ.has(id)) ents.z.delete(id);
-    bullets = s.b; bulletsAt = performance.now();
+    bullets = s.b; spits = s.s || []; bulletsAt = performance.now();
     for (const ev of s.e) handleEvent(ev, myId);
   }
 
@@ -269,24 +287,71 @@
 
   function handleEvent(ev, myId) {
     switch (ev.t) {
-      case 'shot':
+      case 'shot': {
+        const pe = ents.p.get(ev.id); if (pe) pe.recoilT = 0.07;
         if (ev.id === myId && session.predictsShots) break;
         muzzle(ev.x, ev.y, ev.a);
         Sfx.shot(vol(ev.x, ev.y) * 0.8);
         break;
+      }
       case 'hit': {
-        const z = ents.z.get(ev.id); if (z) z.hitT = 0.12;
+        const z = ents.z.get(ev.id); if (z) z.hitT = 0.24;
         blood(ev.x, ev.y, ev.a, 8);
         stampBlood(ev.x + Math.cos(ev.a) * 14, ev.y + Math.sin(ev.a) * 14, 6 + Math.random() * 8);
         Sfx.hit(vol(ev.x, ev.y));
         break;
       }
-      case 'zdie':
-        blood(ev.x, ev.y, ev.a, 22);
-        stampCorpse(ev.x, ev.y, ev.a, ev.k);
+      case 'zdie': {
+        if (ev.k === 5) break; // bloaters burst – handled by 'boom'
+        const ze = ents.z.get(ev.id);
+        blood(ev.x, ev.y, ev.a, ev.k === 2 ? 34 : 22);
+        // falls over backwards (away from the shot), slides a little, then stays as a corpse
+        dying.push({ type: 'z', x: ze ? ze.x : ev.x, y: ze ? ze.y : ev.y, a: ev.a + Math.PI, va: ev.a, k: ev.k, t: 0, dur: ev.k === 2 ? 0.6 : 0.42, slide: ev.k === 2 ? 6 : 14 });
+        if (ev.k === 2 || Math.random() < 0.3) gibs(ev.x, ev.y, ev.a, ev.k === 2 ? 9 : 5);
         Sfx.zdie(vol(ev.x, ev.y));
-        if (ev.by === myId) { shake = Math.max(shake, 4); vibrate(15); }
+        if (ev.by === myId) { shake = Math.max(shake, ev.k === 2 ? 7 : 4); vibrate(15); }
         break;
+      }
+      case 'spit': {
+        for (let i = 0; i < 6; i++) particles.push({ x: ev.x, y: ev.y, vx: Math.cos(ev.a + (Math.random() - 0.5)) * 120, vy: Math.sin(ev.a + (Math.random() - 0.5)) * 120, life: 0.3, max: 0.3, c: '#9be83a', s: 1.5, glow: 1 });
+        Sfx.spit(vol(ev.x, ev.y));
+        break;
+      }
+      case 'acid': {
+        stampAcid(ev.x, ev.y, ev.p ? 10 : 16);
+        for (let i = 0; i < 12; i++) { const aa = Math.random() * 6.28, sp = 40 + Math.random() * 160; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.35 + Math.random() * 0.3, max: 0.6, c: Math.random() < 0.5 ? '#b8ff4a' : '#6fbf1f', s: 2, glow: 1 }); }
+        Sfx.acid(vol(ev.x, ev.y));
+        break;
+      }
+      case 'fuse': { const z = ents.z.get(ev.id); if (z) Sfx.fuse(vol(z.x, z.y)); break; }
+      case 'boom': {
+        const v = vol(ev.x, ev.y);
+        booms.push({ x: ev.x, y: ev.y, t: 0 });
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.45, r: ZSim.Z.BOOM_R, c: '#ffcf7a' });
+        stampBloodArt(wctx, ap(ev.x), ap(ev.y), 24, Math.random, 0.8);
+        stampAcid(ev.x, ev.y, 46);
+        for (let i = 0; i < 46; i++) {
+          const aa = Math.random() * 6.28, sp = 80 + Math.random() * 420, r = Math.random();
+          particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.4 + Math.random() * 0.5, max: 0.9, c: r < 0.35 ? '#9b1616' : r < 0.65 ? '#7fae2a' : r < 0.85 ? '#ffb347' : '#ffe9a8', s: 2 + Math.random() * 2, glow: r >= 0.65 ? 1 : 0 });
+        }
+        gibs(ev.x, ev.y, Math.random() * 6.28, 12, 6.28);
+        Sfx.boom(Math.max(0.25, v));
+        shake = Math.max(shake, 6 + 12 * v); if (v > 0.5) vibrate([60, 30, 90]);
+        break;
+      }
+      case 'scream': {
+        const z = ents.z.get(ev.id);
+        for (let i = 0; i < 3; i++) rings.push({ x: ev.x, y: ev.y, t: -i * 0.18, dur: 0.9, r: 260, c: '#e6dfd2', follow: z });
+        Sfx.scream(Math.max(0.3, vol(ev.x, ev.y)));
+        shake = Math.max(shake, 3); vibrate(30);
+        if (vol(ev.x, ev.y) > 0) toast('Ein Schreier ruft die Horde!', 1600);
+        break;
+      }
+      case 'spawn': {
+        const pe = ents.p.get(ev.id); if (pe) { pe.spawnT = 0.6; pe.lx = null; }
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.5, r: 40, c: '#f4f1de' });
+        break;
+      }
       case 'spark':
         for (let i = 0; i < 6; i++) particles.push({ x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 300, vy: (Math.random() - 0.5) * 300, life: 0.25, max: 0.25, c: '#ffd27a', s: 2, glow: 1 });
         Sfx.spark(vol(ev.x, ev.y));
@@ -310,14 +375,24 @@
       case 'gameover':
         showResults(ev, myId);
         break;
-      case 'zatk': { const z = ents.z.get(ev.id); if (z) z.atkT = 0.25; break; }
-      case 'phurt':
+      case 'zatk': {
+        const z = ents.z.get(ev.id); if (!z) break;
+        z.atkT = 0.3;
+        // the brute's overhead slam shakes the ground
+        if (ev.k === 2) setTimeout(() => { dust(z.x + Math.cos(z.a) * 22, z.y + Math.sin(z.a) * 22, 14); rings.push({ x: z.x + Math.cos(z.a) * 22, y: z.y + Math.sin(z.a) * 22, t: 0, dur: 0.3, r: 34, c: '#a89a80' }); shake = Math.max(shake, 5 * vol(z.x, z.y)); }, 150);
+        break;
+      }
+      case 'phurt': {
+        const pe = ents.p.get(ev.id); if (pe) pe.hurtT = 0.16;
         blood(ev.x, ev.y, Math.random() * 6.28, 6);
         if (ev.id === myId) { hurtFx = 1; shake = Math.max(shake, 9); Sfx.hurt(); vibrate(60); }
         break;
+      }
       case 'pdie': {
-        stampBlood(ev.x, ev.y, 26);
         const p = ents.p.get(ev.id);
+        blood(ev.x, ev.y, Math.random() * 6.28, 18);
+        const pa = ev.a != null ? ev.a : p ? p.a : 0;
+        dying.push({ type: 'p', x: p ? p.x : ev.x, y: p ? p.y : ev.y, a: pa, va: pa + Math.PI, tint: p && p.data ? C.COLORS[p.data.c] : '#ffffff', t: 0, dur: 0.5, slide: 8 });
         if (ev.id === myId) { vibrate([80, 60, 200]); shake = 14; }
         else if (p && p.data) toast(`${p.data.n} wurde gefressen`);
         break;
@@ -330,6 +405,16 @@
   function muzzle(x, y, a) {
     flashes.push({ x, y, a, t: 0.06 });
     particles.push({ x, y, vx: Math.cos(a + 1.6) * 120 + (Math.random() - 0.5) * 40, vy: Math.sin(a + 1.6) * 120, life: 0.6, max: 0.6, c: '#c9a548', s: 2.2, shell: 1 });
+  }
+  // chunks that fly in an arc and splat onto the ground
+  function gibs(x, y, a, n, spread) {
+    for (let i = 0; i < n; i++) {
+      const aa = a + (Math.random() - 0.5) * (spread || 1.8), sp = 70 + Math.random() * 200;
+      particles.push({ x, y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, z: 4, vz: 120 + Math.random() * 200, life: 2, max: 2, c: Math.random() < 0.6 ? '#7a1010' : '#5c6e49', s: 3, gib: 1 });
+    }
+  }
+  function dust(x, y, n) {
+    for (let i = 0; i < n; i++) { const aa = Math.random() * 6.28, sp = 60 + Math.random() * 140; particles.push({ x, y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.4 + Math.random() * 0.3, max: 0.7, c: Math.random() < 0.5 ? '#6d665a' : '#8c8474', s: 2 }); }
   }
   function blood(x, y, a, n) {
     for (let i = 0; i < n; i++) {
@@ -604,10 +689,21 @@
   }
 
   function stampBlood(x, y, r) { stampBloodArt(wctx, Math.round(x * A), Math.round(y * A), Math.max(2, Math.round(r * A))); }
-  function stampCorpse(x, y, a, kind) {
-    stampBlood(x, y, kind === 2 ? 40 : 26);
-    const spr = ZSprites.zombie(a + Math.PI, 0, false, 'dead', kind);
-    wctx.drawImage(spr, Math.round(x * A) - ZSprites.SIZE / 2, Math.round(y * A) - ZSprites.SIZE / 2);
+  // final frame of a death animation, baked into the ground
+  function stampCorpse(d) {
+    stampBlood(d.x, d.y, d.k === 2 ? 40 : d.type === 'p' ? 30 : 26);
+    const spr = d.type === 'p' ? ZSprites.survivor(d.a, 8, d.tint, '', { fall: 4 }) : ZSprites.zombie(d.a, { kind: d.k, fall: 4 });
+    wctx.drawImage(spr, Math.round(d.x * A) - ZSprites.SIZE / 2, Math.round(d.y * A) - ZSprites.SIZE / 2);
+  }
+  // green acid puddle (spitter globs, bloater goo)
+  function stampAcid(x, y, r) {
+    const cx = ap(x), cy = ap(y), R2 = Math.max(2, Math.round(r * A));
+    for (let i = 0; i < R2 * R2 * 1.6; i++) {
+      const aa = Math.random() * 6.28, d = Math.sqrt(Math.random()) * R2;
+      const px = Math.round(cx + Math.cos(aa) * d), py = Math.round(cy + Math.sin(aa) * d * 0.85);
+      wctx.fillStyle = d > R2 * 0.7 ? 'rgba(60,96,18,0.55)' : Math.random() < 0.3 ? 'rgba(150,210,60,0.6)' : 'rgba(92,140,30,0.6)';
+      wctx.fillRect(px, py, 1, 1);
+    }
   }
 
   // ============================================================ sessions
@@ -665,6 +761,7 @@
         this.fireCd = C.FIRE_CD;
         const a = Math.hypot(inp.ax, inp.ay) > 0.15 ? Math.atan2(inp.ay, inp.ax) : (ents.p.get(this.myId) || {}).a || 0;
         muzzle(this.me.x + Math.cos(a) * 22, this.me.y + Math.sin(a) * 22, a);
+        const pe = ents.p.get(this.myId); if (pe) pe.recoilT = 0.07;
         Sfx.shot(0.8);
       }
     }
@@ -999,14 +1096,16 @@
     return e.a + ZSim.angDiff(a, e.a) * 0.5;
   }
   // 8-frame walk cycle driven by distance travelled (no foot sliding), 2 idle frames driven by time
-  function walkFrame(e, nx, ny, cycle, t) {
+  function walkFrame(e, nx, ny, cycle, t, twitch) {
     const d = Math.hypot(nx - (e.lx ?? nx), ny - (e.ly ?? ny));
     e.lx = nx; e.ly = ny;
     if (e.ph == null) e.ph = Math.random();
     e.moveT = d > 0.3 ? 0.15 : Math.max(0, (e.moveT || 0) - 1 / 60);
     if (d < 40) e.walk = (e.walk || e.ph * cycle) + d; // ignore teleports (respawn)
     if (e.moveT > 0) return Math.floor((e.walk / cycle) * 8) % 8;
-    return 8 + (Math.floor(t * 1.4 + e.ph * 2) % 2);
+    const it = Math.floor(t * 1.4 + e.ph * 2);
+    if (twitch && ZSprites.hash(it, Math.floor(e.ph * 1e4), 23) > 0.82) return 10 + (Math.floor(t * 8) % 2);
+    return 8 + (it % 2);
   }
 
   let ox = 0, oy = 0, oxi = 0, oyi = 0;
@@ -1027,6 +1126,7 @@
         e.x = lerp(e.x, e.tx, k); e.y = lerp(e.y, e.ty, k); e.a += ZSim.angDiff(e.ta, e.a) * k;
       }
       for (const z of ents.z.values()) { z.x = lerp(z.x, z.tx, k); z.y = lerp(z.y, z.ty, k); z.a += ZSim.angDiff(z.ta, z.a) * k; z.hitT -= dt; z.atkT -= dt; }
+      for (const e of ents.p.values()) { e.recoilT = (e.recoilT || 0) - dt; e.hurtT = (e.hurtT || 0) - dt; e.spawnT = (e.spawnT || 0) - dt; }
       let focus = ents.p.get(myId), fx = mp.x, fy = mp.y;
       if (meData && meData.d && snap.g && snap.g.h) { // out during the horde: spectate a survivor
         const mate = [...ents.p.values()].find((e) => e.data && !e.data.d);
@@ -1059,6 +1159,13 @@
     // ground particles (blood, shells)
     particles = particles.filter((p) => (p.life -= dt) > 0);
     for (const p of particles) {
+      if (p.gib) {
+        p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vz -= 900 * dt;
+        if (p.z <= 0) { p.life = 0; stampBlood(p.x, p.y, 3 + Math.random() * 3); continue; }
+        B.fillStyle = 'rgba(0,0,0,0.4)'; B.fillRect(ap(p.x), ap(p.y), 2, 1);
+        B.fillStyle = p.c; B.fillRect(ap(p.x), ap(p.y - p.z * 0.6), 2, 2);
+        continue;
+      }
       p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 1 - dt * 6; p.vy *= 1 - dt * 6;
       if (p.glow) continue;
       B.fillStyle = p.c;
@@ -1085,18 +1192,42 @@
       const draw = [];
       for (const z of ents.z.values()) draw.push(['z', z]);
       for (const [id, e] of ents.p) if (e.data && !e.data.d) draw.push(['p', e, id]);
+      // death animations: tip over, then get baked into the ground as a corpse
+      dying = dying.filter((d) => {
+        d.t += dt;
+        if (d.t < d.dur) return true;
+        d.x += Math.cos(d.va) * d.slide; d.y += Math.sin(d.va) * d.slide;
+        stampCorpse(d);
+        return false;
+      });
+      for (const d of dying) draw.push(['d', d]);
       draw.sort((a, b) => a[1].y - b[1].y);
-      for (const [kind, e] of draw) B.drawImage(ZSprites.shadow(kind === 'z' ? e.k : 0), ap(e.x) - SZ + 2, ap(e.y) - SZ + 3);
-      for (const [kind, e, id] of draw) {
-        const fr = walkFrame(e, e.x, e.y, ZSprites.cycleOf(kind, e.k), t);
+      for (const [kind, e] of draw) if (kind !== 'd') B.drawImage(ZSprites.shadow(kind === 'z' ? e.k : 0), ap(e.x) - SZ + 2, ap(e.y) - SZ + 3);
+      for (const [kind, e] of draw) {
         let spr;
-        if (kind === 'z') {
-          const lunge = e.atkT > 0 ? Math.sin((e.atkT / 0.25) * Math.PI) * 4 : 0;
-          spr = ZSprites.zombie(e.a, fr, e.s === 1, e.hitT > 0 ? 'flash' : '', e.k);
-          B.drawImage(spr, ap(e.x + Math.cos(e.a) * lunge * 2) - SZ, ap(e.y + Math.sin(e.a) * lunge * 2) - SZ);
+        if (kind === 'd') {
+          const f = e.t / e.dur, step = Math.min(3, Math.floor(f * 4));
+          const sl = e.slide * (1 - (1 - f) * (1 - f)); // eases out
+          const x = e.x + Math.cos(e.va) * sl, y = e.y + Math.sin(e.va) * sl;
+          spr = e.type === 'p' ? ZSprites.survivor(e.a, 8, e.tint, f < 0.2 ? 'hurt' : '', { fall: step }) : ZSprites.zombie(e.a, { kind: e.k, fall: step, variant: f < 0.15 ? 'flash' : '' });
+          B.drawImage(spr, ap(x) - SZ, ap(y) - SZ);
+        } else if (kind === 'z') {
+          const fr = walkFrame(e, e.x, e.y, ZSprites.cycleOf(kind, e.k), t, true);
+          // attack: 0.3s – wind-up (arms pulled back), then the strike lunges forward
+          const atk = e.atkT > 0 ? (e.atkT > 0.15 ? 'a1' : 'a2') : '';
+          let pose = atk || (e.hitT > 0 ? 'h' : '');
+          let ox = 0, oy = 0;
+          if (e.act === 2) { pose = 'p' + (Math.floor(t * 14) % 4); ox = (Math.random() - 0.5) * 2.5; oy = (Math.random() - 0.5) * 2.5; }
+          const lying = e.k === 3 && e.s === 0 && !pose; // crawlers play dead
+          if (lying) pose = 'lie';
+          const lunge = atk === 'a2' ? Math.sin(((0.15 - e.atkT) / 0.15) * Math.PI) * (e.k === 2 ? 5 : 8) : atk === 'a1' ? -2 : e.hitT > 0 ? -2 : 0;
+          spr = ZSprites.zombie(e.a, { frame: e.act === 3 ? Math.floor(t * 16) % 2 : fr, chase: e.s === 1, variant: e.hitT > 0.17 ? 'flash' : lying ? 'dead' : '', kind: e.k, pose, act: e.act });
+          B.drawImage(spr, ap(e.x + Math.cos(e.a) * lunge + ox) - SZ, ap(e.y + Math.sin(e.a) * lunge + oy) - SZ);
         } else {
           if (e.data.inv && Math.floor(t * 10) % 2) continue;
-          spr = ZSprites.survivor(e.a, fr, C.COLORS[e.data.c] || '#ffffff');
+          const fr = walkFrame(e, e.x, e.y, ZSprites.cycleOf(kind, e.k), t);
+          const reload = e.data.rl ? 1 + (Math.floor(t * 3) % 2) : 0;
+          spr = ZSprites.survivor(e.a, fr, C.COLORS[e.data.c] || '#ffffff', e.hurtT > 0 ? 'hurt' : '', { recoil: e.recoilT > 0, reload });
           B.drawImage(spr, ap(e.x) - SZ, ap(e.y) - SZ);
         }
       }
@@ -1129,7 +1260,20 @@
         B.fillRect(Math.round(bx - dx * i), Math.round(by - dy * i), 1, 1);
       }
     }
-    for (const p of particles) if (p.glow) { B.fillStyle = p.c; B.fillRect(ap(p.x), ap(p.y), 1, 1); }
+    for (const p of particles) if (p.glow) { B.fillStyle = p.c; B.fillRect(ap(p.x), ap(p.y), p.s > 1.8 ? 2 : 1, p.s > 1.8 ? 2 : 1); }
+    // acid globs: wobbling green blobs with a dripping trail
+    for (const sp of spits) {
+      const [sx0, sy0, vx, vy] = sp, sx = (sx0 + vx * bt) * A, sy = (sy0 + vy * bt) * A, l = Math.hypot(vx, vy) || 1;
+      B.fillStyle = 'rgba(150,255,60,0.25)'; B.fillRect(Math.round(sx) - 3, Math.round(sy) - 3, 6, 6);
+      for (let i = 1; i < 6; i++) { B.fillStyle = `rgba(120,220,40,${0.6 - i * 0.1})`; B.fillRect(Math.round(sx - (vx / l) * i * 2), Math.round(sy - (vy / l) * i * 2), 1, 1); }
+      B.fillStyle = '#c8ff6a'; B.fillRect(Math.round(sx) - 1, Math.round(sy) - 1, 2 + (Math.floor(t * 20) % 2), 2);
+    }
+    booms = booms.filter((b) => (b.t += dt) < 0.5);
+    for (const b of booms) {
+      const r = Math.round((40 + b.t * 220) * A * 2), a = 0.7 * (1 - b.t / 0.5);
+      B.fillStyle = banded(B, ap(b.x), ap(b.y), r, a, '255,170,70');
+      B.fillRect(ap(b.x) - r, ap(b.y) - r, r * 2, r * 2);
+    }
     flashes = flashes.filter((f) => (f.t -= dt) > 0);
     for (const f of flashes) {
       const fx = f.x * A, fy = f.y * A, c = Math.cos(f.a), s = Math.sin(f.a);
@@ -1140,7 +1284,7 @@
     }
     B.globalCompositeOperation = 'source-over';
 
-    if (live) drawWorldOverlays(t, myId, meData, mp);
+    if (live) drawWorldOverlays(t, myId, meData, mp, dt);
 
     // vignette + damage, stepped
     B.setTransform(1, 0, 0, 1, 0, 0);
@@ -1174,18 +1318,44 @@
     if (usingTouch) drawSticks();
   }
 
-  function drawWorldOverlays(t, myId, meData, mp) {
+  function drawWorldOverlays(t, myId, meData, mp, dt0) {
     const B = bctx;
     // glowing eyes of hunting zombies
     for (const z of ents.z.values()) {
-      if (z.s !== 1) continue;
       const c = Math.cos(z.a), s = Math.sin(z.a), sc = ZSprites.scaleOf(z.k);
+      const at = (u, v) => [Math.round(z.x * A + c * u * sc - s * v * sc), Math.round(z.y * A + s * u * sc + c * v * sc)];
+      // telegraphs that have to read in the dark: spitter's glowing throat, bloater's blinking fuse
+      if (z.act === 1) {
+        const [gx, gy] = at(5.3, -0.4);
+        pcircle(B, gx, gy, 4, 'rgba(150,255,60,0.35)');
+        B.fillStyle = Math.floor(t * 16) % 2 ? '#d8ff8a' : '#9be83a'; B.fillRect(gx - 1, gy - 1, 3, 3);
+      } else if (z.act === 2 && Math.floor(t * 14) % 2) {
+        const [gx, gy] = at(0, 0);
+        pcircle(B, gx, gy, 11, 'rgba(255,60,30,0.22)');
+        pcircle(B, gx, gy, 3, 'rgba(255,200,120,0.5)');
+      }
+      if (z.s !== 1) continue;
+      const [eu, ev0, esp] = ZSprites.eyesOf(z.k);
       for (const k of [-1, 1]) {
-        const u = 3.2 * sc, v = (-0.5 + 1.2 * k) * sc;
+        const u = eu * sc, v = (ev0 + esp * k) * sc;
         const ex = Math.round(z.x * A + c * u - s * v), ey = Math.round(z.y * A + s * u + c * v);
         B.fillStyle = 'rgba(255,0,0,0.35)'; B.fillRect(ex - 1, ey - 1, 3, 3);
         B.fillStyle = '#ff3a22'; B.fillRect(ex, ey, 1, 1);
       }
+    }
+    // shockwave rings (screams, explosions, slams, respawns)
+    rings = rings.filter((r) => (r.t += dt0) < r.dur);
+    for (const r of rings) {
+      if (r.t < 0) continue;
+      if (r.follow && ents.z.has(r.follow.id)) { r.x = r.follow.x; r.y = r.follow.y; }
+      const f = r.t / r.dur, rad = Math.round(r.r * A * (0.2 + 0.8 * f)), n = Math.max(12, Math.round(rad * 1.5));
+      B.fillStyle = r.c; B.globalAlpha = 0.85 * (1 - f);
+      for (let i = 0; i < n; i++) {
+        if (i % 3 === 2) continue; // broken, pixelly ring
+        const aa = (i / n) * Math.PI * 2;
+        B.fillRect(Math.round(ap(r.x) + Math.cos(aa) * rad), Math.round(ap(r.y) + Math.sin(aa) * rad), 1, 1);
+      }
+      B.globalAlpha = 1;
     }
     // "!" alert glyphs
     markers = markers.filter((m) => (m.t -= 1 / 60) > 0);
@@ -1228,6 +1398,8 @@
       else pool(l.x, l.y, l.r, 0.88 * (l.flicker ? flicker(t, l.x) : 1));
     }
     for (const f of flashes) pool(f.x, f.y, 220, 0.9);
+    for (const b of booms) pool(b.x, b.y, 420 * (1 - b.t), 0.95);
+    for (const sp of spits) pool(sp[0], sp[1], 50, 0.6);
     if (!session) return;
     for (const [, e] of ents.p) {
       if (!e.data || e.data.d) continue;

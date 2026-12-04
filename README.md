@@ -4,7 +4,17 @@ Top-down Koop-Zombie-Shooter mit Online-Lobby. Map: **Ash District** – ein dun
 (Hauptstraße, Querstraßen, Häuserblöcke mit Gassen, Park, Supermarkt-Parkplatz).
 
 **Runde:** 5:00 Countdown bis zur Horde. Jede Minute eine neue Welle – mehr, schnellere, zähere Zombies, die
-zunehmend gezielt auf euch zukommen. Welle 3: Renner, Welle 4: Brecher. Bei 0:00 kommt **die Horde**: alle
+zunehmend gezielt auf euch zukommen.
+
+| Zombie | ab | Verhalten |
+|---|---|---|
+| Walker | Welle 1 | humpelt, jagt dich, wenn er dich sieht |
+| Kriecher | Welle 1 | liegt wie eine Leiche da, sieht schlecht – packt zu, wenn du zu nah kommst |
+| Spucker | Welle 2 | Kehle leuchtet grün auf → spuckt Säure aus der Distanz (seitlich ausweichen!) |
+| Schreier | Welle 2 | kreischt, sobald er dich sieht: alle Zombies im Umkreis kommen gerannt (schneller), er selbst hält Abstand |
+| Renner | Welle 3 | schnell, wenig Leben |
+| Brecher | Welle 4 | riesig, zäh, Bodenstampfer |
+| Platzer | Welle 4 | bläht sich neben dir auf und platzt – aus der Distanz abgeschossen reißt er seine Nachbarn mit (Kettenreaktion) | Bei 0:00 kommt **die Horde**: alle
 Gefallenen kommen ein letztes Mal zurück, danach kein Respawn – wer zuletzt fällt, beendet die Runde (Ergebnis-Screen).
 
 ## Starten
@@ -82,6 +92,7 @@ Free-Plan: Der Server schläft nach ~15 Min ohne Spieler ein, der erste Aufruf b
 - **Lobby**: Raum erstellen (4-Buchstaben-Code), Raumliste live, per Code oder Einladungslink (`?r=CODE`, Teilen-Sheet am Handy) beitreten, Bereit-Status, Host startet. Drop-in während laufender Runde. Bis 6 Spieler.
 - **Netcode**: autoritativer Server mit 30 Hz, Client-Prediction + Reconciliation für die eigene Figur (keine Eingabeverzögerung), Interpolation für alle anderen.
 - **Zombie-KI**: wandern idle herum → entdecken dich (Sichtlinie im Dunkeln ~300 px, Taschenlampe auf sie gerichtet ~470 px, ganz nah immer) → jagen dich → suchen deine letzte bekannte Position, wenn sie dich verlieren. Schüsse locken sie an. Gebäude blockieren Sicht, Autos nicht.
+- **Animationen**: Lauf-/Idle-Zyklen mit Zucken, Angriff (Ausholen → Zuschlagen), Taumeln bei Treffern, Todessturz mit Wegrutschen → Leiche bleibt liegen, Gibs, Spucker-/Platzer-/Schreier-Telegraphs; Survivor mit Rückstoß, Nachladen, Treffer-Flash, Todessturz, Respawn-Ring.
 - **Pixel Art**: Szene wird in Low-Res (1 Pixel = 2 Welteinheiten) gerendert und ganzzahlig hochskaliert. Figuren sind prozedurale Pixel-Sprites (`public/sprites.js`) mit 16 Blickrichtungen, Laufanimation und automatischer Outline; Licht in harten Stufen.
 - **Atmosphäre**: Lightmap mit Taschenlampen-Kegeln, flackernden/kaputten Laternen, brennenden Fässern; rot glühende Augen = „du wurdest entdeckt“; Blut & Leichen bleiben liegen; synthetisierte Sounds (keine Assets); Haptik am Handy.
 - **Solo testen** funktioniert komplett offline im Browser (gleiche Simulation wie der Server).
