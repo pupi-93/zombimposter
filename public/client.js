@@ -2,6 +2,9 @@
 (() => {
   'use strict';
   const { C } = ZSim;
+  // build walk cycles in the background while the menu is up (sprite worker)
+  ZSprites.prewarm([0, 3, 1, 2, 4, 5, 6], [C.COLORS[0]]);
+  setTimeout(() => ZSprites.prewarm([], C.COLORS), 4000);
   // the city being shown: a client-side copy built from the round's seed, kept in sync via snapshots
   let MAP = ZSim.MAP, mapKey = '';
   const $ = (s) => document.querySelector(s);
@@ -874,7 +877,7 @@
   function stampCorpse(d) {
     stampBlood(d.x, d.y, d.k === 2 ? 40 : d.type === 'p' ? 30 : 26);
     const spr = d.type === 'p' ? ZSprites.survivor(d.a, 8, d.tint, '', { fall: 4 }) : ZSprites.zombie(d.a, { kind: d.k, fall: 4 });
-    wctx.drawImage(spr, Math.round(d.x * A) - ZSprites.SIZE / 2, Math.round(d.y * A) - ZSprites.SIZE / 2);
+    ZSprites.draw(wctx, spr, Math.round(d.x * A) - ZSprites.SIZE / 2, Math.round(d.y * A) - ZSprites.SIZE / 2);
   }
   function stampScorch(x, y, r) {
     const cx = ap(x), cy = ap(y), R2 = Math.max(3, Math.round(r * A));
@@ -1326,6 +1329,25 @@
     return gr;
   }
 
+  // banded light pools as cached sprites: a gradient per light per frame was a big
+  // share of the frame on phones; now each (radius, strength, colour) is rasterised once
+  const glowCache = new Map();
+  function glow(g, x, y, r, a, col) {
+    r = r < 64 ? Math.max(1, Math.round(r)) : Math.round(r / 4) * 4;
+    const vx = g === bctx ? oxi : 0, vy = g === bctx ? oyi : 0, vw = g === bctx ? BW + 2 : g.canvas.width, vh = g === bctx ? BH + 2 : g.canvas.height;
+    if (x + r < vx || y + r < vy || x - r > vx + vw || y - r > vy + vh || a <= 0.004) return;
+    const aq = Math.round(a * 48) / 48, key = r + '|' + aq + '|' + col;
+    let c = glowCache.get(key);
+    if (!c) {
+      if (glowCache.size > 400) glowCache.clear();
+      c = document.createElement('canvas'); c.width = c.height = r * 2;
+      const cg = c.getContext('2d');
+      cg.fillStyle = banded(cg, r, r, r, aq, col); cg.fillRect(0, 0, r * 2, r * 2);
+      glowCache.set(key, c);
+    }
+    g.drawImage(c, Math.round(x - r), Math.round(y - r));
+  }
+
   function myPos(alpha) {
     const m = session.me;
     return { x: lerp(m.px, m.x, alpha), y: lerp(m.py, m.y, alpha) };
@@ -1448,7 +1470,7 @@
       });
       for (const d of dying) draw.push(['d', d]);
       draw.sort((a, b) => a[1].y - b[1].y);
-      for (const [kind, e] of draw) if (kind !== 'd') B.drawImage(ZSprites.shadow(kind === 'z' ? e.k : 0), ap(e.x) - SZ + 2, ap(e.y) - SZ + 3);
+      for (const [kind, e] of draw) if (kind !== 'd') ZSprites.draw(B, ZSprites.shadow(kind === 'z' ? e.k : 0), ap(e.x) - SZ + 2, ap(e.y) - SZ + 3);
       for (const [kind, e] of draw) {
         let spr;
         if (kind === 'd') {
@@ -1456,7 +1478,7 @@
           const sl = e.slide * (1 - (1 - f) * (1 - f)); // eases out
           const x = e.x + Math.cos(e.va) * sl, y = e.y + Math.sin(e.va) * sl;
           spr = e.type === 'p' ? ZSprites.survivor(e.a, 8, e.tint, f < 0.2 ? 'hurt' : '', { fall: step }) : ZSprites.zombie(e.a, { kind: e.k, fall: step, variant: f < 0.15 ? 'flash' : '' });
-          B.drawImage(spr, ap(x) - SZ, ap(y) - SZ);
+          ZSprites.draw(B, spr, ap(x) - SZ, ap(y) - SZ);
         } else if (kind === 'z') {
           const fr = walkFrame(e, e.x, e.y, ZSprites.cycleOf(kind, e.k), t, true);
           // attack: 0.3s – wind-up (arms pulled back), then the strike lunges forward
@@ -1468,13 +1490,13 @@
           if (lying) pose = 'lie';
           const lunge = atk === 'a2' ? Math.sin(((0.15 - e.atkT) / 0.15) * Math.PI) * (e.k === 2 ? 5 : 8) : atk === 'a1' ? -2 : e.hitT > 0 ? -2 : 0;
           spr = ZSprites.zombie(e.a, { frame: e.act === 3 ? Math.floor(t * 16) % 2 : fr, chase: e.s === 1, variant: e.hitT > 0.17 ? 'flash' : lying ? 'dead' : '', kind: e.k, pose, act: e.act });
-          B.drawImage(spr, ap(e.x + Math.cos(e.a) * lunge + ox) - SZ, ap(e.y + Math.sin(e.a) * lunge + oy) - SZ);
+          ZSprites.draw(B, spr, ap(e.x + Math.cos(e.a) * lunge + ox) - SZ, ap(e.y + Math.sin(e.a) * lunge + oy) - SZ);
         } else {
           if (e.data.inv && Math.floor(t * 10) % 2) continue;
           const fr = walkFrame(e, e.x, e.y, ZSprites.cycleOf(kind, e.k), t);
           const reload = e.data.rl ? 1 + (Math.floor(t * 3) % 2) : 0;
           spr = ZSprites.survivor(e.a, fr, C.COLORS[e.data.c] || '#ffffff', e.hurtT > 0 ? 'hurt' : '', { recoil: e.recoilT > 0, reload });
-          B.drawImage(spr, ap(e.x) - SZ, ap(e.y) - SZ);
+          ZSprites.draw(B, spr, ap(e.x) - SZ, ap(e.y) - SZ);
         }
       }
     }
@@ -1507,19 +1529,17 @@
       if (l.kind !== 'fire' && !ZSim.lampOn(MAP, l)) continue;
       const f = l.kind === 'fire' ? 0.85 + (ft % 3) * 0.06 : l.flicker ? flicker(t, l.x) : 1;
       const r = l.r * A * 0.85 * fog;
-      B.fillStyle = banded(B, ap(l.x), ap(l.y), r, l.kind === 'fire' ? 0.2 * f : 0.09 * f, l.kind === 'fire' ? '255,110,30' : l.green ? '120,255,170' : '255,190,110');
-      B.fillRect(ap(l.x) - r, ap(l.y) - r, r * 2, r * 2);
+      glow(B, ap(l.x), ap(l.y), r, l.kind === 'fire' ? 0.2 * f : 0.09 * f, l.kind === 'fire' ? '255,110,30' : l.green ? '120,255,170' : '255,190,110');
     }
-    for (const pf of pumpFires()) { const r = 120; B.fillStyle = banded(B, ap(pf.x), ap(pf.y), r, 0.22, '255,110,30'); B.fillRect(ap(pf.x) - r, ap(pf.y) - r, r * 2, r * 2); }
+    for (const pf of pumpFires()) { const r = 120; glow(B, ap(pf.x), ap(pf.y), r, 0.22, '255,110,30'); }
     // alarm: hazard lights blink on the car
     for (const c of MAP.cars) if (c.alarmT > 0 && Math.floor(t * 4) % 2) {
-      for (const [px, py] of [[c.x, c.y], [c.x + c.w, c.y], [c.x, c.y + c.h], [c.x + c.w, c.y + c.h]]) { B.fillStyle = banded(B, ap(px), ap(py), 14, 0.6, '255,170,40'); B.fillRect(ap(px) - 14, ap(py) - 14, 28, 28); B.fillStyle = '#ffd27a'; B.fillRect(ap(px) - 1, ap(py) - 1, 2, 2); }
+      for (const [px, py] of [[c.x, c.y], [c.x + c.w, c.y], [c.x, c.y + c.h], [c.x + c.w, c.y + c.h]]) { glow(B, ap(px), ap(py), 14, 0.6, '255,170,40'); B.fillStyle = '#ffd27a'; B.fillRect(ap(px) - 1, ap(py) - 1, 2, 2); }
     }
     // helicopter searchlight: a pale cone down to the beam spot
-    if (heli) { const r = 70; B.fillStyle = banded(B, ap(heli[2]), ap(heli[3]), r, 0.25, '220,235,255'); B.fillRect(ap(heli[2]) - r, ap(heli[3]) - r, r * 2, r * 2); }
+    if (heli) { const r = 70; glow(B, ap(heli[2]), ap(heli[3]), r, 0.25, '220,235,255'); }
     for (const f of flashes) {
-      B.fillStyle = banded(B, ap(f.x), ap(f.y), 40, 0.5, '255,200,120');
-      B.fillRect(ap(f.x) - 40, ap(f.y) - 40, 80, 80);
+      glow(B, ap(f.x), ap(f.y), 40, 0.5, '255,200,120');
     }
     const bt = (performance.now() - bulletsAt) / 1000;
     for (const b of bullets) {
@@ -1540,8 +1560,7 @@
     booms = booms.filter((b) => (b.t += dt) < 0.5);
     for (const b of booms) {
       const r = Math.round((40 + b.t * 220) * A * 2), a = 0.7 * (1 - b.t / 0.5);
-      B.fillStyle = banded(B, ap(b.x), ap(b.y), r, a, '255,170,70');
-      B.fillRect(ap(b.x) - r, ap(b.y) - r, r * 2, r * 2);
+      glow(B, ap(b.x), ap(b.y), r, a, '255,170,70');
     }
     flashes = flashes.filter((f) => (f.t -= dt) > 0);
     for (const f of flashes) {
@@ -1724,8 +1743,7 @@
           const fx = Math.round((cx + h) * CELL + Math.sin(t * 0.15 + h * 6.28) * 12);
           const fy = Math.round((cy + h2) * CELL + Math.cos(t * 0.12 + h2 * 6.28) * 8);
           const r = 40 + Math.floor(ZSprites.hash(cx, cy, 73) * 5) * 14;
-          B.fillStyle = banded(B, fx, fy, r, 0.16, '120,128,140');
-          B.fillRect(fx - r, fy - r, r * 2, r * 2);
+          glow(B, fx, fy, r, 0.16, '120,128,140');
         }
       }
     }
@@ -1803,8 +1821,10 @@
   const flCtx = flash.getContext('2d');
   const CASTS = { building: 1, wall: 1, door: 1, shelf: 1 };
   // shadow volumes: every edge of an opaque box, pushed far away from the light
+  // one shadow quad per solid: from its two silhouette corners (widest angle seen from the
+  // light) out to just past the end of the cone, plus the block itself
   function castShadows(g, px, py, range) {
-    const lx = px * A - oxi, ly = py * A - oyi, far = 4000;
+    const lx = px * A - oxi, ly = py * A - oyi, far = range * A * 1.15;
     g.globalCompositeOperation = 'destination-out';
     g.fillStyle = '#000';
     g.beginPath();
@@ -1813,15 +1833,21 @@
       if (s.x > px + range || s.x + s.w < px - range || s.y > py + range || s.y + s.h < py - range) continue;
       if (px > s.x && px < s.x + s.w && py > s.y && py < s.y + s.h) continue;
       const x0 = s.x * A - oxi, y0 = s.y * A - oyi, x1 = x0 + s.w * A, y1 = y0 + s.h * A;
-      const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-      for (let i = 0; i < 4; i++) {
-        const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % 4];
-        const da = Math.hypot(ax - lx, ay - ly) || 1, db = Math.hypot(bx - lx, by - ly) || 1;
-        g.moveTo(ax, ay); g.lineTo(bx, by);
-        g.lineTo(bx + ((bx - lx) / db) * far, by + ((by - ly) / db) * far);
-        g.lineTo(ax + ((ax - lx) / da) * far, ay + ((ay - ly) / da) * far);
-        g.closePath();
+      const ca = Math.atan2((y0 + y1) / 2 - ly, (x0 + x1) / 2 - lx);
+      let lo = Infinity, hi = -Infinity, ax = 0, ay = 0, bx = 0, by = 0;
+      for (const [cx, cy] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) {
+        let d = Math.atan2(cy - ly, cx - lx) - ca;
+        if (d > Math.PI) d -= Math.PI * 2; else if (d < -Math.PI) d += Math.PI * 2;
+        if (d < lo) { lo = d; ax = cx; ay = cy; }
+        if (d > hi) { hi = d; bx = cx; by = cy; }
       }
+      const da = Math.hypot(ax - lx, ay - ly) || 1, db = Math.hypot(bx - lx, by - ly) || 1;
+      const q = [[ax, ay], [ax + ((ax - lx) / da) * far, ay + ((ay - ly) / da) * far], [bx + ((bx - lx) / db) * far, by + ((by - ly) / db) * far], [bx, by]];
+      let area = 0;
+      for (let i = 0; i < 4; i++) area += q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1];
+      if (area < 0) q.reverse(); // same winding as rect(), so 'nonzero' never cancels the overlap
+      g.moveTo(q[0][0], q[0][1]); g.lineTo(q[1][0], q[1][1]); g.lineTo(q[2][0], q[2][1]); g.lineTo(q[3][0], q[3][1]); g.closePath();
+      g.rect(x0, y0, x1 - x0, y1 - y0);
     }
     g.fill('nonzero');
     g.globalCompositeOperation = 'source-over';
@@ -1841,8 +1867,7 @@
     const pool = (x, y, r, a) => {
       const [lx, ly] = toL(x, y), R2 = r * A;
       if (lx < -R2 || ly < -R2 || lx > light.width + R2 || ly > light.height + R2) return;
-      L.fillStyle = banded(L, lx, ly, R2, a, '0,0,0');
-      L.fillRect(lx - R2, ly - R2, R2 * 2, R2 * 2);
+      glow(L, lx, ly, R2, a, '0,0,0');
     };
     const fogK = wx === 'fog' ? 0.8 : 1;
     for (const l of MAP.lights) {

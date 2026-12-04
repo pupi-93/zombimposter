@@ -269,24 +269,64 @@
   const SHAPES = { s: survivor, z: zombie, shadow };
 
   // ------------------------------------------------------------ rasteriser
-  function build(type, dir, opts, variant) {
+  // The shape is sampled once per pose on a half-pixel grid in sprite space; each of the
+  // 16 directions is then just a rotated lookup into that grid (16× fewer shape calls).
+  const RES = 2, N = SIZE * RES, sources = new Map();
+  const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  // deadline: stop early and return null (the next call carries on where this one left off)
+  function source(type, opts, deadline) {
+    const key = type + JSON.stringify(opts);
+    let e = sources.get(key);
+    if (e && e.row === N) return e.src;
+    if (!e) {
+      if (sources.size > 600) for (const [k, v] of sources) if (v.row === N) sources.delete(k);
+      e = { src: new Int32Array(N * N), row: 0 };
+      sources.set(key, e);
+    }
+    const f = SHAPES[type], src = e.src;
+    while (e.row < N) {
+      if (deadline !== undefined && now() > deadline) return null;
+      const j = e.row++, v = (j + 0.5) / RES - C;
+      for (let i = 0; i < N; i++) {
+        const col = f((i + 0.5) / RES - C, v, opts);
+        if (!col) continue;
+        const [r, g, b] = rgb(col);
+        src[j * N + i] = ((r << 16) | (g << 8) | b) + 1;
+      }
+    }
+    return src;
+  }
+  function draw(g, s, x, y) { g.drawImage(s, x, y); }
+  function toCanvas(px) {
     const cv = document.createElement('canvas');
     cv.width = cv.height = SIZE;
-    const g = cv.getContext('2d');
-    const img = g.createImageData(SIZE, SIZE);
-    const d = img.data;
+    cv.getContext('2d').putImageData(new ImageData(px, SIZE, SIZE), 0, 0);
+    return cv;
+  }
+  function build(type, dir, opts, variant, deadline) {
+    const px = raster(type, dir, opts, variant, deadline);
+    return px && toCanvas(px);
+  }
+  // pixels of one sprite (RGBA, SIZE×SIZE); null if the deadline hit first
+  function raster(type, dir, opts, variant, deadline) {
+    const fall0 = opts.fall || 0;
+    const src = source(type, fall0 ? Object.assign({}, opts, { fall: 0 }) : opts, deadline);
+    if (!src) return null;
+    const d = new Uint8ClampedArray(SIZE * SIZE * 4);
     const a = (dir / DIRS) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
-    const f = SHAPES[type];
     // fall: 0..1 – the body tips over backwards (stretches away from its facing) and darkens
     const fall = opts.fall || 0;
+    const fu = 1 / (1 + 0.22 * fall), fv = 1 / (1 + 0.06 * fall), fo = 2.2 * fall;
     const solid = new Uint8Array(SIZE * SIZE);
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         const dx = x + 0.5 - C, dy = y + 0.5 - C;
-        const u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
-        const col = fall ? f(u / (1 + 0.22 * fall) + 2.2 * fall, v / (1 + 0.06 * fall), opts) : f(u, v, opts);
-        if (!col) continue;
-        let [r, gg, b] = rgb(col);
+        const u = (dx * ca + dy * sa) * fu + fo, v = (-dx * sa + dy * ca) * fv;
+        const iu = Math.floor((u + C) * RES), iv = Math.floor((v + C) * RES);
+        if (iu < 0 || iv < 0 || iu >= N || iv >= N) continue;
+        const px = src[iv * N + iu];
+        if (!px) continue;
+        let r = ((px - 1) >> 16) & 255, gg = ((px - 1) >> 8) & 255, b = (px - 1) & 255;
         if (variant === 'flash') { r = 240; gg = 236; b = 220; }
         if (variant === 'dead') { r *= 0.62; gg *= 0.62; b *= 0.62; }
         if (variant === 'hurt') { r = Math.min(255, r * 0.7 + 80); gg *= 0.6; b *= 0.6; }
@@ -305,70 +345,139 @@
         d[i] = OUTLINE[0]; d[i + 1] = OUTLINE[1]; d[i + 2] = OUTLINE[2]; d[i + 3] = 255;
       }
     }
-    g.putImageData(img, 0, 0);
-    return cv;
+    return d;
   }
 
   function dirIndex(angle) {
     return ((Math.round(angle / ((Math.PI * 2) / DIRS)) % DIRS) + DIRS) % DIRS;
   }
 
-  // ---- build budget: building a sprite costs ~0.3–3 ms, so a crowd of new poses could
-  // stall a frame. Each frame gets a small budget (tick). A miss past the budget shows a
-  // close sprite that is already built and queues the real one; idle budget pre-builds
-  // every walk frame of each kind/tint that has been seen.
+  // ---- sprite builds off the main thread. Rasterising costs ~1 ms per sprite on a phone and a
+  // crowd needs thousands of poses, so a Web Worker (this same file) renders the pixels and
+  // the page only wraps finished ones into canvases, within a small budget per frame (tick).
+  // Until a sprite arrives, a close one that is already built stands in for it. Without a
+  // worker the same queue is rasterised here, a little per frame.
   let budgetEnd = Infinity;
   const urgent = new Map(), warm = [], warmed = new Set();
-  const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
-  function get(key, make, fallbacks) {
+  const inFlight = new Map(), ready = [];
+  let worker = null;
+  const SCRIPT = typeof document !== 'undefined' && document.currentScript ? document.currentScript.src : null;
+  if (SCRIPT && typeof Worker !== 'undefined') {
+    try {
+      worker = new Worker(SCRIPT);
+      worker.onmessage = (e) => { for (const r of e.data) ready.push(r); };
+      worker.onerror = () => { // fall back to building here
+        worker = null;
+        for (const [k, spec] of inFlight) warm.push([k, (dl) => build(spec[0], spec[1], spec[2], spec[3], dl)]);
+        inFlight.clear();
+      };
+    } catch (e) { worker = null; }
+  }
+  function send(jobs, isUrgent) {
+    const out = [];
+    for (const j of jobs) if (!cache.has(j[0]) && !inFlight.has(j[0])) { inFlight.set(j[0], j[1]); out.push(j); }
+    if (out.length) worker.postMessage({ u: isUrgent, jobs: out });
+  }
+  const makeOf = (spec) => (dl) => build(spec[0], spec[1], spec[2], spec[3], dl);
+  function get(key, spec, fallbacks) {
     let s = cache.get(key);
     if (s) return s;
-    if (fallbacks && now() > budgetEnd) {
-      for (const k of fallbacks) { const f = cache.get(k); if (f) { urgent.set(key, make); return f; } }
+    if (fallbacks) {
+      if (!worker) {
+        s = budgetEnd === Infinity ? build(...spec) : build(spec[0], spec[1], spec[2], spec[3], budgetEnd);
+        if (s) { cache.set(key, s); return s; }
+      }
+      for (const k of fallbacks) {
+        const f = cache.get(k);
+        if (f) { if (worker) send([[key, spec]], true); else urgent.set(key, makeOf(spec)); return f; }
+      }
     }
-    s = make(); cache.set(key, s);
+    s = build(...spec); cache.set(key, s); // nothing close enough yet: build it now
     return s;
+  }
+  function warmUp(jobs) {
+    if (worker) send(jobs, false);
+    else for (const [k, spec] of jobs) warm.unshift([k, makeOf(spec)]);
   }
   function tick(ms) {
     budgetEnd = now() + ms;
+    let i = 0;
+    while (i < ready.length && now() < budgetEnd) {
+      const [k, px] = ready[i++];
+      inFlight.delete(k);
+      if (!cache.has(k)) cache.set(k, toCanvas(px));
+    }
+    if (i) ready.splice(0, i);
     for (const [k, make] of urgent) {
       if (now() > budgetEnd) return;
+      if (!cache.has(k)) { const s = make(budgetEnd); if (!s) return; cache.set(k, s); }
       urgent.delete(k);
-      if (!cache.has(k)) cache.set(k, make());
     }
-    while (warm.length && now() < budgetEnd) warm.pop()();
+    while (warm.length && now() < budgetEnd) {
+      const [k, make] = warm[warm.length - 1];
+      if (!cache.has(k)) { const s = make(budgetEnd); if (!s) return; cache.set(k, s); }
+      warm.pop();
+    }
   }
+  const pending = () => warm.length + urgent.size + inFlight.size + ready.length;
 
   // survivor(angle, frame, tint, variant, x) – x: { recoil, reload, fall (0..4, 4 = corpse) }
   const sKey = (dir, frame, tint, variant, recoil, reload, fall) => `s|${dir}|${frame}|${tint}|${variant || ''}|${recoil ? 1 : 0}|${reload || 0}|${fall}`;
+  const sSpec = (dir, frame, tint, variant, x, fall) => ['s', dir, { frame, t: [tint, shade(tint, 0.66), shade(tint, 1.25)], recoil: !!x.recoil, reload: x.reload || 0, dead: fall >= 2, fall: fall / 4 }, variant || ''];
   function survivorSprite(angle, frame, tint, variant, x) {
     x = x || {};
     const dir = dirIndex(angle), fall = x.fall || 0;
-    const make = () => build('s', dir, { frame, t: [tint, shade(tint, 0.66), shade(tint, 1.25)], recoil: x.recoil, reload: x.reload, dead: fall >= 2, fall: fall / 4 }, variant);
-    if (!warmed.has('s' + tint)) {
-      warmed.add('s' + tint);
-      for (let d = 0; d < DIRS; d++) for (let f = 0; f < FRAMES; f++) warm.unshift(() => survivorSprite(d * Math.PI * 2 / DIRS, f, tint, '', {}));
-    }
+    warmS(tint);
+    const key = sKey(dir, frame, tint, variant, x.recoil, x.reload, fall), hit = cache.get(key);
+    if (hit) return hit;
     const fb = fall ? null : [sKey(dir, frame, tint, '', x.recoil, x.reload, 0), sKey(dir, frame, tint, '', 0, 0, 0), sKey(dir, 0, tint, '', 0, 0, 0)];
-    return get(sKey(dir, frame, tint, variant, x.recoil, x.reload, fall), make, fb);
+    return get(key, sSpec(dir, frame, tint, variant, x, fall), fb);
   }
   // zombie(angle, o) – o: { frame, chase, variant, kind, pose, act, fall (0..4, 4 = corpse) }
   const zKey = (dir, frame, chase, variant, kind, pose, act, fall) => `z|${dir}|${frame}|${chase ? 1 : 0}|${variant || ''}|${kind}|${pose || ''}|${act}|${fall}`;
+  const zSpec = (dir, frame, chase, variant, kind, pose, act, fall) => ['z', dir, { frame, chase: !!chase, dead: variant === 'dead' || fall >= 2, kind, pose: pose || '', act, fall: fall / 4 }, variant || ''];
   function zombieSprite(angle, o) {
     const dir = dirIndex(angle), kind = o.kind || 0, fall = o.fall || 0, act = o.act || 0;
     // a hit flash lasts a few frames: one white silhouette per direction/pose is enough
     const frame = o.variant === 'flash' && !fall ? 0 : o.frame || 0;
-    const make = () => build('z', dir, { frame, chase: o.chase, dead: o.variant === 'dead' || fall >= 2, kind, pose: o.pose, act, fall: fall / 4 }, o.variant);
-    if (!warmed.has('z' + kind)) {
-      warmed.add('z' + kind);
-      for (const ch of [0, 1]) for (let d = 0; d < DIRS; d++) for (let f = 0; f < FRAMES; f++) warm.unshift(() => zombieSprite(d * Math.PI * 2 / DIRS, { frame: f, chase: ch, kind }));
-    }
+    warmZ(kind);
+    const key = zKey(dir, frame, o.chase, o.variant, kind, o.pose, act, fall), hit = cache.get(key);
+    if (hit) return hit; // fast path: no closures or fallback lists for cached sprites
     let fb = null;
+    if (fall > 0 && fall < 4) { // mid-tumble: an earlier step will do for a frame (the corpse itself is exact)
+      fb = [];
+      for (let k = fall - 1; k >= 1; k--) fb.push(zKey(dir, frame, o.chase, '', kind, '', 0, k));
+      fb.push(zKey(dir, 0, false, 'flash', kind, '', 0, 0), zKey(dir, 0, false, '', kind, '', 0, 0));
+    }
     if (!fall) {
       fb = [zKey(dir, frame, o.chase, '', kind, o.pose, act, 0), zKey(dir, frame, o.chase, '', kind, '', 0, 0)];
       for (let df = 1; df < FRAMES / 2; df++) for (const f of [(frame + df) % FRAMES, (frame - df + FRAMES) % FRAMES]) fb.push(zKey(dir, f, o.chase, '', kind, '', 0, 0), zKey(dir, f, !o.chase, '', kind, '', 0, 0));
+      // last resort: a neighbouring direction (better a few degrees off than a stalled frame)
+      for (let dd = 1; dd <= 2; dd++) for (const d of [(dir + dd) % DIRS, (dir - dd + DIRS) % DIRS]) for (let f = 0; f < FRAMES; f++) fb.push(zKey(d, f, o.chase, '', kind, '', 0, 0));
     }
-    return get(zKey(dir, frame, o.chase, o.variant, kind, o.pose, act, fall), make, fb);
+    return get(key, zSpec(dir, frame, o.chase, o.variant, kind, o.pose, act, fall), fb);
+  }
+  // queue every walk frame of a survivor tint / zombie kind (no-op once queued)
+  function warmS(tint) {
+    if (warmed.has('s' + tint)) return;
+    warmed.add('s' + tint);
+    const jobs = [];
+    for (let d = 0; d < DIRS; d++) for (let f = 0; f < FRAMES; f++) jobs.push([sKey(d, f, tint, '', 0, 0, 0), sSpec(d, f, tint, '', {}, 0)]);
+    warmUp(jobs);
+  }
+  function warmZ(kind) {
+    if (warmed.has('z' + kind)) return;
+    warmed.add('z' + kind);
+    const jobs = [];
+    for (const ch of [0, 1]) for (let d = 0; d < DIRS; d++) for (let f = 0; f < FRAMES; f++) jobs.push([zKey(d, f, ch, '', kind, '', 0, 0), zSpec(d, f, ch, '', kind, '', 0, 0)]);
+    for (let fall = 1; fall <= 4; fall++) for (let d = 0; d < DIRS; d++) jobs.push([zKey(d, 0, false, '', kind, '', 0, fall), zSpec(d, 0, false, '', kind, '', 0, fall)]); // death tumble
+    warmUp(jobs);
+  }
+  // start building in the background (e.g. while the menu is open); only with a worker
+  function prewarm(kinds, tints) {
+    if (!worker) return;
+    for (const t of tints || []) warmS(t);
+    for (const k of kinds || []) warmZ(k);
   }
   const SHADOW = [1, 0.9, 1.45, 0.85, 0.95, 1.35, 0.9];
   function shadowSprite(kind) {
@@ -382,5 +491,27 @@
   // world units travelled per full walk cycle (matches the stride length on screen)
   const cycleOf = (type, kind) => (type === 'p' ? 88 : [56, 92, 78, 44, 60, 52, 80][kind || 0]);
 
-  root.ZSprites = { SIZE, FRAMES, survivor: survivorSprite, zombie: zombieSprite, tick, shadow: shadowSprite, scaleOf, eyesOf, cycleOf, shade, hash };
+  root.ZSprites = { SIZE, FRAMES, survivor: survivorSprite, zombie: zombieSprite, tick, draw, pending, prewarm, shadow: shadowSprite, scaleOf, eyesOf, cycleOf, shade, hash };
+
+  // ---- running as the sprite worker: rasterise queued jobs in short slices so urgent ones
+  // (sprites on screen right now) can overtake the warm-up queue
+  if (typeof importScripts === 'function' && typeof document === 'undefined') {
+    const uq = [], wq = [];
+    let wi = 0, running = false;
+    const loop = () => {
+      const end = now() + 10, out = [], buffers = [];
+      while ((uq.length || wi < wq.length) && now() < end) {
+        const [key, [type, dir, opts, variant]] = uq.length ? uq.shift() : wq[wi++];
+        const px = raster(type, dir, opts, variant);
+        out.push([key, px]); buffers.push(px.buffer);
+      }
+      if (wi >= wq.length) { wq.length = 0; wi = 0; }
+      if (out.length) self.postMessage(out, buffers);
+      if (uq.length) setTimeout(loop, 0); else if (wi < wq.length) setTimeout(loop, 6); else running = false; // warm-up: leave the core some air
+    };
+    self.onmessage = (e) => {
+      for (const j of e.data.jobs) (e.data.u ? uq : wq).push(j);
+      if (!running) { running = true; setTimeout(loop, 0); }
+    };
+  }
 })(typeof self !== 'undefined' ? self : this);
