@@ -17,8 +17,19 @@ Im gleichen WLAN mitspielen: `http://<deine-LAN-IP>:3000` auf dem Handy öffnen.
 Der Workflow `.github/workflows/pages.yml` testet die Simulation und veröffentlicht `public/` bei jedem Push.
 Einmalig aktivieren: **Settings → Pages → Source: GitHub Actions**.
 
-Auf Pages läuft nur **Solo** (statisches Hosting, kein WebSocket-Server). Für Online-Spiel
-`server.js` z. B. auf Render/Fly.io hosten und in `public/config.js` `window.ZI_SERVER = 'wss://…'` setzen.
+Auf Pages allein läuft nur **Solo** (statisches Hosting). Online-Spiel braucht den Server:
+
+## Server auf Render (kostenlos)
+
+1. https://dashboard.render.com → mit GitHub anmelden
+2. **New → Blueprint** → Repo `zombimposter` wählen → **Apply** (liest `render.yaml`)
+3. Die Service-URL (z. B. `https://zombimposter.onrender.com`) in `public/config.js` als
+   `window.ZI_SERVER` eintragen und pushen → die GitHub Page spielt online.
+
+Test ohne Commit: `https://pupi-93.github.io/zombimposter/?server=https://<dein-service>.onrender.com`
+
+Free-Plan: Der Server schläft nach ~15 Min ohne Spieler ein, der erste Aufruf braucht dann bis zu 1 Minute
+(Menü zeigt „Server wacht auf…“). `GET /healthz` liefert Status.
 
 ## Steuerung
 

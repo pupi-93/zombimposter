@@ -1,0 +1,16 @@
+# Render Blueprint – game server (lobby + WebSocket) on the free plan.
+# Render dashboard → New → Blueprint → pick this repository → Apply.
+services:
+  - type: web
+    name: zombimposter
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: claude/ecstatic-dirac-kmzhct
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

@@ -601,20 +601,26 @@
   const net = {
     ws: null, id: null, ok: false, retry: 0,
     connect() {
-      const custom = window.ZI_SERVER;
+      // server: ?server=… (testing) > config.js > same host that served the page
+      const custom = (new URLSearchParams(location.search).get('server') || window.ZI_SERVER || '').trim()
+        .replace(/^http(s?):\/\//, 'ws$1://').replace(/\/+$/, '');
       const staticHost = location.protocol === 'file:' || /github\.io$|claudeusercontent|claude\.ai/.test(location.hostname);
       if (!custom && staticHost) return this.status('off', 'nur Solo – kein Server');
       let ws;
       try { ws = this.ws = new WebSocket(custom || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`); }
       catch (e) { return this.status('off', 'nur Solo – kein Server'); }
       this.status('', 'verbinde…');
-      ws.onopen = () => { this.ok = true; this.retry = 0; this.status('ok', 'online'); this.send({ t: 'name', name: playerName() }); autoJoin(); };
+      // free hosting sleeps when idle – tell the player why it takes a moment
+      clearTimeout(this.wakeT);
+      this.wakeT = setTimeout(() => { if (ws.readyState === 0) this.status('', 'Server wacht auf… (bis 1 Min)'); }, 3500);
+      ws.onopen = () => { clearTimeout(this.wakeT); this.ok = true; this.retry = 0; this.status('ok', 'online'); this.send({ t: 'name', name: playerName() }); autoJoin(); };
       ws.onclose = () => {
         this.ok = false;
         this.status('off', 'offline – nur Solo');
         if (session && !session.local) { endSession(); show('screen-menu'); toast('Verbindung verloren'); }
         room = null;
-        setTimeout(() => this.connect(), Math.min(10000, 1000 * 2 ** this.retry++));
+        clearTimeout(this.wakeT);
+        setTimeout(() => this.connect(), Math.min(8000, 1000 * 2 ** this.retry++));
       };
       ws.onmessage = (m) => this.onMessage(JSON.parse(m.data));
     },

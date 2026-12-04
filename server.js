@@ -12,7 +12,9 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 // ------------------------------------------------------------ static files
 const server = http.createServer((req, res) => {
-  let url = decodeURIComponent((req.url || '/').split('?')[0]);
+  let url;
+  try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch { res.writeHead(400); return res.end(); }
+  if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: wss.clients.size })); }
   if (url === '/') url = '/index.html';
   const file = path.normalize(path.join(PUBLIC, url));
   if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
@@ -185,4 +187,4 @@ setInterval(() => {
   }
 }, 10000);
 
-server.listen(PORT, () => console.log(`ZOMBIMPOSTER läuft auf http://localhost:${PORT}`));
+server.listen(PORT, '0.0.0.0', () => console.log(`ZOMBIMPOSTER läuft auf http://localhost:${PORT}`));
