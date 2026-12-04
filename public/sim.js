@@ -60,6 +60,15 @@
     FUSE: 0.75, FUSE_DIST: 62, BOOM_R: 135, BOOM_DMG: 45, BOOM_ZDMG: 5,
     SCREAM_T: 1.1, SCREAM_CD: 9, SCREAM_R: 950, RAGE_T: 5, RAGE: 1.3, SCREAMER_KEEP: 280,
   };
+  // interactive world
+  const WORLD = {
+    BARRICADE_T: 1.6, DOOR_HP: 30, BARRICADE_HP: 110, TAP: 0.35,
+    BASH: [10, 8, 45, 6, 6, 10, 5], // door damage per second by zombie kind
+    MED: 4, MED_HEAL: 60,
+    BARREL: { r: 150, p: 50, z: 8 }, PUMP: { r: 240, p: 70, z: 12 },
+    ALARM_T: 12, ALARM_R: 950, GEN_NOISE: 700, FIRE_R: 46,
+    HELI_FIRST: [60, 100], HELI_EVERY: [80, 130], HELI_SPEED: 260, HELI_NOISE: 600,
+  };
   // what a zombie is doing right now (sent to clients so they can animate the telegraph)
   const ACT = { NONE: 0, SPIT: 1, FUSE: 2, SCREAM: 3 };
 
@@ -105,47 +114,82 @@
     };
   }
 
+  // ---------------------------------------------------------------- options
+  // feature switches, chosen in the options menu (host decides for a room)
+  const FLAGS = { INTERIORS: 1, DOORS: 2, ALARMS: 4, BARRELS: 8, GENERATORS: 16, PHARMACY: 32, RANDOM: 64, WEATHER: 128, HELI: 256 };
+  const FLAG_LIST = [
+    ['INTERIORS', 'Begehbare Gebäude', 'Supermarkt, Polizeiwache, Wohnhäuser, Tankstellen-Shop'],
+    ['DOORS', 'Türen & Barrikaden', 'Türen öffnen, schließen, verbarrikadieren – Zombies brechen sie auf'],
+    ['ALARMS', 'Autoalarm', 'Schüsse auf Autos lösen Alarm aus und locken Zombies an'],
+    ['BARRELS', 'Fässer & Tankstelle', 'Rote Fässer und Zapfsäulen explodieren'],
+    ['GENERATORS', 'Generatoren', 'Stromausfall in Vierteln – Generatoren schalten die Laternen'],
+    ['PHARMACY', 'Apotheke', 'Medizinschrank heilt, Vorrat ist begrenzt'],
+    ['RANDOM', 'Zufällige Stadt', 'Jede Runde ein neuer Stadtplan'],
+    ['WEATHER', 'Wetter', 'Regen, Nebel oder Gewitter'],
+    ['HELI', 'Hubschrauber', 'Suchscheinwerfer über der Stadt lockt Zombies an'],
+  ].map(([key, label, desc]) => ({ key, bit: FLAGS[key], label, desc }));
+  const ALL_FLAGS = FLAG_LIST.reduce((a, f) => a | f.bit, 0);
+  const DEFAULT_SEED = 4242;
+  const WEATHERS = ['clear', 'rain', 'fog', 'storm'];
+
   // ---------------------------------------------------------------- map
-  // "Ash District": a dark neighbourhood – main road (Ash Street), cross streets,
-  // building blocks with back alleys, a park and a supermarket parking lot.
-  function buildMap() {
-    const W = C.W, H = C.H, SW = 90; // sidewalk width
-    const rnd = mulberry32(4242);
-    const solids = [], lights = [], zones = [], alleys = [];
+  // A dark neighbourhood generated from a seed: two horizontal and two vertical roads, nine blocks
+  // (building rows with back alleys, a park, a supermarket lot, a gas station), walk-in buildings
+  // (supermarket, police station, pharmacy, houses), doors, explosive barrels, generators, wrecks.
+  const WALL = 18, DOOR_W = 76;
+  function buildMap(seed, flags) {
+    seed = (seed >>> 0) || DEFAULT_SEED;
+    flags = flags == null ? ALL_FLAGS : flags & ALL_FLAGS;
+    const has = (f) => !!(flags & f);
+    const W = C.W, H = C.H, SW = 90, T = WALL;
+    const rnd = mulberry32(seed);
+    const solids = [], lights = [], zones = [], alleys = [], interiors = [];
     const S = (x, y, w, h, kind, extra) => { const s = Object.assign({ x, y, w, h, kind }, extra || {}); solids.push(s); return s; };
+    const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const reserved = []; // in front of doors: nothing may be placed there later
+    const blocked = (x, y, pad) => solids.some((s) => !s.gone && x > s.x - pad && x < s.x + s.w + pad && y > s.y - pad && y < s.y + s.h + pad)
+      || reserved.some((r) => Math.hypot(r.x - x, r.y - y) < pad + 56);
+    const overlaps = (r, pad) => solids.some((s) => r.x < s.x + s.w + pad && r.x + r.w + pad > s.x && r.y < s.y + s.h + pad && r.y + r.h + pad > s.y)
+      || (pad >= 0 && reserved.some((q) => q.x > r.x - 60 && q.x < r.x + r.w + 60 && q.y > r.y - 60 && q.y < r.y + r.h + 60));
 
     S(-200, -200, W + 400, 200, 'border'); S(-200, H, W + 400, 200, 'border');
     S(-200, 0, 200, H, 'border'); S(W, 0, 200, H, 'border');
 
+    // road grid shifts with the seed
+    const v1 = 1500 + Math.round(rnd() * 500), v2 = 3700 + Math.round(rnd() * 450);
+    const h1 = 1250 + Math.round(rnd() * 400), h2 = Math.min(2950, h1 + 400 + 820 + Math.round(rnd() * 420));
     const roads = [
-      { x: 0, y: 1500, w: W, h: 400, o: 'h', lanes: 4 }, // Ash Street
-      { x: 0, y: 3000, w: W, h: 260, o: 'h', lanes: 2 },
-      { x: 1800, y: 0, w: 260, h: H, o: 'v', lanes: 2 },
-      { x: 4000, y: 0, w: 260, h: H, o: 'v', lanes: 2 },
+      { x: 0, y: h1, w: W, h: 400, o: 'h', lanes: 4 }, // Ash Street
+      { x: 0, y: h2, w: W, h: 260, o: 'h', lanes: 2 },
+      { x: v1, y: 0, w: 260, h: H, o: 'v', lanes: 2 },
+      { x: v2, y: 0, w: 260, h: H, o: 'v', lanes: 2 },
     ];
     const hRoads = roads.filter((r) => r.o === 'h'), vRoads = roads.filter((r) => r.o === 'v');
     const crossings = [];
     for (const h of hRoads) for (const v of vRoads) crossings.push({ x: v.x, y: h.y, w: v.w, h: h.h });
     const nearCrossing = (x, y, pad) => crossings.some((c) => x > c.x - pad && x < c.x + c.w + pad && y > c.y - pad && y < c.y + c.h + pad);
+    const onStreet = (x, y) => roads.some((r) => x > r.x - SW && x < r.x + r.w + SW && y > r.y - SW && y < r.y + r.h + SW);
+    const spawn = { x: Math.round((v1 + 260 + v2) / 2), y: h1 + 200 };
 
-    const xs = [[0, 1800 - SW], [2060 + SW, 4000 - SW], [4260 + SW, W]];
-    const ys = [[0, 1500 - SW], [1900 + SW, 3000 - SW], [3260 + SW, H]];
+    const xs = [[0, v1 - SW], [v1 + 260 + SW, v2 - SW], [v2 + 260 + SW, W]];
+    const ys = [[0, h1 - SW], [h1 + 400 + SW, h2 - SW], [h2 + 260 + SW, H]];
 
     function dumpster(x, y) { if (rnd() < 0.5) S(x - 22, y - 35, 44, 70, 'dumpster'); else S(x - 35, y - 22, 70, 44, 'dumpster'); }
 
+    const plain = []; // ordinary buildings that may become walk-in
     function buildingBlock(x0, y0, x1, y1) {
       const h = y1 - y0, rows = h > 900 ? 2 : 1, back = 150, pad = 14;
       const rowH = rows === 2 ? (h - pad * 2 - back) / 2 : h - pad * 2;
       for (let r = 0; r < rows; r++) {
         const ry = y0 + pad + r * (rowH + back);
-        const faceTop = rows === 2 ? r === 0 : true;
+        const faceTop = rows === 2 ? r === 0 : y0 > 0;
         let x = x0 + (x0 === 0 ? 0 : pad);
         const xe = x1 - (x1 === W ? 0 : pad);
         while (x < xe - 160) {
           let bw = 320 + rnd() * 380;
           if (x + bw > xe - 260) bw = xe - x;
           const bh = rowH - rnd() * 60;
-          S(x, faceTop ? ry : ry + rowH - bh, bw, bh, 'building');
+          plain.push(S(Math.round(x), Math.round(faceTop ? ry : ry + rowH - bh), Math.round(bw), Math.round(bh), 'building'));
           x += bw;
           if (x >= xe - 10) break;
           const aw = 120 + rnd() * 60;
@@ -177,48 +221,221 @@
       alleys.push({ x: x0 + 120, y: y0 + 120 }, { x: x1 - 120, y: y0 + 120 }, { x: x1 - 120, y: y1 - 120 });
     }
 
+    let store = null;
     function parkingLot(x0, y0, x1, y1) {
       zones.push({ kind: 'lot', x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
-      S(x0 + 14, y0 + 14, 560, 300, 'building', { store: 1 }); // supermarket
+      store = S(x0 + 14, y0 + 14, 620, 320, 'building', { store: 1 }); // supermarket
       const cols = ['#5b3a2e', '#38455c', '#6b6b63', '#3e5a43', '#702b2b', '#4a4a52', '#2f3d4f'];
-      for (const ry of [y0 + 420, y0 + 650]) {
+      for (const ry of [y0 + 440, y0 + 670]) {
         for (let x = x0 + 80; x < x1 - 120; x += 110) {
           if (rnd() < 0.55) S(x, ry, 82, 170, 'car', { color: cols[(rnd() * cols.length) | 0], parked: 1 });
         }
       }
-      for (const lx of [x0 + 700, x0 + 1200]) lights.push({ x: lx, y: y0 + 610, r: 260, kind: 'lamp', post: 1, broken: rnd() < 0.3 });
+      for (const lx of [x0 + 700, x0 + 1200]) lights.push({ x: lx, y: y0 + 630, r: 260, kind: 'lamp', post: 1, broken: rnd() < 0.3 });
       lights.push({ x: x1 - 160, y: y0 + 170, r: 230, kind: 'fire' }); S(x1 - 175, y0 + 155, 30, 30, 'barrel');
       alleys.push({ x: x1 - 200, y: y0 + 100 }, { x: x0 + 900, y: y0 + 120 });
     }
 
-    for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
-      const [x0, x1] = xs[i], [y0, y1] = ys[j];
-      if (i === 0 && j === 1) park(x0, y0, x1, y1);
-      else if (i === 1 && j === 1) parkingLot(x0, y0, x1, y1);
-      else buildingBlock(x0, y0, x1, y1);
+    let shop = null;
+    const pumps = [];
+    function gasStation(x0, y0, x1, y1) {
+      // forecourt faces the nearer road; shop behind it, the rest of the block is built up
+      const top = y0 > 0 && (y1 >= H || rnd() < 0.5);
+      const fy = top ? y0 : y1 - 440;
+      zones.push({ kind: 'gas', x: x0, y: fy, w: x1 - x0, h: 440 });
+      const cx = Math.round((x0 + x1) / 2), iy = top ? fy + 150 : fy + 234;
+      for (const dx of [-250, -130, 96, 216]) pumps.push(S(cx + dx, iy, 34, 56, 'pump', { hp: 3, big: 1 }));
+      zones.push({ kind: 'canopy', x: cx - 300, y: iy - 50, w: 600, h: 156 });
+      lights.push({ x: cx - 120, y: iy + 28, r: 250, kind: 'lamp', post: 1, inner: 1 }, { x: cx + 120, y: iy + 28, r: 250, kind: 'lamp', post: 1, inner: 1, flicker: true });
+      shop = S(cx - 230, top ? fy + 300 : fy - 140, 460, 280, 'building', { shop: 1 });
+      const ry0 = top ? shop.y + shop.h + 150 : y0, ry1 = top ? y1 : shop.y - 150;
+      if (ry1 - ry0 > 400) buildingBlock(x0, ry0, x1, ry1);
+      alleys.push({ x: x0 + 140, y: fy + 220 }, { x: x1 - 140, y: fy + 220 });
     }
 
-    // wrecks on the roads (crossings stay passable)
+    // block roles change with the seed
+    const cells = [];
+    for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) cells.push({ i, j, x0: xs[i][0], x1: xs[i][1], y0: ys[j][0], y1: ys[j][1] });
+    shuffle(cells);
+    const lotCell = cells.find((c) => c.y1 - c.y0 >= 880 && c.x1 - c.x0 >= 1300) || cells[0];
+    const rest = cells.filter((c) => c !== lotCell);
+    const parkCell = rest[0];
+    const gasCell = has(FLAGS.BARRELS) ? rest.find((c) => c !== parkCell && c.y1 - c.y0 >= 700) : null;
+    for (const c of cells) {
+      if (c === parkCell) park(c.x0, c.y0, c.x1, c.y1);
+      else if (c === lotCell) parkingLot(c.x0, c.y0, c.x1, c.y1);
+      else if (c === gasCell) gasStation(c.x0, c.y0, c.x1, c.y1);
+      else buildingBlock(c.x0, c.y0, c.x1, c.y1);
+    }
+
+    // ---- walk-in buildings: outer walls with door gaps, rooms and furniture inside
+    const doors = [];
+    function makeInterior(b, type) {
+      solids.splice(solids.indexOf(b), 1);
+      const it = { id: interiors.length, type, x: b.x, y: b.y, w: b.w, h: b.h, entrances: [], spawns: [] };
+      interiors.push(it);
+      const ix = b.x + T, iy = b.y + T, iw = b.w - 2 * T, ih = b.h - 2 * T;
+      it.ix = ix; it.iy = iy; it.iw = iw; it.ih = ih;
+      // which sides can have a door: outside must be free; prefer the street
+      const outPt = (sd, a, dist) => sd === 'n' ? [a, b.y - dist] : sd === 's' ? [a, b.y + b.h + dist] : sd === 'w' ? [b.x - dist, a] : [b.x + b.w + dist, a];
+      const sideLen = (sd) => (sd === 'n' || sd === 's' ? b.w : b.h);
+      const sideStart = (sd) => (sd === 'n' || sd === 's' ? b.x : b.y);
+      const opp = { n: 's', s: 'n', w: 'e', e: 'w' };
+      const okSide = (sd) => {
+        const [x, y] = outPt(sd, sideStart(sd) + sideLen(sd) / 2, 60);
+        return x > 40 && x < W - 40 && y > 40 && y < H - 40 && !blocked(x, y, 24);
+      };
+      const sides = ['n', 's', 'w', 'e'].filter(okSide);
+      if (!sides.length) { solids.push(b); interiors.pop(); return null; }
+      const street = sides.filter((sd) => { const [x, y] = outPt(sd, sideStart(sd) + sideLen(sd) / 2, 120); return onStreet(x, y); });
+      const front = street.length ? street[Math.floor(rnd() * street.length)] : sides[0];
+      it.front = front;
+      const gaps = { n: [], s: [], w: [], e: [] };
+      const L = sideLen(front);
+      // a door position whose outside is free (dumpsters, cars…)
+      const doorAt = (sd, first) => {
+        const ls = sideStart(sd), ll = sideLen(sd);
+        for (let k = 0; k < 10; k++) {
+          const a = k === 0 ? first : ls + 70 + rnd() * (ll - 140);
+          const [x, y] = outPt(sd, a, 46);
+          if (!blocked(x, y, 26)) return a;
+        }
+        return null;
+      };
+      const fa = doorAt(front, sideStart(front) + L / 2 + (rnd() - 0.5) * Math.max(0, L - 260) * 0.5);
+      if (fa == null) { solids.push(b); interiors.pop(); return null; }
+      gaps[front].push(fa);
+      // second entrance on a side wall, near the front (keeps the back rooms free for walls)
+      if (type !== 'pharmacy') {
+        const lat = ['n', 's', 'w', 'e'].filter((sd) => sd !== front && sd !== opp[front] && sides.includes(sd));
+        if (lat.length) {
+          const sd = lat[Math.floor(rnd() * lat.length)], ls = sideStart(sd), ll = sideLen(sd);
+          const frontFirst = front === 'n' || front === 'w';
+          const la = doorAt(sd, frontFirst ? ls + Math.max(70, ll * 0.28) : ls + ll - Math.max(70, ll * 0.28));
+          if (la != null) gaps[sd].push(la);
+        }
+      }
+      for (const sd of ['n', 's', 'w', 'e']) {
+        const horiz = sd === 'n' || sd === 's';
+        const fixed = sd === 'n' ? b.y : sd === 's' ? b.y + b.h - T : sd === 'w' ? b.x : b.x + b.w - T;
+        let a0 = horiz ? b.x : b.y + T;
+        const aEnd = horiz ? b.x + b.w : b.y + b.h - T;
+        const cuts = gaps[sd].slice().sort((p, q) => p - q);
+        for (const c of cuts) {
+          const g0 = Math.round(c - DOOR_W / 2), g1 = g0 + DOOR_W;
+          if (g0 > a0) horiz ? S(a0, fixed, g0 - a0, T, 'wall', { it: it.id }) : S(fixed, a0, T, g0 - a0, 'wall', { it: it.id });
+          let door = null;
+          if (has(FLAGS.DOORS)) door = horiz ? S(g0, fixed, DOOR_W, T, 'door', { it: it.id, st: rnd() < 0.55 ? 1 : 0, hp: 30, horiz: 1 }) : S(fixed, g0, T, DOOR_W, 'door', { it: it.id, st: rnd() < 0.55 ? 1 : 0, hp: 30 });
+          if (door) doors.push(door);
+          const mid = g0 + DOOR_W / 2, [ox, oy] = outPt(sd, mid, 46), [qx, qy] = outPt(sd, mid, -T - 46), [dx, dy] = outPt(sd, mid, -T / 2);
+          it.entrances.push({ x: dx, y: dy, ox, oy, ix: qx, iy: qy, door, side: sd });
+          reserved.push({ x: ox, y: oy });
+          a0 = g1;
+        }
+        if (aEnd > a0) horiz ? S(a0, fixed, aEnd - a0, T, 'wall', { it: it.id }) : S(fixed, a0, T, aEnd - a0, 'wall', { it: it.id });
+      }
+      // local frame: a = along the front wall, d = depth into the building
+      const LA = front === 'n' || front === 's' ? iw : ih, LD = front === 'n' || front === 's' ? ih : iw;
+      const R = (a, d, la, ld) => {
+        a = Math.round(a); d = Math.round(d); la = Math.round(la); ld = Math.round(ld);
+        if (front === 'n') return { x: ix + a, y: iy + d, w: la, h: ld };
+        if (front === 's') return { x: ix + a, y: iy + ih - d - ld, w: la, h: ld };
+        if (front === 'w') return { x: ix + d, y: iy + a, w: ld, h: la };
+        return { x: ix + iw - d - ld, y: iy + a, w: ld, h: la };
+      };
+      const clearOfDoors = (r, m) => it.entrances.every((e) => {
+        const cx = Math.max(r.x, Math.min(e.ix, r.x + r.w)), cy = Math.max(r.y, Math.min(e.iy, r.y + r.h));
+        return Math.hypot(cx - e.ix, cy - e.iy) > m;
+      });
+      const put = (r, kind, extra, pad) => {
+        if (!clearOfDoors(r, 70) || overlaps(r, pad == null ? 0 : pad)) return null;
+        return S(r.x, r.y, r.w, r.h, kind, Object.assign({ it: it.id }, extra));
+      };
+      const inner = (a, d) => R(a, d, 0, 0);
+      const light = (a, d, extra) => { const p = inner(a, d); lights.push(Object.assign({ x: p.x, y: p.y, r: 190, kind: 'lamp', post: 1, inner: 1 }, extra)); };
+      if (type === 'store' || type === 'gas') {
+        for (let d = 110; d + 24 < LD - 80; d += 112) {
+          const gapA = LA * (0.3 + rnd() * 0.4);
+          put(R(110, d, gapA - 50 - 110, 24), 'shelf', {}, 0);
+          put(R(gapA + 50, d, LA - 110 - gapA - 50, 24), 'shelf', {}, 0);
+        }
+        put(R(LA * 0.15, 34, 70, 26), 'counter', {}, 20);
+        put(R(LA * 0.72, 34, 70, 26), 'counter', {}, 20);
+        light(LA / 2, LD / 2, { flicker: true });
+      } else if (type === 'pharmacy') {
+        put(R(60, LD * 0.45, LA - 170, 22), 'counter', {}, 0);
+        it.cab = put(R(LA / 2 - 26, LD - 26, 52, 26), 'medcab', {}, 0);
+        put(R(24, LD - 24, LA * 0.3, 24), 'shelf', {}, 10);
+        put(R(LA - 24 - LA * 0.3, LD - 24, LA * 0.3, 24), 'shelf', {}, 10);
+        put(R(0, 40, 24, LD * 0.35), 'shelf', {}, 0);
+        light(LA / 2, LD * 0.7, { r: 170, green: 1 });
+      } else if (type === 'police') {
+        put(R(LA * 0.3, 70, LA * 0.4, 26), 'counter', {}, 0);
+        const wd = Math.round(LD * 0.55), gapA = 60 + rnd() * (LA - 220);
+        put(R(0, wd, gapA, 14), 'wall', {}, -1);
+        put(R(gapA + 90, wd, LA - gapA - 90, 14), 'wall', {}, -1);
+        for (let k = 1; k <= 2; k++) put(R((LA * k) / 3 - 5, wd + 14, 10, LD - wd - 14), 'bars', {}, -1);
+        light(LA / 2, wd * 0.5, { flicker: true });
+      } else { // house: front room, back rooms, some furniture
+        const wd = Math.round(LD * 0.5), gapA = 50 + rnd() * (LA - 200);
+        put(R(0, wd, gapA, 14), 'wall', {}, -1);
+        put(R(gapA + 90, wd, LA - gapA - 90, 14), 'wall', {}, -1);
+        const wa = Math.round(LA * (0.35 + rnd() * 0.3)), gapD = wd + 14 + 30 + rnd() * Math.max(10, LD - wd - 160);
+        if (Math.abs(wa - gapA - 45) > 70) {
+          put(R(wa, wd + 14, 14, gapD - wd - 14), 'wall', {}, -1);
+          put(R(wa, gapD + 90, 14, LD - gapD - 90), 'wall', {}, -1);
+        }
+        const furn = [[90, 32], [56, 56], [70, 100], [40, 40], [100, 30]];
+        for (let i = 0, n = 0; i < 40 && n < 4; i++) {
+          const [fw, fh] = furn[Math.floor(rnd() * furn.length)];
+          const r = rnd() < 0.5 ? R(20 + rnd() * (LA - fw - 40), 20 + rnd() * (LD - fh - 40), fw, fh) : R(20 + rnd() * (LA - fh - 40), 20 + rnd() * (LD - fw - 40), fh, fw);
+          if (put(r, 'furn', { s: rnd() }, 34)) n++;
+        }
+        if (rnd() < 0.6) light(LA * 0.3, LD * 0.25, { r: 150, flicker: true });
+      }
+      // spots where zombies lurk inside
+      for (let i = 0; i < 60 && it.spawns.length < 6; i++) {
+        const x = ix + 30 + rnd() * (iw - 60), y = iy + 30 + rnd() * (ih - 60);
+        if (!blocked(x, y, 24) && it.entrances.every((e) => Math.hypot(e.ix - x, e.iy - y) > 90)) it.spawns.push({ x, y });
+      }
+      return it;
+    }
+    shuffle(plain);
+    const pick = (ok) => { const i = plain.findIndex(ok); return i < 0 ? null : plain.splice(i, 1)[0]; };
+    const fits = (b, mw, xw) => b.w >= mw && b.w <= xw && b.h >= 240 && Math.hypot(b.x + b.w / 2 - spawn.x, b.y + b.h / 2 - spawn.y) > 300;
+    if (has(FLAGS.PHARMACY)) { const b = pick((b) => fits(b, 360, 620)); if (b) makeInterior(b, 'pharmacy'); }
+    if (has(FLAGS.INTERIORS)) {
+      if (store) makeInterior(store, 'store');
+      if (shop) makeInterior(shop, 'gas');
+      const pb = pick((b) => fits(b, 460, 900)); if (pb) makeInterior(pb, 'police');
+      for (let i = 0; i < 4; i++) { const hb = pick((b) => fits(b, 320, 640)); if (hb) makeInterior(hb, 'house'); }
+    }
+
+    // ---- wrecks on the roads (crossings stay passable), some still burning
     const cols = ['#5b3a2e', '#38455c', '#6b6b63', '#3e5a43', '#702b2b', '#4a4a52'];
-    const spawnArea = { x: 2950, y: 1700 };
+    S(spawn.x + 380, h1 + 245, 330, 100, 'bus', { color: '#8a7a2c' });
+    lights.push({ x: spawn.x + 770, y: h1 + 320, r: 260, kind: 'fire' }); S(spawn.x + 755, h1 + 305, 30, 30, 'barrel');
     for (const r of roads) {
       const len = r.o === 'h' ? r.w : r.h, n = Math.round(len / 520);
       for (let k = 0; k < n; k++) {
         const along = 200 + rnd() * (len - 400);
         const lane = (rnd() - 0.5) * (r.o === 'h' ? r.h : r.w) * 0.6;
         const cx = r.o === 'h' ? along : r.x + r.w / 2 + lane, cy = r.o === 'h' ? r.y + r.h / 2 + lane : along;
-        if (nearCrossing(cx, cy, 160) || Math.hypot(cx - spawnArea.x, cy - spawnArea.y) < 350) continue;
+        if (nearCrossing(cx, cy, 160) || Math.hypot(cx - spawn.x, cy - spawn.y) < 350) continue;
         const sideways = rnd() < 0.3;
         const horiz = (r.o === 'h') !== sideways;
         const w = horiz ? 176 : 82, h = horiz ? 82 : 176;
         const box = { x: cx - w / 2, y: cy - h / 2, w, h };
-        if (solids.some((s) => s.kind !== 'border' && box.x < s.x + s.w + 40 && box.x + w + 40 > s.x && box.y < s.y + s.h + 40 && box.y + h + 40 > s.y)) continue;
-        S(box.x, box.y, w, h, 'car', { color: cols[(rnd() * cols.length) | 0] });
+        if (overlaps(box, 40)) continue;
+        const burning = rnd() < 0.22;
+        S(box.x, box.y, w, h, 'car', { color: cols[(rnd() * cols.length) | 0], burning: burning ? 1 : 0 });
+        if (burning) lights.push({ x: cx, y: cy, r: 220, kind: 'fire', wreck: 1 });
       }
     }
-    S(3300, 1745, 330, 100, 'bus', { color: '#8a7a2c' });
-    lights.push({ x: 3690, y: 1820, r: 260, kind: 'fire' }); S(3675, 1805, 30, 30, 'barrel');
-    for (const [x, y, w, h] of [[2380, 1525, 26, 110], [2380, 1765, 26, 110], [4520, 3020, 26, 90], [1550, 3150, 26, 90]]) S(x, y, w, h, 'barrier');
+    for (const c of shuffle(crossings.slice()).slice(0, 3)) {
+      const box = { x: c.x - 170, y: c.y + 40 + rnd() * (c.h - 190), w: 26, h: 110 };
+      if (!overlaps(box, 30)) S(box.x, box.y, box.w, box.h, 'barrier');
+    }
 
     // street lamps along every road (pole points away from the road)
     for (const r of roads) {
@@ -246,7 +463,53 @@
       lights.push({ x: a.x, y: a.y, r: 210, kind: 'fire' }); S(a.x - 15, a.y - 15, 30, 30, 'barrel');
     }
 
-    function blocked(x, y, pad) { return solids.some((s) => x > s.x - pad && x < s.x + s.w + pad && y > s.y - pad && y < s.y + s.h + pad); }
+    // ---- explosive barrels
+    const barrels = pumps.slice();
+    if (has(FLAGS.BARRELS)) {
+      const spots = shuffle(alleys.slice());
+      for (let i = 0; i < 400 && barrels.length < pumps.length + 18; i++) {
+        let x, y;
+        if (i < spots.length) { x = spots[i].x + (rnd() - 0.5) * 60; y = spots[i].y + (rnd() - 0.5) * 120; }
+        else { const r = roads[Math.floor(rnd() * roads.length)]; x = r.o === 'h' ? rnd() * W : r.x - SW + 20 + rnd() * 30; y = r.o === 'h' ? r.y - SW + 20 + rnd() * 30 : rnd() * H; if (rnd() < 0.5) { if (r.o === 'h') y += r.h + SW + 20; else x += r.w + SW + 20; } }
+        if (x < 60 || y < 60 || x > W - 60 || y > H - 60 || Math.hypot(x - spawn.x, y - spawn.y) < 400 || blocked(x, y, 36)) continue;
+        if (interiors.some((it) => x > it.x && x < it.x + it.w && y > it.y && y < it.y + it.h)) continue;
+        const n = rnd() < 0.35 ? 2 : 1;
+        for (let k = 0; k < n; k++) if (!blocked(x + k * 30, y, 4)) barrels.push(S(Math.round(x + k * 30 - 13), Math.round(y - 13), 26, 26, 'xbarrel', { hp: 2 }));
+      }
+      for (const it of interiors) if (it.type === 'gas' || it.type === 'store') {
+        for (let i = 0; i < 20; i++) { const x = it.x - 50 + rnd() * (it.w + 100), y = rnd() < 0.5 ? it.y - 40 : it.y + it.h + 40; if (!blocked(x, y, 30) && x > 40 && x < W - 40) { barrels.push(S(Math.round(x - 13), Math.round(y - 13), 26, 26, 'xbarrel', { hp: 2 })); break; } }
+      }
+    }
+
+    // ---- generators: each powers the lamps of its district
+    const gens = [];
+    if (has(FLAGS.GENERATORS)) {
+      const cand = alleys.filter((a) => !blocked(a.x, a.y, 30) && Math.hypot(a.x - spawn.x, a.y - spawn.y) > 250);
+      for (let i = 0; i < 80; i++) { // sidewalk spots next to the buildings
+        const r = roads[Math.floor(rnd() * roads.length)], side = rnd() < 0.5 ? -1 : 1;
+        const x = r.o === 'h' ? 100 + rnd() * (W - 200) : side < 0 ? r.x - SW + 26 : r.x + r.w + SW - 26;
+        const y = r.o === 'h' ? (side < 0 ? r.y - SW + 26 : r.y + r.h + SW - 26) : 100 + rnd() * (H - 200);
+        if (!blocked(x, y, 30) && !nearCrossing(x, y, 150) && Math.hypot(x - spawn.x, y - spawn.y) > 250) cand.push({ x, y });
+      }
+      const pts = [];
+      while (pts.length < 5 && cand.length) {
+        let best = null, bd = -1;
+        for (const c of cand) {
+          const d = Math.min(...pts.map((p) => Math.hypot(p.x - c.x, p.y - c.y)), pts.length ? 1e9 : Math.hypot(c.x - spawn.x, c.y - spawn.y) + rnd() * 400);
+          if (d > bd) { bd = d; best = c; }
+        }
+        pts.push(best); cand.splice(cand.indexOf(best), 1);
+      }
+      let nearest = 0;
+      pts.forEach((p, i) => { if (Math.hypot(p.x - spawn.x, p.y - spawn.y) < Math.hypot(pts[nearest].x - spawn.x, pts[nearest].y - spawn.y)) nearest = i; });
+      pts.forEach((p, i) => gens.push(S(Math.round(p.x - 22), Math.round(p.y - 16), 44, 32, 'gen', { gi: i, on: i === nearest || rnd() < 0.4 ? 1 : 0 })));
+      for (const l of lights) {
+        if (l.kind !== 'lamp') continue;
+        let bi = 0, bd = 1e9;
+        gens.forEach((g, i) => { const d = Math.hypot(g.x - l.x, g.y - l.y); if (d < bd) { bd = d; bi = i; } });
+        l.gen = bi;
+      }
+    }
 
     // decoration (same on every client)
     const decals = [];
@@ -259,12 +522,10 @@
     }
     for (const a of alleys) for (let i = 0; i < 5; i++) decals.push({ x: a.x + (rnd() - 0.5) * 120, y: a.y + (rnd() - 0.5) * 200, k: rnd() < 0.5 ? 'debris' : 'paper', r: 5 + rnd() * 14, a: rnd() * 6.28, s: rnd() });
 
-    const playerSpawns = [
-      { x: 2900, y: 1660 }, { x: 2900, y: 1740 }, { x: 2960, y: 1620 },
-      { x: 2960, y: 1780 }, { x: 2840, y: 1700 }, { x: 3020, y: 1700 },
-    ];
+    const playerSpawns = [[-60, -40], [-60, 40], [0, -80], [0, 80], [-120, 0], [60, 0]].map(([dx, dy]) => ({ x: spawn.x + dx, y: spawn.y + dy }));
+    const inside = (x, y) => interiors.some((it) => x > it.x - 20 && x < it.x + it.w + 20 && y > it.y - 20 && y < it.y + it.h + 20);
     // zombie spawn candidates: alleys, road ends, random free spots
-    const zombieSpawns = alleys.filter((a) => !blocked(a.x, a.y, 22));
+    const zombieSpawns = alleys.filter((a) => !blocked(a.x, a.y, 22) && !inside(a.x, a.y));
     for (const r of roads) {
       if (r.o === 'h') zombieSpawns.push({ x: 60, y: r.y + r.h / 2 }, { x: W - 60, y: r.y + r.h / 2 });
       else zombieSpawns.push({ x: r.x + r.w / 2, y: 60 }, { x: r.x + r.w / 2, y: H - 60 });
@@ -274,10 +535,46 @@
       const x = r.o === 'h' ? rnd() * W : r.x + rnd() * r.w, y = r.o === 'h' ? r.y + rnd() * r.h : rnd() * H;
       if (!blocked(x, y, 22)) zombieSpawns.push({ x, y });
     }
-    return { solids, lights, decals, roads, zones, crossings, playerSpawns, zombieSpawns, SW };
+
+    solids.forEach((s, i) => { s.id = i; });
+    const cars = solids.filter((s) => s.kind === 'car');
+    const pharm = interiors.find((it) => it.type === 'pharmacy');
+    const weather = has(FLAGS.WEATHER) ? WEATHERS[[0, 0, 0, 1, 1, 1, 2, 2, 3, 3][Math.floor(rnd() * 10)]] : 'clear';
+    const map = {
+      seed, flags, weather, solids, lights, decals, roads, zones, crossings, playerSpawns, zombieSpawns, SW, spawn,
+      interiors, doors, barrels, gens, cars, pharmacy: pharm && pharm.cab ? { it: pharm, cab: pharm.cab } : null,
+    };
+    buildGrid(map);
+    return map;
   }
 
-  const MAP = buildMap();
+  // ---------------------------------------------------------------- spatial grid
+  const GRID = 250;
+  function buildGrid(m) {
+    const gw = Math.ceil((C.W + 400) / GRID), gh = Math.ceil((C.H + 400) / GRID);
+    const cells = Array.from({ length: gw * gh }, () => []);
+    for (const s of m.solids) {
+      const cx0 = Math.max(0, Math.floor((s.x + 200) / GRID)), cx1 = Math.min(gw - 1, Math.floor((s.x + s.w + 200) / GRID));
+      const cy0 = Math.max(0, Math.floor((s.y + 200) / GRID)), cy1 = Math.min(gh - 1, Math.floor((s.y + s.h + 200) / GRID));
+      for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) cells[y * gw + x].push(s);
+    }
+    m.grid = { gw, gh, cells };
+  }
+  let QSTAMP = 1;
+  function query(x0, y0, x1, y1) {
+    const g = MAP.grid, out = [], st = ++QSTAMP;
+    const cx0 = Math.max(0, Math.floor((x0 + 200) / GRID)), cx1 = Math.min(g.gw - 1, Math.floor((x1 + 200) / GRID));
+    const cy0 = Math.max(0, Math.floor((y0 + 200) / GRID)), cy1 = Math.min(g.gh - 1, Math.floor((y1 + 200) / GRID));
+    for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
+      for (const s of g.cells[y * g.gw + x]) { if (s._q !== st) { s._q = st; out.push(s); } }
+    }
+    return out;
+  }
+
+  // the map the geometry helpers work on: every Game sets its own before it simulates,
+  // the client sets the one it renders/predicts with
+  let MAP = buildMap(DEFAULT_SEED, ALL_FLAGS);
+  function useMap(m) { MAP = m; }
 
   // ---------------------------------------------------------------- geometry
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -287,10 +584,19 @@
     while (d < -Math.PI) d += Math.PI * 2;
     return d;
   };
+  // what blocks what: open/broken doors and blown-up barrels block nothing; low furniture lets bullets
+  // pass; only walls, buildings, shelves and closed doors block sight
+  const LOW = { bench: 1, furn: 1, counter: 1, bars: 1, medcab: 1 };
+  const SIGHT = { building: 1, wall: 1, shelf: 1, door: 1 };
+  const blocksMove = (s) => !(s.gone || s.st === 0 || s.st === 3);
+  const blocksShot = (s) => blocksMove(s) && !LOW[s.kind];
+  const blocksSight = (s) => blocksMove(s) && SIGHT[s.kind] === 1;
 
   function collideCircle(e, r) {
-    for (let i = 0; i < MAP.solids.length; i++) {
-      const s = MAP.solids[i];
+    const list = query(e.x - r, e.y - r, e.x + r, e.y + r);
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (!blocksMove(s)) continue;
       if (e.x + r < s.x || e.x - r > s.x + s.w || e.y + r < s.y || e.y - r > s.y + s.h) continue;
       const cx = clamp(e.x, s.x, s.x + s.w), cy = clamp(e.y, s.y, s.y + s.h);
       const dx = e.x - cx, dy = e.y - cy, d2 = dx * dx + dy * dy;
@@ -309,11 +615,12 @@
   }
 
   function pointBlocked(x, y, pad) {
-    for (const s of MAP.solids) {
-      if (x > s.x - pad && x < s.x + s.w + pad && y > s.y - pad && y < s.y + s.h + pad) return true;
+    for (const s of query(x - pad, y - pad, x + pad, y + pad)) {
+      if (blocksMove(s) && x > s.x - pad && x < s.x + s.w + pad && y > s.y - pad && y < s.y + s.h + pad) return true;
     }
     return false;
   }
+  const rectDist = (x, y, s) => Math.hypot(x - clamp(x, s.x, s.x + s.w), y - clamp(y, s.y, s.y + s.h));
 
   // segment p + t*d (t in 0..1) vs AABB, returns entry t or -1
   function segRect(x, y, dx, dy, s) {
@@ -341,16 +648,31 @@
     return -1;
   }
 
-  // buildings block sight, cars/trees/barriers don't
-  const BUILDINGS = MAP.solids.filter((s) => s.kind === 'building');
   function lineOfSight(x1, y1, x2, y2) {
     const dx = x2 - x1, dy = y2 - y1;
     const minX = Math.min(x1, x2), maxX = Math.max(x1, x2), minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
-    for (const s of BUILDINGS) {
-      if (s.x > maxX || s.x + s.w < minX || s.y > maxY || s.y + s.h < minY) continue;
+    for (const s of query(minX, minY, maxX, maxY)) {
+      if (!blocksSight(s) || s.x > maxX || s.x + s.w < minX || s.y > maxY || s.y + s.h < minY) continue;
       if (segRect(x1, y1, dx, dy, s) >= 0) return false;
     }
     return true;
+  }
+
+  // which walk-in building a point is inside (null = outdoors)
+  function interiorAt(x, y) {
+    for (const it of MAP.interiors) if (x > it.ix - 4 && x < it.ix + it.iw + 4 && y > it.iy - 4 && y < it.iy + it.ih + 4) return it;
+    return null;
+  }
+
+  // the thing a player can use right here: door, generator or the pharmacy's medicine cabinet
+  const USE_R = 64;
+  function interactAt(x, y) {
+    let best = null, bd = USE_R;
+    const consider = (s, kind) => { const d = rectDist(x, y, s); if (d < bd) { bd = d; best = { kind, s }; } };
+    for (const s of MAP.doors) if (s.st !== 3) consider(s, 'door');
+    for (const s of MAP.gens) consider(s, 'gen');
+    if (MAP.pharmacy) consider(MAP.pharmacy.cab, 'med');
+    return best;
   }
 
   // movement of a player for one tick – shared with client prediction
@@ -371,7 +693,7 @@
 
   function sanitizeInput(i) {
     const n = (v) => (typeof v === 'number' && isFinite(v) ? clamp(v, -1, 1) : 0);
-    return { mx: n(i && i.mx), my: n(i && i.my), ax: n(i && i.ax), ay: n(i && i.ay), fire: !!(i && i.fire), reload: !!(i && i.reload), seq: (i && i.seq) | 0 };
+    return { mx: n(i && i.mx), my: n(i && i.my), ax: n(i && i.ax), ay: n(i && i.ay), fire: !!(i && i.fire), reload: !!(i && i.reload), use: !!(i && i.use), seq: (i && i.seq) | 0 };
   }
 
   // ---------------------------------------------------------------- game
@@ -390,13 +712,35 @@
       this.horde = false;
       this.over = false;
       this.rnd = opts.random || Math.random;
+      this.seed = (opts.seed >>> 0) || DEFAULT_SEED;
+      this.flags = opts.flags == null ? ALL_FLAGS : opts.flags & ALL_FLAGS;
+      this.map = buildMap(this.seed, this.flags); // fresh copy: doors, barrels etc. change during the round
+      MAP = this.map;
+      this.fires = [];
+      this.fireT = 0;
+      this.heli = null;
+      this.heliT = WORLD.HELI_FIRST[0] + this.rnd() * (WORLD.HELI_FIRST[1] - WORLD.HELI_FIRST[0]);
+      this.lightningT = 8 + this.rnd() * 10;
+      this.medLeft = this.map.pharmacy ? WORLD.MED : -1;
       const spawns = MAP.zombieSpawns.filter((s) => MAP.playerSpawns.every((p) => Math.hypot(p.x - s.x, p.y - s.y) > 700));
       for (let i = 0; i < C.Z_START && spawns.length; i++) {
         const sp = spawns.splice(Math.floor(this.rnd() * spawns.length), 1)[0];
         // a few of the "corpses" lying around at the start are crawlers waiting for you
         this.spawnZombie(sp.x, sp.y, this.rnd() < 0.2 ? 3 : 0, difficulty(0));
       }
+      // something is always waiting inside the buildings
+      const inside = { store: 4, police: 3, house: 2, pharmacy: 2, gas: 1 };
+      for (const it of MAP.interiors) {
+        const pts = it.spawns.slice();
+        for (let i = 0; i < (inside[it.type] || 1) && pts.length; i++) {
+          const sp = pts.splice(Math.floor(this.rnd() * pts.length), 1)[0];
+          this.spawnZombie(sp.x, sp.y, this.rnd() < 0.35 ? 3 : 0, difficulty(0));
+        }
+      }
     }
+
+    get weather() { return this.map.weather; }
+    has(f) { return !!(this.flags & f); }
 
     spawnZombie(x, y, kind, d) {
       const K = KINDS[kind || 0];
@@ -407,13 +751,14 @@
         state: 0, // 0 idle, 1 chase, 2 search
         target: null, lx: x, ly: y, searchT: 0, wanderT: 0, wx: 0, wy: 0,
         atkCd: 0, side: this.rnd() < 0.5 ? 1 : -1, speedMul: (0.85 + this.rnd() * 0.3) * K.speed,
-        act: ACT.NONE, actT: 0, abilityCd: 0, rage: 0,
+        act: ACT.NONE, actT: 0, abilityCd: 0, rage: 0, via: null, viaT: 0, navDoor: null,
       };
       this.zombies.push(z);
       return z;
     }
 
     addPlayer(id, name, colorIdx) {
+      MAP = this.map;
       const used = new Set([...this.players.values()].map((p) => p.ci));
       let ci = colorIdx;
       if (ci == null || used.has(ci)) { ci = 0; while (used.has(ci) && ci < C.COLORS.length - 1) ci++; }
@@ -422,6 +767,7 @@
         id, name: String(name || 'Survivor').slice(0, 14), ci, x: sp.x, y: sp.y, a: 0,
         hp: C.P_HP, ammo: C.MAG, reloadT: 0, fireCd: 0, dead: this.horde, respawnT: this.horde ? 1e9 : 0,
         inv: C.SPAWN_INVULN, kills: 0, deaths: 0, inputs: [], last: sanitizeInput(null), ack: 0,
+        useOn: false, useT: 0, useTgt: null, useDone: false, useP: 0,
       };
       this.players.set(id, p);
       return p;
@@ -441,6 +787,7 @@
 
     step(dt) {
       dt = dt || C.TICK;
+      MAP = this.map;
       this.time += dt;
       const d = difficulty(this.time);
       if (!this.over) {
@@ -459,6 +806,7 @@
       this.stepBullets(dt);
       this.stepSpits(dt, d);
       this.stepZombies(dt, d);
+      this.stepWorld(dt, d);
       if (!this.over) this.spawnWaves(dt, d);
       // overrun: during the horde nobody respawns – when everyone is down, the round ends
       if (this.horde && !this.over && this.players.size && [...this.players.values()].every((p) => p.dead)) {
@@ -509,6 +857,7 @@
       }
       if (p.inv > 0) p.inv -= dt;
       for (const b of batch) movePlayer(p, b.mx, b.my, dt);
+      this.usePlayer(p, inp.use, dt);
       const am = Math.hypot(inp.ax, inp.ay);
       if (am > 0.15) p.a = Math.atan2(inp.ay, inp.ax);
       else if (Math.hypot(inp.mx, inp.my) > 0.15) p.a = Math.atan2(inp.my, inp.mx);
@@ -522,6 +871,68 @@
       if (inp.fire && p.fireCd <= 0 && p.reloadT <= 0) {
         if (p.ammo > 0) this.shoot(p);
         else this.startReload(p);
+      }
+    }
+
+    // E / use button: tap = open/close a door, switch a generator, take medicine;
+    // hold on a closed door = barricade it, hold on a barricade = tear it down
+    usePlayer(p, use, dt) {
+      p.useP = 0;
+      if (use && !p.useOn) {
+        const it = interactAt(p.x, p.y);
+        p.useTgt = it; p.useT = 0; p.useDone = false;
+        if (it) {
+          if (it.kind === 'door' && it.s.st === 0) { this.setDoor(it.s, 1); p.useDone = true; }
+          else if (it.kind === 'gen') { this.toggleGen(it.s); p.useDone = true; }
+          else if (it.kind === 'med') { this.takeMedicine(p); p.useDone = true; }
+        }
+      } else if (use && p.useTgt && !p.useDone) {
+        const it = p.useTgt, door = it.s;
+        if (it.kind !== 'door' || rectDist(p.x, p.y, door) > USE_R + 20 || door.st === 0 || door.st === 3) { p.useDone = true; }
+        else {
+          p.useT += dt;
+          p.useP = Math.min(1, p.useT / WORLD.BARRICADE_T);
+          if (p.useT >= WORLD.BARRICADE_T) { this.setDoor(door, door.st === 1 ? 2 : 1); p.useDone = true; }
+        }
+      } else if (!use && p.useOn && p.useTgt && !p.useDone) {
+        const door = p.useTgt.s;
+        if (p.useTgt.kind === 'door' && door.st === 1 && p.useT < WORLD.TAP) this.setDoor(door, 0);
+        p.useDone = true;
+      }
+      p.useOn = use;
+    }
+
+    setDoor(door, st) {
+      if (st === 1 && door.st === 0) { // can't slam a door on somebody standing in it
+        for (const e of [...this.players.values(), ...this.zombies]) {
+          if (e.dead) continue;
+          if (rectDist(e.x, e.y, door) < (e.r || C.PR) - 2) { this.emit({ t: 'door', i: door.id, st: door.st, x: door.x + door.w / 2, y: door.y + door.h / 2, fail: 1 }); return; }
+        }
+      }
+      door.st = st;
+      if (st === 1) door.hp = WORLD.DOOR_HP;
+      if (st === 2) door.hp = WORLD.BARRICADE_HP;
+      this.emit({ t: 'door', i: door.id, st, x: door.x + door.w / 2, y: door.y + door.h / 2 });
+    }
+
+    toggleGen(g) {
+      g.on = g.on ? 0 : 1;
+      this.emit({ t: 'gen', i: g.gi, on: g.on, x: g.x + g.w / 2, y: g.y + g.h / 2 });
+      if (g.on) this.noise(g.x + g.w / 2, g.y + g.h / 2, WORLD.GEN_NOISE, 8); // the engine roars to life
+    }
+
+    takeMedicine(p) {
+      if (this.medLeft <= 0 || p.hp >= C.P_HP) { this.emit({ t: 'med', id: p.id, fail: 1, left: this.medLeft }); return; }
+      this.medLeft--;
+      p.hp = Math.min(C.P_HP, p.hp + WORLD.MED_HEAL);
+      this.emit({ t: 'med', id: p.id, x: p.x, y: p.y, left: this.medLeft });
+    }
+
+    // zombies in range that aren't busy chasing someone walk over to have a look
+    noise(x, y, r, t) {
+      for (const z of this.zombies) {
+        if (z.state === 1 || Math.hypot(z.x - x, z.y - y) > r) continue;
+        z.state = 2; z.lx = x; z.ly = y; z.searchT = t;
       }
     }
 
@@ -551,10 +962,11 @@
       this.bullets.push({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * C.BULLET_SPEED, vy: Math.sin(a) * C.BULLET_SPEED, life: C.BULLET_LIFE, owner: p.id });
       this.emit({ t: 'shot', id: p.id, x: mx, y: my, a });
       // noise attracts the undead
+      const hear = C.Z_SHOT_HEAR * (this.map.weather === 'rain' || this.map.weather === 'storm' ? 0.7 : 1); // rain muffles shots
       for (const z of this.zombies) {
         if (z.state === 1) continue;
         const dx = z.x - p.x, dy = z.y - p.y;
-        if (dx * dx + dy * dy < C.Z_SHOT_HEAR * C.Z_SHOT_HEAR) { z.state = 2; z.lx = p.x; z.ly = p.y; z.searchT = C.Z_FORGET; }
+        if (dx * dx + dy * dy < hear * hear) { z.state = 2; z.lx = p.x; z.ly = p.y; z.searchT = C.Z_FORGET; }
       }
       if (p.ammo === 0) this.startReload(p);
     }
@@ -563,13 +975,13 @@
       const out = [];
       for (const b of this.bullets) {
         const dx = b.vx * dt, dy = b.vy * dt;
-        let bestT = 2, hitZ = null, hitWall = false;
+        let bestT = 2, hitZ = null, hitWall = false, hitS = null;
         const minX = Math.min(b.x, b.x + dx) - 30, maxX = Math.max(b.x, b.x + dx) + 30;
         const minY = Math.min(b.y, b.y + dy) - 30, maxY = Math.max(b.y, b.y + dy) + 30;
-        for (const s of MAP.solids) {
-          if (s.kind === 'bench' || s.x > maxX || s.x + s.w < minX || s.y > maxY || s.y + s.h < minY) continue;
+        for (const s of query(minX, minY, maxX, maxY)) {
+          if (!blocksShot(s) || s.x > maxX || s.x + s.w < minX || s.y > maxY || s.y + s.h < minY) continue;
           const t = segRect(b.x, b.y, dx, dy, s);
-          if (t >= 0 && t < bestT) { bestT = t; hitWall = true; }
+          if (t >= 0 && t < bestT) { bestT = t; hitWall = true; hitS = s; }
         }
         for (const z of this.zombies) {
           if (z.x < minX || z.x > maxX || z.y < minY || z.y > maxY) continue;
@@ -579,7 +991,11 @@
         if (bestT <= 1) {
           const hx = b.x + dx * bestT, hy = b.y + dy * bestT;
           if (hitZ) this.hitZombie(hitZ, b, hx, hy);
-          else if (hitWall) this.emit({ t: 'spark', x: hx, y: hy });
+          else if (hitWall) {
+            this.emit({ t: 'spark', x: hx, y: hy });
+            if (hitS.kind === 'xbarrel' || hitS.kind === 'pump') { if (--hitS.hp <= 0) this.blowBarrel(hitS, b.owner); }
+            else if (hitS.kind === 'car') this.carAlarm(hitS);
+          }
           continue;
         }
         b.x += dx; b.y += dy; b.life -= dt;
@@ -613,16 +1029,79 @@
     }
 
     // bloater bursts: hurts players and tears apart zombies around it (chains into other bloaters)
-    explode(z, by) {
-      this.emit({ t: 'boom', x: Math.round(z.x), y: Math.round(z.y) });
-      const R = Z.BOOM_R, d = difficulty(this.time);
+    explode(z, by) { this.blast(z.x, z.y, Z.BOOM_R, Z.BOOM_DMG, Z.BOOM_ZDMG, by, 0); }
+
+    // any explosion: hurts players in the open, tears zombies apart, sets off barrels and car alarms
+    blast(x, y, R, pdmg, zdmg, by, kind) {
+      this.emit({ t: 'boom', x: Math.round(x), y: Math.round(y), r: R, k: kind });
+      const d = difficulty(this.time);
       for (const p of this.players.values()) {
         if (p.dead) continue;
-        const dist = Math.hypot(p.x - z.x, p.y - z.y);
-        if (dist < R && lineOfSight(z.x, z.y, p.x, p.y)) this.hurtPlayer(p, Math.round(Z.BOOM_DMG * (1 - 0.6 * dist / R) * (0.8 + 0.2 * d.dmg)), d);
+        const dist = Math.hypot(p.x - x, p.y - y);
+        if (dist < R && lineOfSight(x, y, p.x, p.y)) this.hurtPlayer(p, Math.round(pdmg * (1 - 0.6 * dist / R) * (0.8 + 0.2 * d.dmg)), d);
       }
-      const victims = this.zombies.filter((o) => Math.hypot(o.x - z.x, o.y - z.y) < R + o.r);
-      for (const o of victims) this.damageZombie(o, Z.BOOM_ZDMG, Math.atan2(o.y - z.y, o.x - z.x), by);
+      const victims = this.zombies.filter((o) => Math.hypot(o.x - x, o.y - y) < R + o.r);
+      for (const o of victims) this.damageZombie(o, zdmg, Math.atan2(o.y - y, o.x - x), by);
+      for (const s of MAP.barrels) if (!s.gone && rectDist(x, y, s) < R * 0.75) this.blowBarrel(s, by);
+      for (const c of MAP.cars) if (rectDist(x, y, c) < R) this.carAlarm(c);
+      for (const s of MAP.doors) if ((s.st === 1 || s.st === 2) && rectDist(x, y, s) < R * 0.5) { s.st = 3; this.emit({ t: 'door', i: s.id, st: 3, x: s.x + s.w / 2, y: s.y + s.h / 2 }); }
+    }
+
+    blowBarrel(s, by) {
+      if (s.gone) return;
+      s.gone = true;
+      const cx = s.x + s.w / 2, cy = s.y + s.h / 2, P = s.big ? WORLD.PUMP : WORLD.BARREL;
+      if (s.big) this.fires.push({ x: cx, y: cy });
+      this.blast(cx, cy, P.r, P.p, P.z, by, s.big ? 2 : 1);
+    }
+
+    carAlarm(c) {
+      if (!this.has(FLAGS.ALARMS) || c.burning || c.alarmed) return;
+      c.alarmed = 1; c.alarmT = WORLD.ALARM_T; c.pulse = 0;
+      this.emit({ t: 'alarm', i: c.id, x: c.x + c.w / 2, y: c.y + c.h / 2 });
+    }
+
+    // alarms, fires, the helicopter, lightning
+    stepWorld(dt, d) {
+      for (const c of MAP.cars) {
+        if (!(c.alarmT > 0)) continue;
+        c.alarmT -= dt; c.pulse -= dt;
+        if (c.pulse <= 0) { c.pulse = 1; this.noise(c.x + c.w / 2, c.y + c.h / 2, WORLD.ALARM_R, 6); }
+      }
+      this.fireT -= dt;
+      if (this.fireT <= 0 && this.fires.length) {
+        this.fireT = 0.5;
+        for (const f of this.fires) {
+          for (const p of this.players.values()) if (!p.dead && Math.hypot(p.x - f.x, p.y - f.y) < WORLD.FIRE_R + C.PR) this.hurtPlayer(p, 8, d);
+          for (const z of this.zombies.filter((o) => Math.hypot(o.x - f.x, o.y - f.y) < WORLD.FIRE_R + o.r)) this.damageZombie(z, 1, 0, 0);
+        }
+      }
+      if (this.has(FLAGS.HELI) && !this.over) this.stepHeli(dt);
+      if (this.map.weather === 'storm') {
+        this.lightningT -= dt;
+        if (this.lightningT <= 0) { this.lightningT = 8 + this.rnd() * 14; this.emit({ t: 'lightning' }); }
+      }
+    }
+
+    // a helicopter crosses the city; its searchlight sweeps the streets and every zombie below follows it
+    stepHeli(dt) {
+      if (!this.heli) {
+        this.heliT -= dt;
+        if (this.heliT > 0) return;
+        this.heliT = WORLD.HELI_EVERY[0] + this.rnd() * (WORLD.HELI_EVERY[1] - WORLD.HELI_EVERY[0]);
+        const alive = [...this.players.values()].filter((p) => !p.dead);
+        const t = alive.length ? alive[Math.floor(this.rnd() * alive.length)] : { x: C.W / 2, y: C.H / 2 };
+        const a = this.rnd() * Math.PI * 2, off = (this.rnd() - 0.5) * 600;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        this.heli = { x: t.x - ca * 3600 - sa * off, y: t.y - sa * 3600 + ca * off, vx: ca * WORLD.HELI_SPEED, vy: sa * WORLD.HELI_SPEED, life: 7200 / WORLD.HELI_SPEED, ph: this.rnd() * 6, bx: 0, by: 0, noiseT: 0 };
+        this.emit({ t: 'heli' });
+      }
+      const h = this.heli;
+      h.x += h.vx * dt; h.y += h.vy * dt; h.life -= dt; h.ph += dt * 0.9;
+      h.bx = h.x + Math.cos(h.ph) * 190; h.by = h.y + Math.sin(h.ph * 1.3) * 190;
+      h.noiseT -= dt;
+      if (h.noiseT <= 0 && h.x > -300 && h.y > -300 && h.x < C.W + 300 && h.y < C.H + 300) { h.noiseT = 0.6; this.noise(h.bx, h.by, WORLD.HELI_NOISE, 3); }
+      if (h.life <= 0) this.heli = null;
     }
 
     hurtPlayer(p, dmg, d) {
@@ -631,6 +1110,7 @@
       this.emit({ t: 'phurt', id: p.id, x: p.x, y: p.y });
       if (p.hp <= 0) {
         p.hp = 0; p.dead = true; p.respawnT = d.respawn; p.deaths++;
+        p.useTgt = null; p.useP = 0;
         this.emit({ t: 'pdie', id: p.id, x: p.x, y: p.y, a: Math.round(p.a * 100) / 100 });
       }
     }
@@ -653,7 +1133,7 @@
 
     stepZombies(dt, d) {
       const players = [...this.players.values()].filter((p) => !p.dead);
-      const sight = C.Z_SIGHT * d.sight;
+      const sight = C.Z_SIGHT * d.sight * (this.map.weather === 'fog' ? 0.75 : 1); // fog hides you
       for (const z of [...this.zombies]) {
         if (z.hp <= 0) continue; // burst by a chain explosion this tick
         const K = KINDS[z.kind];
@@ -686,10 +1166,12 @@
 
         // ---- movement goal
         let tx = z.x, ty = z.y, spd = 0;
-        if (z.state === 1) { tx = z.lx; ty = z.ly; spd = C.Z_CHASE; }
+        z.navDoor = null;
+        if (z.state === 1) { tx = z.lx; ty = z.ly; spd = C.Z_CHASE; [tx, ty] = this.nav(z, tx, ty, dt); }
         else if (z.state === 2) {
           tx = z.lx; ty = z.ly; spd = C.Z_SEARCH; z.searchT -= dt;
           if (z.searchT <= 0 || Math.hypot(tx - z.x, ty - z.y) < 24) { z.state = 0; z.wanderT = 1 + this.rnd() * 2; }
+          else [tx, ty] = this.nav(z, tx, ty, dt);
         } else {
           z.wanderT -= dt;
           if (z.wanderT <= 0) {
@@ -742,6 +1224,17 @@
           else if (z.kind === 6 && bd < Z.SCREAMER_KEEP) { flee = true; spd = C.Z_SEARCH * z.speedMul; }
         }
 
+        // ---- a closed door in the way: bash it in
+        if (z.navDoor && (z.navDoor.st === 1 || z.navDoor.st === 2) && rectDist(z.x, z.y, z.navDoor) < z.r + 10) {
+          const door = z.navDoor;
+          door.hp -= WORLD.BASH[z.kind] * dt;
+          z.a += angDiff(Math.atan2(door.y + door.h / 2 - z.y, door.x + door.w / 2 - z.x), z.a) * Math.min(1, dt * 8);
+          if (z.atkCd <= 0) { z.atkCd = C.Z_ATK_CD; this.emit({ t: 'zatk', id: z.id, k: z.kind }); }
+          if (this.time - (door.bashT || -9) > 0.45) { door.bashT = this.time; this.emit({ t: 'bash', i: door.id, x: door.x + door.w / 2, y: door.y + door.h / 2, st: door.st }); }
+          if (door.hp <= 0) { door.st = 3; this.emit({ t: 'door', i: door.id, st: 3, x: door.x + door.w / 2, y: door.y + door.h / 2 }); }
+          spd = 0;
+        }
+
         if (spd > 0) {
           let a = flee ? Math.atan2(z.y - ty, z.x - tx) : Math.atan2(ty - z.y, tx - z.x);
           // simple obstacle avoidance: probe ahead, swing around blockers
@@ -791,18 +1284,48 @@
       }
     }
 
+    // route through a door when the zombie and its goal are on different sides of a wall
+    nav(z, tx, ty, dt) {
+      if (!MAP.interiors.length) return [tx, ty];
+      if (z.via) {
+        z.viaT -= dt;
+        if (z.viaT <= 0 || Math.hypot(z.via.x - z.x, z.via.y - z.y) < 22) z.via = null;
+        else { z.navDoor = z.via.door; return [z.via.x, z.via.y]; }
+      }
+      const zi = interiorAt(z.x, z.y), ti = interiorAt(tx, ty);
+      if (zi === ti) return [tx, ty];
+      const leaving = !!zi, it = zi || ti;
+      let best = null, bd = 1e9;
+      for (const e of it.entrances) {
+        const d = leaving ? Math.hypot(e.ix - z.x, e.iy - z.y) + Math.hypot(tx - e.ox, ty - e.oy) : Math.hypot(e.ox - z.x, e.oy - z.y) + Math.hypot(tx - e.ix, ty - e.iy);
+        if (d < bd) { bd = d; best = e; }
+      }
+      const [ax, ay, bx, by] = leaving ? [best.ix, best.iy, best.ox, best.oy] : [best.ox, best.oy, best.ix, best.iy];
+      z.navDoor = best.door;
+      if (Math.hypot(ax - z.x, ay - z.y) < 26) { z.via = { x: bx, y: by, door: best.door }; z.viaT = 4; return [bx, by]; }
+      return [ax, ay];
+    }
+
     snapshot() {
+      MAP = this.map;
       const r = (v) => Math.round(v * 10) / 10;
       const snap = {
         t: r(this.time),
-        g: { w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length },
+        g: { w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags },
         p: [...this.players.values()].map((p) => ({
           id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp,
           am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: this.horde ? -1 : Math.ceil(p.respawnT), k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack,
+          u: p.useP ? Math.round(p.useP * 20) / 20 : 0,
         })),
         // compact: [id, x, y, angle*100, state, kind, act]
         z: this.zombies.map((z) => [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind, z.act]),
         s: this.spits.map((s) => [Math.round(s.x), Math.round(s.y), Math.round(s.vx), Math.round(s.vy)]),
+        // world state: doors (0 open, 1 closed, 2 barricaded, 3 broken), barrels blown, generators on, alarms, medicine
+        m: {
+          d: MAP.doors.map((s) => s.st).join(''), b: MAP.barrels.map((s) => (s.gone ? 1 : 0)).join(''),
+          g: MAP.gens.map((s) => s.on).join(''), a: MAP.cars.filter((c) => c.alarmT > 0).map((c) => c.id), ph: this.medLeft,
+        },
+        h: this.heli ? [Math.round(this.heli.x), Math.round(this.heli.y), Math.round(this.heli.bx), Math.round(this.heli.by)] : 0,
         b: this.bullets.map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) })),
         e: this.events,
       };
@@ -811,5 +1334,22 @@
     }
   }
 
-  return { C, Z, ACT, MAP, KINDS, WAVES, difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp };
+  // apply a snapshot's world state to a client-side copy of the map
+  function applyMapState(m, st) {
+    if (!st) return;
+    m.doors.forEach((s, i) => { const v = +st.d[i]; if (!isNaN(v)) s.st = v; });
+    m.barrels.forEach((s, i) => { s.gone = st.b[i] === '1'; });
+    m.gens.forEach((s, i) => { if (st.g[i] != null) s.on = +st.g[i]; });
+    const on = new Set(st.a);
+    for (const c of m.cars) c.alarmT = on.has(c.id) ? 1 : 0;
+    m.medLeft = st.ph;
+  }
+  // is this lamp lit? (broken ones never, the rest need their district's generator)
+  const lampOn = (m, l) => !l.broken && (l.gen == null || !m.gens.length || !!m.gens[l.gen].on);
+
+  return {
+    C, Z, ACT, KINDS, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, WEATHERS, WORLD, USE_R,
+    get MAP() { return MAP; }, buildMap, useMap, applyMapState, lampOn, interiorAt, interactAt, rectDist,
+    difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp,
+  };
 });

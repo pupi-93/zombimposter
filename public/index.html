@@ -31,6 +31,7 @@
         <button id="btn-create" class="btn primary">Raum erstellen</button>
         <button id="btn-solo" class="btn">Solo testen</button>
       </div>
+      <button id="btn-opts" class="btn ghost">⚙ Optionen</button>
 
       <div class="join">
         <input id="in-code" maxlength="4" autocomplete="off" spellcheck="false" placeholder="CODE">
@@ -58,7 +59,21 @@
         <button id="btn-start" class="btn primary">Starten</button>
       </div>
       <p class="hint" id="room-hint"></p>
+      <p class="hint opts-sum" id="room-opts"></p>
+      <button id="btn-room-opts" class="btn ghost">⚙ Optionen</button>
       <button id="btn-leave" class="btn ghost">Raum verlassen</button>
+    </div>
+  </section>
+
+  <!-- ===== Options: feature switches (host decides for a room) + local graphics ===== -->
+  <section id="screen-opts" class="screen">
+    <div class="panel">
+      <h2>Optionen</h2>
+      <p class="hint" id="opts-hint"></p>
+      <ul id="opt-list" class="opts"></ul>
+      <p class="tag">Grafik · nur dieses Gerät</p>
+      <ul id="gfx-list" class="opts"></ul>
+      <button id="btn-opts-back" class="btn primary">Fertig</button>
     </div>
   </section>
 
@@ -66,6 +81,7 @@
   <section id="screen-game" class="screen hud">
     <button id="btn-pause" class="icon-btn" aria-label="Menü">❚❚</button>
     <button id="btn-reload" class="icon-btn reload" aria-label="Nachladen">R</button>
+    <button id="btn-use" class="icon-btn use" aria-label="Benutzen">E</button>
     <div id="results" class="pause hidden">
       <div class="panel small results">
         <h2 class="over">Überrannt</h2>

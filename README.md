@@ -17,6 +17,26 @@ zunehmend gezielt auf euch zukommen.
 | Platzer | Welle 4 | bläht sich neben dir auf und platzt – aus der Distanz abgeschossen reißt er seine Nachbarn mit (Kettenreaktion) | Bei 0:00 kommt **die Horde**: alle
 Gefallenen kommen ein letztes Mal zurück, danach kein Respawn – wer zuletzt fällt, beendet die Runde (Ergebnis-Screen).
 
+## Die Stadt
+
+Jede Runde wird eine **neue Stadt** aus einem Zufalls-Seed gebaut. Straßen verschieben sich, Park, Supermarkt und
+Tankstelle wandern, und alle Spieler bekommen denselben Plan, weil nur der Seed übertragen wird.
+
+- **Begehbare Gebäude**: Supermarkt (Regalgänge), Polizeiwache (Zellen), Apotheke, Wohnhäuser, Tankstellen-Shop.
+  Das Dach blendet aus, sobald du drin bist. Von außen sieht man nicht, was drinnen lauert.
+- **Türen & Barrikaden**: `E` tippen öffnet oder schließt, `E` halten verbarrikadiert. Zombies hämmern Türen ein,
+  bei Barrikaden dauert es deutlich länger, Brecher sind am schnellsten. Zombies finden den Weg durch Türen.
+- **Autoalarm**: Ein Schuss in ein Auto oder eine Explosion daneben löst den Alarm aus, und Zombies aus weitem Umkreis kommen.
+- **Fässer & Tankstelle**: Rote Fässer explodieren in Kettenreaktion, Zapfsäulen richtig groß und brennen danach weiter.
+- **Generatoren**: Manche Viertel haben Stromausfall. Generator per `E` an, dann gehen die Laternen an, aber der Motorlärm lockt Zombies.
+- **Apotheke**: Ein Medizinschrank heilt (+60), der Vorrat ist pro Runde begrenzt.
+- **Wetter**: klar, Regen (dämpft Schüsse), Nebel (Zombies sehen schlechter, du auch) oder Gewitter mit Blitzen.
+- **Hubschrauber**: Er überfliegt ab und zu die Stadt. Sein Suchscheinwerfer zieht Zombies hinter sich her.
+- **Atmosphäre**: Wände werfen Schatten in den Taschenlampen-Kegel, brennende Wracks qualmen.
+
+Alles lässt sich unter **⚙ Optionen** einzeln abschalten. Im Raum entscheidet der Host für alle.
+Gebäudeschatten sind eine Grafik-Option pro Gerät.
+
 ## Starten
 
 ```bash
@@ -86,6 +106,7 @@ Free-Plan: Der Server schläft nach ~15 Min ohne Spieler ein, der erste Aufruf b
 | Zielen | rechter Stick | Maus |
 | Schießen | rechten Stick **über den gestrichelten Ring** ziehen | Linksklick / Leertaste |
 | Nachladen | automatisch, oder `R`-Button | `R` |
+| Benutzen (Tür, Generator, Medizin) | `E`-Button (leuchtet, wenn etwas in Reichweite ist) | `E` (tippen / halten) |
 
 ## Was drin ist
 

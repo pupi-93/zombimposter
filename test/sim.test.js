@@ -4,16 +4,43 @@ const Sim = require('../public/sim.js');
 const { C, MAP, Game } = Sim;
 let t0 = Date.now();
 
-// map sanity: spawns free, map big, enough content
-for (const s of [...MAP.playerSpawns, ...MAP.zombieSpawns]) {
-  assert.ok(!Sim.pointBlocked(s.x, s.y, C.PR - 1), `spawn inside solid: ${JSON.stringify(s)}`);
-  assert.ok(s.x > 0 && s.x < C.W && s.y > 0 && s.y < C.H, 'spawn inside world');
+// map sanity for several seeds: spawns free, enough content, walk-in buildings reachable
+for (const seed of [Sim.DEFAULT_SEED, 1, 77, 123456, 987654321]) {
+  const m = Sim.buildMap(seed, Sim.ALL_FLAGS);
+  Sim.useMap(m);
+  for (const s of [...m.playerSpawns, ...m.zombieSpawns]) {
+    assert.ok(!Sim.pointBlocked(s.x, s.y, C.PR - 1), `spawn inside solid (seed ${seed}): ${JSON.stringify(s)}`);
+    assert.ok(s.x > 0 && s.x < C.W && s.y > 0 && s.y < C.H, 'spawn inside world');
+  }
+  assert.ok(m.zombieSpawns.length > 60, 'zombie spawns: ' + m.zombieSpawns.length);
+  assert.ok(m.solids.filter((s) => s.kind === 'building').length + m.interiors.length > 20, 'buildings');
+  assert.ok(m.lights.length > 40, 'lights');
+  const types = m.interiors.map((i) => i.type);
+  for (const t of ['store', 'pharmacy', 'police', 'house']) assert.ok(types.includes(t), `seed ${seed}: has ${t} (${types})`);
+  assert.ok(m.pharmacy && m.pharmacy.cab, 'pharmacy has a medicine cabinet');
+  assert.ok(m.barrels.some((b) => b.kind === 'pump') && m.barrels.length > 12, 'gas station + barrels');
+  assert.ok(m.gens.length >= 3 && m.gens.some((g) => g.on) && m.lights.some((l) => l.gen != null), 'generators: ' + m.gens.length);
+  for (const it of m.interiors) {
+    assert.ok(it.entrances.length >= 1, 'every building has a way in');
+    for (const e of it.entrances) {
+      assert.ok(!Sim.pointBlocked(e.ox, e.oy, 16) && !Sim.pointBlocked(e.ix, e.iy, 16), `entrance free (seed ${seed}, ${it.type})`);
+      assert.strictEqual(Sim.interiorAt(e.ix, e.iy), it, 'in-point is inside');
+      assert.strictEqual(Sim.interiorAt(e.ox, e.oy), null, 'out-point is outside');
+    }
+  }
 }
-assert.ok(MAP.zombieSpawns.length > 60, 'zombie spawns: ' + MAP.zombieSpawns.length);
-assert.ok(MAP.solids.filter((s) => s.kind === 'building').length > 25, 'buildings');
-assert.ok(MAP.lights.length > 40, 'lights');
+const m1 = Sim.buildMap(1), m2 = Sim.buildMap(2);
+assert.ok(JSON.stringify(m1.roads) !== JSON.stringify(m2.roads), 'every seed is a different city');
+assert.deepStrictEqual(Sim.buildMap(77).solids.map((s) => [s.x, s.y, s.kind]), Sim.buildMap(77).solids.map((s) => [s.x, s.y, s.kind]), 'same seed, same city');
+// switching features off
+{
+  const bare = Sim.buildMap(5, Sim.ALL_FLAGS & ~(Sim.FLAGS.INTERIORS | Sim.FLAGS.DOORS | Sim.FLAGS.BARRELS | Sim.FLAGS.GENERATORS | Sim.FLAGS.PHARMACY | Sim.FLAGS.WEATHER));
+  assert.ok(!bare.interiors.length && !bare.doors.length && !bare.barrels.length && !bare.gens.length && !bare.pharmacy && bare.weather === 'clear', 'all off');
+  const noDoors = Sim.buildMap(5, Sim.ALL_FLAGS & ~Sim.FLAGS.DOORS);
+  assert.ok(noDoors.interiors.length && !noDoors.doors.length, 'walk-in buildings without doors');
+}
 
-const spawn = MAP.playerSpawns[0];
+const spawn = new Game().map.playerSpawns[0]; // default city
 
 // movement + input ack
 const g = new Game();
@@ -23,12 +50,15 @@ for (let i = 0; i < 30; i++) { g.pushInput(1, { mx: 1, my: 0, seq: i + 1 }); g.s
 assert.ok(p.x > x0 + 100, 'player moved: ' + p.x);
 assert.strictEqual(p.ack, 30);
 
-// can't walk through a building: walk up from Ash Street into the block north of it
+// can't walk through a building: walk straight at the nearest solid building
 const q = g.addPlayer(2, 'Wall');
-q.x = 2900; q.y = 1560;
-for (let i = 0; i < 300; i++) { g.pushInput(2, { mx: 0, my: -1 }); g.step(); }
-const inside = MAP.solids.some((s) => s.kind !== 'border' && q.x > s.x && q.x < s.x + s.w && q.y > s.y && q.y < s.y + s.h);
-assert.ok(!inside && q.y > 0, 'never inside a solid: ' + q.y);
+const bld = g.map.solids.filter((s) => s.kind === 'building').sort((a, b) => Math.hypot(a.x + a.w / 2 - spawn.x, a.y + a.h / 2 - spawn.y) - Math.hypot(b.x + b.w / 2 - spawn.x, b.y + b.h / 2 - spawn.y))[0];
+q.x = bld.x + bld.w / 2; q.y = bld.y + bld.h + 40;
+if (Sim.pointBlocked(q.x, q.y, C.PR)) { q.y = bld.y - 40; }
+const dir = q.y > bld.y ? -1 : 1;
+for (let i = 0; i < 200; i++) { g.pushInput(2, { mx: 0, my: dir }); g.step(); }
+const inside = g.map.solids.some((s) => s.kind !== 'border' && !s.gone && s.st !== 0 && s.st !== 3 && q.x > s.x && q.x < s.x + s.w && q.y > s.y && q.y < s.y + s.h);
+assert.ok(!inside, 'never inside a solid: ' + q.y);
 
 // shooting a zombie standing in front kills it in 3 hits
 const g2 = new Game();
@@ -162,6 +192,171 @@ function run(ga, n, input, onEvent) {
   }
   for (let k = 0; k < Sim.KINDS.length; k++) assert.ok(counts[k] > 0, 'kind spawns: ' + k);
   assert.ok(Sim.pickKind(Sim.difficulty(10), 0.99) === 0 && Sim.pickKind(Sim.difficulty(10), 0.05) === 3, 'wave 1: walkers + crawlers');
+}
+
+// ---- interactive world
+function world(flags) {
+  const gw = new Game({ seed: 77, flags });
+  gw.zombies.length = 0; gw.spawnT = 1e9; gw.heliT = 1e9;
+  const pl = gw.addPlayer(1, 'P'); pl.inv = 1e9;
+  return { gw, pl };
+}
+const tick = (gw, n, inp) => { const ev = []; for (let i = 0; i < n; i++) { gw.pushInput(1, inp || {}); gw.step(); ev.push(...gw.snapshot().e); } return ev; };
+const entranceWithDoor = (gw) => { for (const it of gw.map.interiors) for (const e of it.entrances) if (e.door) return { it, e }; };
+
+// doors: tap opens/closes, holding barricades, zombies inside a closed house bash their way out
+{
+  const { gw, pl } = world();
+  const { it, e } = entranceWithDoor(gw);
+  const door = e.door;
+  pl.x = e.ox; pl.y = e.oy;
+  gw.setDoor(door, 1);
+  tick(gw, 3, { use: true }); tick(gw, 2, {});
+  assert.strictEqual(door.st, 0, 'tap opens');
+  tick(gw, 2, { use: true }); tick(gw, 2, {});
+  assert.strictEqual(door.st, 1, 'tap closes');
+  const ev = tick(gw, 60, { use: true }); tick(gw, 2, {});
+  assert.strictEqual(door.st, 2, 'hold barricades');
+  assert.ok(ev.some((x) => x.t === 'door' && x.st === 2), 'barricade event');
+  assert.ok(Sim.pointBlocked(door.x + door.w / 2, door.y + door.h / 2, 2), 'barricade blocks');
+  // a zombie inside wants out to the player: bashes the barricade for a while, then breaks it
+  pl.inv = 0; pl.hp = 1e6;
+  const z = gw.spawnZombie(e.ix, e.iy, 0);
+  z.state = 1; z.target = 1; z.lx = pl.x; z.ly = pl.y;
+  let bashes = 0, broke = -1;
+  for (let i = 0; i < 30 * 20 && broke < 0; i++) {
+    gw.pushInput(1, {}); gw.step();
+    for (const x of gw.snapshot().e) { if (x.t === 'bash') bashes++; if (x.t === 'door' && x.st === 3) broke = i / 30; }
+  }
+  assert.ok(bashes > 5 && broke > 6, `barricade held ${broke}s against a walker (${bashes} bashes)`);
+  assert.ok(!Sim.pointBlocked(door.x + door.w / 2, door.y + door.h / 2, 2), 'broken door is open');
+  tick(gw, 90);
+  assert.ok(Sim.interiorAt(z.x, z.y) !== it && pl.hp < 1e6, 'zombie came out and bit');
+}
+
+// navigation: a zombie outside finds the way through the door to a player hiding inside
+{
+  const { gw, pl } = world();
+  const { it, e } = entranceWithDoor(gw);
+  gw.setDoor(e.door, 0);
+  pl.x = e.ix; pl.y = e.iy; pl.inv = 0; pl.hp = 1e6;
+  // start the zombie around the corner of the building, on the outside
+  const z = gw.spawnZombie(e.ox, e.oy, 0);
+  for (let k = 0; k < 40; k++) { // walk it away along the wall
+    const a = (k / 40) * Math.PI * 2, x = e.ox + Math.cos(a) * 260, y = e.oy + Math.sin(a) * 260;
+    if (!Sim.pointBlocked(x, y, 20) && !Sim.interiorAt(x, y) && x > 40 && y > 40 && x < C.W - 40 && y < C.H - 40) { z.x = x; z.y = y; break; }
+  }
+  z.state = 1; z.target = 1; z.lx = pl.x; z.ly = pl.y;
+  tick(gw, 30 * 8);
+  assert.strictEqual(Sim.interiorAt(z.x, z.y), it, 'zombie followed inside');
+  assert.ok(pl.hp < 1e6, 'and attacked');
+}
+
+// explosive barrels: a shot sets one off, it chains into the next and shreds zombies
+{
+  const { gw, pl } = world();
+  const b1 = gw.map.barrels.find((b) => b.kind === 'xbarrel');
+  const b2 = gw.map.barrels.find((b) => b !== b1 && Sim.rectDist(b1.x, b1.y, b) < 100) || null;
+  const zs = [gw.spawnZombie(b1.x + 50, b1.y + 60, 0), gw.spawnZombie(b1.x - 50, b1.y + 40, 2)];
+  pl.x = b1.x + 13 - 300; pl.y = b1.y + 13;
+  if (Sim.pointBlocked(pl.x, pl.y, C.PR)) { pl.x = b1.x + 13; pl.y = b1.y + 13 + 300; }
+  const aim = Math.atan2(b1.y + 13 - pl.y, b1.x + 13 - pl.x);
+  gw.blowBarrel(b1, 1);
+  const ev = gw.snapshot().e;
+  assert.ok(b1.gone && ev.some((x) => x.t === 'boom' && x.k === 1), 'barrel blew');
+  if (b2) assert.ok(b2.gone, 'chain reaction');
+  assert.ok(zs.every((z) => !gw.zombies.includes(z)), 'zombies around are gone');
+  assert.ok(!Sim.pointBlocked(b1.x + 13, b1.y + 13, 1), 'blown barrel no longer blocks');
+  // shooting a pump: bigger blast, keeps burning
+  const pump = gw.map.barrels.find((b) => b.kind === 'pump');
+  pl.x = pump.x + 17; pl.y = pump.y + 300; pl.a = -Math.PI / 2;
+  for (let i = 0; i < 60 && !pump.gone; i++) { gw.pushInput(1, { ax: (pump.x + 17 - pl.x) / 300, ay: -1, fire: true }); gw.step(); if (Sim.pointBlocked(pl.x, pl.y - 30, 1) && !pump.gone) break; }
+  if (!pump.gone) gw.blowBarrel(pump, 1);
+  assert.ok(pump.gone && gw.fires.length >= 1, 'pump exploded and burns');
+  void aim;
+}
+
+// car alarm: a bullet into a car howls and pulls zombies from far away
+{
+  const { gw, pl } = world();
+  const car = gw.map.cars.find((c) => !c.burning);
+  const far = gw.spawnZombie(car.x + car.w / 2 + 700, car.y + car.h / 2, 0);
+  far.x = car.x + 600; far.y = car.y; Sim.collideCircle(far, far.r);
+  gw.carAlarm(car);
+  tick(gw, 10);
+  assert.ok(car.alarmT > 0 && gw.snapshot().m.a.includes(car.id), 'alarm active + in snapshot');
+  assert.ok(far.state === 2 && Math.hypot(far.lx - car.x, far.ly - car.y) < 300, 'zombie walks to the car');
+  gw.carAlarm(car); car.alarmT = 0; gw.carAlarm(car);
+  assert.strictEqual(car.alarmT, 0, 'each car only once');
+  const off = world(Sim.ALL_FLAGS & ~Sim.FLAGS.ALARMS);
+  const c2 = off.gw.map.cars.find((c) => !c.burning); off.gw.carAlarm(c2);
+  assert.ok(!c2.alarmT, 'alarms switched off');
+}
+
+// generators: switch a district's lamps, the noise attracts zombies
+{
+  const { gw, pl } = world();
+  const gen = gw.map.gens.find((g) => !g.on) || gw.map.gens[0];
+  if (gen.on) gw.toggleGen(gen);
+  const lamps = gw.map.lights.filter((l) => l.gen === gen.gi && !l.broken);
+  assert.ok(lamps.length && lamps.every((l) => !Sim.lampOn(gw.map, l)), 'district dark');
+  const z = gw.spawnZombie(gen.x + 300, gen.y, 0); Sim.collideCircle(z, z.r);
+  pl.x = gen.x + gen.w / 2; pl.y = gen.y + gen.h + 30; Sim.collideCircle(pl, C.PR);
+  tick(gw, 2, { use: true }); tick(gw, 1);
+  assert.ok(gen.on && lamps.every((l) => Sim.lampOn(gw.map, l)), 'lights on');
+  assert.ok(z.state !== 0, 'engine noise heard');
+  assert.strictEqual(gw.snapshot().m.g[gen.gi], '1', 'gen state in snapshot');
+}
+
+// pharmacy: medicine heals, the supply runs out
+{
+  const { gw, pl } = world();
+  const cab = gw.map.pharmacy.cab;
+  pl.x = cab.x + cab.w / 2; pl.y = cab.y - 30;
+  if (Sim.pointBlocked(pl.x, pl.y, C.PR)) pl.y = cab.y + cab.h + 30;
+  let heals = 0;
+  for (let i = 0; i < 6; i++) { pl.hp = 20; tick(gw, 1, { use: true }); tick(gw, 1); if (pl.hp > 20) heals++; }
+  assert.strictEqual(heals, Sim.WORLD.MED, 'heals until the cabinet is empty');
+  assert.strictEqual(gw.snapshot().m.ph, 0, 'supply in snapshot');
+}
+
+// helicopter flies over and drags zombies towards its light; storm brings lightning
+{
+  const { gw } = world();
+  gw.heliT = 0.01; gw.map.weather = 'storm'; gw.lightningT = 0.01;
+  const ev = tick(gw, 30 * 20);
+  assert.ok(ev.some((x) => x.t === 'heli') && ev.some((x) => x.t === 'lightning'), 'heli + lightning events');
+  const seen = []; for (let i = 0; i < 30 * 30 && gw.heli; i++) { gw.step(); const sn = gw.snapshot(); if (sn.h) seen.push(sn.h); }
+  assert.ok(seen.length > 10 && !gw.heli, 'heli crosses and leaves');
+}
+
+// a full round on a random city with everything on stays stable
+{
+  const gr2 = new Game({ seed: 31337 });
+  for (let id = 1; id <= 3; id++) gr2.addPlayer(id, 'P' + id);
+  for (let i = 0; i < 30 * 200; i++) {
+    for (let id = 1; id <= 3; id++) gr2.pushInput(id, { mx: Math.sin(i / 40 + id), my: Math.cos(i / 55 + id), ax: Math.cos(i / 10), ay: Math.sin(i / 10), fire: i % 3 === 0, use: i % 50 < 3 });
+    gr2.step(); gr2.snapshot();
+  }
+  for (const e of [...gr2.players.values(), ...gr2.zombies]) assert.ok(isFinite(e.x) && isFinite(e.y), 'finite positions');
+}
+
+// room: host sets the options, every round gets its own city
+{
+  const { Room } = require('../public/lobby.js');
+  const room = new Room('TEST');
+  const out = [];
+  const host = { id: 1, name: 'H', send: (m) => out.push(m) }, guest = { id: 2, name: 'G', send: () => {} };
+  room.join(host); room.join(guest);
+  room.handle(guest, { t: 'opts', f: 0 });
+  assert.strictEqual(room.flags, Sim.ALL_FLAGS, 'only the host changes options');
+  room.handle(host, { t: 'opts', f: Sim.ALL_FLAGS & ~Sim.FLAGS.HELI });
+  assert.strictEqual(out[out.length - 1].f, Sim.ALL_FLAGS & ~Sim.FLAGS.HELI, 'options broadcast');
+  room.start(); const s1 = room.game.seed; room.stop();
+  room.start(); const s2 = room.game.seed; room.stop();
+  assert.ok(s1 !== s2 && room.game === null, 'new city per round');
+  room.handle(host, { t: 'opts', f: Sim.ALL_FLAGS & ~Sim.FLAGS.RANDOM });
+  room.start(); assert.strictEqual(room.game.seed, Sim.DEFAULT_SEED, 'fixed city'); assert.ok(!room.game.has(Sim.FLAGS.RANDOM)); room.stop();
 }
 
 // difficulty rises over the round

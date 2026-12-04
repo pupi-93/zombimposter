@@ -1,7 +1,9 @@
 /* ZOMBIMPOSTER – client: lobby UI, input, prediction, rendering, audio */
 (() => {
   'use strict';
-  const { C, MAP } = ZSim;
+  const { C } = ZSim;
+  // the city being shown: a client-side copy built from the round's seed, kept in sync via snapshots
+  let MAP = ZSim.MAP, mapKey = '';
   const $ = (s) => document.querySelector(s);
   const clamp = ZSim.clamp;
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -73,6 +75,25 @@
     reload() { this.tone(0.15, 500, 300, 0.05, 'square'); setTimeout(() => this.tone(0.2, 900, 1300, 0.04, 'square'), 380); },
     hurt() { this.tone(0.7, 110, 40, 0.25, 'sine'); this.noiseHit(0.4, 500, 0.15); },
     zdie(v) { this.tone(0.4 * v, 160, 50, 0.4, 'sawtooth'); this.noiseHit(0.4 * v, 400, 0.25); },
+    creak(v) { this.tone(0.25 * v, 180, 120, 0.35, 'sawtooth'); this.noiseHit(0.15 * v, 900, 0.3, 'bandpass'); },
+    slam(v) { this.noiseHit(0.6 * v, 500, 0.12); this.tone(0.5 * v, 110, 60, 0.15, 'triangle'); },
+    hammer(v) { for (let i = 0; i < 3; i++) setTimeout(() => { this.noiseHit(0.45 * v, 1400, 0.05); this.tone(0.3 * v, 260, 180, 0.05, 'square'); }, i * 110); },
+    crash(v) { this.noiseHit(0.9 * v, 700, 0.5); this.tone(0.6 * v, 90, 35, 0.4, 'sawtooth'); },
+    thud(v) { this.noiseHit(0.5 * v, 300, 0.12); this.tone(0.4 * v, 80, 45, 0.12, 'sine'); },
+    beep(v, hi) { this.tone(0.22 * v, hi ? 1250 : 900, hi ? 1250 : 900, 0.18, 'square'); },
+    engine(v, on) { this.tone(0.35 * v, on ? 40 : 90, on ? 90 : 30, 0.8, 'sawtooth'); this.noiseHit(0.3 * v, 400, 0.6); },
+    heal() { this.tone(0.25, 520, 1040, 0.25, 'sine'); setTimeout(() => this.tone(0.2, 780, 1560, 0.3, 'sine'), 120); },
+    thunder(v) { this.noiseHit(0.9 * v, 220, 2.2); this.tone(0.5 * v, 55, 30, 1.8, 'sine'); },
+    rotor(v) { this.noiseHit(0.35 * v, 260, 0.06); },
+    rain(on, heavy) {
+      if (!this.ctx) return;
+      if (this.rainSrc) { try { this.rainSrc.stop(); } catch (e) { /* ignore */ } this.rainSrc = null; }
+      if (!on) return;
+      const c = this.ctx, src = c.createBufferSource(); src.buffer = this.noise; src.loop = true;
+      const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1800;
+      const g = c.createGain(); g.gain.value = heavy ? 0.16 : 0.1;
+      src.connect(f).connect(g).connect(this.master); src.start(); this.rainSrc = src;
+    },
     spit(v) { this.noiseHit(0.5 * v, 1200, 0.12); this.tone(0.3 * v, 300, 900, 0.1, 'sine'); },
     acid(v) { this.noiseHit(0.35 * v, 5000, 0.35, 'highpass'); this.tone(0.15 * v, 220, 120, 0.2, 'sine'); },
     fuse(v) { this.tone(0.35 * v, 90, 260, 0.7, 'sawtooth'); this.tone(0.25 * v, 600, 1800, 0.7, 'square'); },
@@ -148,6 +169,7 @@
   const mouse = { x: 0, y: 0, down: false, used: false };
   let usingTouch = isTouch;
   let reloadReq = false;
+  let useHeld = false;
 
   function stickHome(side) {
     const sb = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-b')) || 0;
@@ -200,6 +222,9 @@
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => { keys.clear(); mouse.down = false; });
   $('#btn-reload').addEventListener('pointerdown', (e) => { e.stopPropagation(); reloadReq = true; Sfx.init(); });
+  const useBtn = $('#btn-use');
+  useBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); useHeld = true; Sfx.init(); try { useBtn.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ } });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) useBtn.addEventListener(ev, () => { useHeld = false; });
 
   // light aim assist for thumbs: nudges the aim towards a zombie that is almost in line
   function aimAssist(ax, ay, me) {
@@ -233,7 +258,7 @@
       ax = dx / d; ay = dy / d;
       fire = mouse.down || keys.has('Space');
     }
-    const inp = { mx, my, ax, ay, fire, reload: reloadReq };
+    const inp = { mx, my, ax, ay, fire, reload: reloadReq, use: useHeld || keys.has('KeyE') };
     reloadReq = false;
     return inp;
   }
@@ -243,6 +268,7 @@
   let bullets = [], bulletsAt = 0;
   let particles = [], flashes = [], markers = [];
   let spits = [], dying = [], rings = [], booms = [];
+  let heli = null, smoke = [], lightning = 0, roofA = new Map();
   let snap = null;
   let shake = 0, hurtFx = 0, gameTime = 0, hintT = 0, reloadStart = 0;
   let lastGrowl = 0, banner = null;
@@ -251,14 +277,29 @@
   function resetWorldState() {
     ents.p.clear(); ents.z.clear();
     bullets = []; particles = []; flashes = []; markers = [];
-    spits = []; dying = []; rings = []; booms = [];
+    spits = []; dying = []; rings = []; booms = []; smoke = []; heli = null; lightning = 0; roofA = new Map();
     snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0; banner = null;
     if (!worldClean.width || worldClean.width !== world.width) buildStatic();
     else { wctx.globalCompositeOperation = 'copy'; wctx.drawImage(worldClean, 0, 0); wctx.globalCompositeOperation = 'source-over'; }
   }
 
+  // switch to the round's city (built locally from its seed – same on every client)
+  function ensureMap(seed, flags) {
+    if (`${seed}|${flags}` === mapKey) return;
+    MAP = ZSim.buildMap(seed, flags);
+    mapKey = `${seed}|${flags}`;
+    ZSim.useMap(MAP);
+    buildStatic();
+    buildRoofs();
+    startWeather();
+  }
+
   function applySnapshot(s, myId) {
     snap = s;
+    if (s.g && s.g.sd != null) ensureMap(s.g.sd, s.g.f);
+    ZSim.useMap(MAP);
+    ZSim.applyMapState(MAP, s.m);
+    heli = s.h || null;
     const seenP = new Set(), seenZ = new Set();
     for (const p of s.p) {
       seenP.add(p.id);
@@ -325,9 +366,16 @@
       }
       case 'fuse': { const z = ents.z.get(ev.id); if (z) Sfx.fuse(vol(z.x, z.y)); break; }
       case 'boom': {
-        const v = vol(ev.x, ev.y);
-        booms.push({ x: ev.x, y: ev.y, t: 0 });
-        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.45, r: ZSim.Z.BOOM_R, c: '#ffcf7a' });
+        const v = vol(ev.x, ev.y), R0 = ev.r || ZSim.Z.BOOM_R, fireK = ev.k > 0;
+        booms.push({ x: ev.x, y: ev.y, t: 0, s: R0 / ZSim.Z.BOOM_R });
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.45, r: R0, c: '#ffcf7a' });
+        if (fireK) { // barrel / pump: scorch mark, burning debris, no gore
+          stampScorch(ev.x, ev.y, R0 * 0.35);
+          for (let i = 0; i < (ev.k === 2 ? 60 : 36); i++) { const aa = Math.random() * 6.28, sp = 100 + Math.random() * 480; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.4 + Math.random() * 0.7, max: 1.1, c: Math.random() < 0.5 ? '#ffb347' : Math.random() < 0.5 ? '#ffe9a8' : '#d8411c', s: 2 + Math.random() * 2, glow: 1 }); }
+          for (let i = 0; i < 10; i++) smoke.push({ x: ev.x + (Math.random() - 0.5) * 60, y: ev.y + (Math.random() - 0.5) * 60, vx: (Math.random() - 0.5) * 30, vy: -20 - Math.random() * 30, life: 2 + Math.random() * 2, max: 4, r: 3 + Math.random() * 4 });
+          Sfx.boom(Math.max(0.3, v)); shake = Math.max(shake, (ev.k === 2 ? 10 : 6) + 12 * v); if (v > 0.4) vibrate([80, 40, 120]);
+          break;
+        }
         stampBloodArt(wctx, ap(ev.x), ap(ev.y), 24, Math.random, 0.8);
         stampAcid(ev.x, ev.y, 46);
         for (let i = 0; i < 46; i++) {
@@ -347,6 +395,43 @@
         if (vol(ev.x, ev.y) > 0) toast('Ein Schreier ruft die Horde!', 1600);
         break;
       }
+      case 'door': {
+        const v = vol(ev.x, ev.y);
+        if (ev.fail) { if (ev.x != null && v > 0.8) toast('Da steht jemand in der Tür'); break; }
+        if (ev.st === 0) Sfx.creak(v); else if (ev.st === 1) Sfx.slam(v); else if (ev.st === 2) Sfx.hammer(v);
+        else { Sfx.crash(v); shake = Math.max(shake, 5 * v); for (let i = 0; i < 14; i++) { const aa = Math.random() * 6.28, sp = 60 + Math.random() * 200; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.5 + Math.random() * 0.4, max: 0.9, c: Math.random() < 0.5 ? '#6b4a2e' : '#8a6a44', s: 3 }); } stampDebris(ev.x, ev.y); }
+        break;
+      }
+      case 'bash': {
+        const v = vol(ev.x, ev.y);
+        Sfx.thud(v);
+        doorShake.set(ev.i, 0.2);
+        if (v > 0.6) shake = Math.max(shake, 2);
+        break;
+      }
+      case 'alarm': {
+        if (vol(ev.x, ev.y) > 0) toast('Autoalarm! Das hört die halbe Stadt.', 1800);
+        break;
+      }
+      case 'gen': {
+        const v = vol(ev.x, ev.y);
+        Sfx.engine(Math.max(0.2, v), ev.on);
+        toast(ev.on ? 'Generator läuft – Licht im Viertel (und Lärm)' : 'Generator aus – das Viertel wird dunkel', 2000);
+        break;
+      }
+      case 'med': {
+        if (ev.fail) { if (ev.id === myId) toast(ev.left <= 0 ? 'Der Medizinschrank ist leer' : 'Du bist nicht verletzt'); break; }
+        if (ev.id === myId) { Sfx.heal(); vibrate(30); toast(`Verarztet · noch ${ev.left} im Schrank`); }
+        for (let i = 0; i < 14; i++) particles.push({ x: ev.x + (Math.random() - 0.5) * 30, y: ev.y + (Math.random() - 0.5) * 30, vx: (Math.random() - 0.5) * 40, vy: -40 - Math.random() * 60, life: 0.7, max: 0.7, c: '#5dff9b', s: 2, glow: 1 });
+        break;
+      }
+      case 'heli':
+        toast('Hubschrauber! Sein Scheinwerfer lockt die Zombies an.', 2600);
+        break;
+      case 'lightning':
+        lightning = 0.35;
+        setTimeout(() => Sfx.thunder(0.9), 400 + Math.random() * 900);
+        break;
       case 'spawn': {
         const pe = ents.p.get(ev.id); if (pe) { pe.spawnT = 0.6; pe.lx = null; }
         rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.5, r: 40, c: '#f4f1de' });
@@ -460,6 +545,14 @@
         R(g, cx - 18, y, 36, h, '#2a2620'); R(g, x, cy - 18, w, 36, '#2a2620');
         noise(g, rnd, cx - 18, y, 36, h, ['#332e27', '#221f1a'], 0.3); noise(g, rnd, x, cy - 18, w, 36, ['#332e27', '#221f1a'], 0.3);
         pcircle(g, cx, cy, 75, '#2a2620');
+      } else if (z.kind === 'gas') {
+        R(g, x, y, w, h, '#26262a');
+        noise(g, rnd, x, y, w, h, ['#2c2c31', '#202024', '#2f2e2b'], 0.25);
+        for (let i = x + 20; i < x + w - 20; i += 40) R(g, i, y + 2, 1, h - 4, '#1c1c20');
+      } else if (z.kind === 'canopy') {
+        R(g, x, y, w, 2, '#4a4a53'); R(g, x, y + h - 2, w, 2, '#4a4a53');
+        for (const cx of [x + 6, x + w - 10]) for (const cy of [y + 4, y + h - 8]) R(g, cx, cy, 4, 4, '#55555e');
+        for (let i = 0; i < 6; i++) pellipse(g, x + 20 + rnd() * (w - 40), y + 10 + rnd() * (h - 20), 6, 3, '#121216');
       } else if (z.kind === 'lot') {
         R(g, x, y, w, h, '#18181c');
         noise(g, rnd, x, y, w, h, ['#1c1c21', '#141418', '#202026'], 0.22);
@@ -505,11 +598,14 @@
       for (let i = 4; i < w - 8; i += 14) { stripe(x + i, y - 26, 8, 20); stripe(x + i, y + h + 6, 8, 20); }
     }
     for (const d of MAP.decals) drawDecal(g, d, rnd);
-    for (const s of MAP.solids) if (s.kind !== 'border' && s.kind !== 'tree') R(g, s.x * A + 5, s.y * A + 6, s.w * A, s.h * A, 'rgba(0,0,0,0.5)');
+    for (const it of MAP.interiors) drawFloor(g, it, rnd);
+    for (const s of MAP.solids) if (!NO_SHADOW[s.kind] && s.it == null) R(g, s.x * A + 5, s.y * A + 6, s.w * A, s.h * A, 'rgba(0,0,0,0.5)');
+    for (const s of MAP.solids) if (s.it != null && s.kind !== 'wall' && s.kind !== 'door') R(g, s.x * A + 2, s.y * A + 2, s.w * A, s.h * A, 'rgba(0,0,0,0.45)');
     for (const s of MAP.solids) drawSolid(g, s, rnd);
     // street lamps: pole points away from the road, head over the sidewalk
     for (const l of MAP.lights) if (l.kind === 'lamp') {
       const x = a(l.x), y = a(l.y);
+      if (l.inner) { R(g, x - 4, y - 2, 9, 5, '#0e0e12'); R(g, x - 3, y - 1, 7, 3, l.green ? '#7fd6a0' : '#d9d2b0'); continue; }
       if (l.post) { pcircle(g, x + 2, y + 3, 4, 'rgba(0,0,0,0.5)'); pcircle(g, x, y, 4, '#0e0e12'); pcircle(g, x, y, 3, '#2c2c33'); }
       else {
         const dx = l.dx || 0, dy = l.dy || 0, bx = x + dx * 26, by = y + dy * 26;
@@ -538,6 +634,8 @@
     for (const z of MAP.zones) R(g, m(z.x), m(z.y), m(z.w), m(z.h), z.kind === 'park' ? '#16301a' : '#1d1d24');
     for (const r of MAP.roads) R(g, m(r.x), m(r.y), Math.max(2, m(r.w)), Math.max(2, m(r.h)), '#3a3a44');
     for (const s of MAP.solids) if (s.kind === 'building') R(g, m(s.x), m(s.y), Math.max(1, m(s.w)), Math.max(1, m(s.h)), '#22222b');
+    for (const it of MAP.interiors) R(g, m(it.x), m(it.y), Math.max(1, m(it.w)), Math.max(1, m(it.h)), it.type === 'pharmacy' ? '#1d3a26' : it.type === 'police' ? '#1f2638' : '#2a2a34');
+    if (MAP.pharmacy) { const it = MAP.pharmacy.it, cx = m(it.x + it.w / 2), cy = m(it.y + it.h / 2); R(g, cx - 1, cy - 3, 3, 7, '#5dff9b'); R(g, cx - 3, cy - 1, 7, 3, '#5dff9b'); }
   }
 
   function drawDecal(g, d, rnd) {
@@ -607,7 +705,8 @@
         const vert = h > w, L = vert ? h : w, T = vert ? w : h;
         g.save();
         if (vert) { g.translate(x + w, y); g.rotate(Math.PI / 2); } else g.translate(x, y);
-        s.kind === 'bus' ? drawBus(g, L, T, s.color, rnd) : drawCar(g, L, T, s.color, rnd);
+        s.kind === 'bus' ? drawBus(g, L, T, s.color, rnd) : drawCar(g, L, T, s.burning ? '#2a2420' : s.color, rnd);
+        if (s.burning) noise(g, rnd, 1, 1, L - 2, T - 2, ['#0b0b0e', '#3a1a0e', '#151210'], 0.35);
         g.restore();
         break;
       }
@@ -622,6 +721,40 @@
         R(g, x + 1, y + 1, w - 2, 1, '#3c6448');
         noise(g, rnd, x + 1, y + 1, w - 2, h - 2, ['#5a3420', '#3a2a18'], 0.08);
         break;
+      case 'wall':
+        R(g, x, y, w, h, '#0b0b0e'); R(g, x + 1, y + 1, Math.max(1, w - 2), Math.max(1, h - 2), '#4b4239');
+        R(g, x + 1, y + 1, Math.max(1, w - 2), 1, '#6a5d50');
+        noise(g, rnd, x + 1, y + 1, Math.max(1, w - 2), Math.max(1, h - 2), ['#3c342d', '#574c42'], 0.2);
+        break;
+      case 'shelf': {
+        R(g, x, y, w, h, '#0b0b0e'); R(g, x + 1, y + 1, w - 2, h - 2, '#3a3f48'); R(g, x + 1, y + 1, w - 2, 1, '#5a616c');
+        const goods = ['#8a3a2a', '#c49a3a', '#3a6a8a', '#6a8a3a', '#8a8a8a', '#a05a8a', '#d8d2c0'];
+        for (let i = x + 2; i < x + w - 2; i += 2) for (let k = y + 2; k < y + h - 2; k += 2) if (rnd() < 0.55) R(g, i, k, 1 + (rnd() < 0.3), 1, goods[(rnd() * goods.length) | 0]);
+        break;
+      }
+      case 'counter':
+        R(g, x, y, w, h, '#0b0b0e'); R(g, x + 1, y + 1, w - 2, h - 2, '#5a4632'); R(g, x + 1, y + 1, w - 2, 2, '#77604a');
+        if (w > 20 && h > 6) R(g, x + Math.round(w * 0.2), y + 3, 4, 3, '#22252b');
+        break;
+      case 'furn': {
+        const pal = [['#4a2a3a', '#6a3a52'], ['#3a4a2a', '#56693e'], ['#5a4632', '#77604a'], ['#2a3a4a', '#3e5672'], ['#6a6a62', '#8a8a80']][Math.floor(s.s * 5)];
+        R(g, x, y, w, h, '#0b0b0e'); R(g, x + 1, y + 1, w - 2, h - 2, pal[0]); R(g, x + 2, y + 2, w - 4, Math.max(1, Math.round((h - 4) / 3)), pal[1]);
+        noise(g, rnd, x + 1, y + 1, w - 2, h - 2, ['#2a1a14', pal[1]], 0.08);
+        break;
+      }
+      case 'bars':
+        for (let k = 0; k < Math.max(w, h); k += 3) w > h ? R(g, x + k, y, 1, h, '#6a6e78') : R(g, x, y + k, w, 1, '#6a6e78');
+        w > h ? (R(g, x, y, w, 1, '#3a3d44'), R(g, x, y + h - 1, w, 1, '#3a3d44')) : (R(g, x, y, 1, h, '#3a3d44'), R(g, x + w - 1, y, 1, h, '#3a3d44'));
+        break;
+      case 'medcab':
+        R(g, x, y, w, h, '#0b0b0e'); R(g, x + 1, y + 1, w - 2, h - 2, '#cfd4d0'); R(g, x + 1, y + 1, w - 2, 1, '#f0f4f0');
+        R(g, x + w / 2 - 1, y + 2, 3, h - 4, '#2fa04a'); R(g, x + w / 2 - 4, y + h / 2 - 1, 9, 3, '#2fa04a');
+        break;
+      case 'gen':
+        R(g, x, y, w, h, '#0b0b0e'); R(g, x + 1, y + 1, w - 2, h - 2, '#6a5a22'); R(g, x + 1, y + 1, w - 2, 2, '#8f7a32');
+        for (let i = x + 3; i < x + w - 8; i += 3) R(g, i, y + 5, 1, h - 8, '#3e3412');
+        R(g, x + w - 7, y + 4, 4, 4, '#1a1a1e');
+        break;
       case 'barrel':
         pcircle(g, x + w / 2, y + h / 2, Math.round(w / 2), '#0b0b0e');
         pcircle(g, x + w / 2, y + h / 2, Math.round(w / 2) - 1, '#6a3a1e');
@@ -630,6 +763,52 @@
     }
   }
 
+  const NO_SHADOW = { border: 1, tree: 1, door: 1, xbarrel: 1, pump: 1, wall: 1 };
+  // interior floors, by building type
+  function drawFloor(g, it, rnd) {
+    const x = Math.round(it.x * A), y = Math.round(it.y * A), w = Math.round(it.w * A), h = Math.round(it.h * A);
+    R(g, x + 3, y + 4, w, h, 'rgba(0,0,0,0.5)');
+    if (it.type === 'house') {
+      R(g, x, y, w, h, '#3a2a1e');
+      for (let i = y; i < y + h; i += 4) { R(g, x, i, w, 1, '#2c2016'); for (let k = x + ((i / 4) % 3) * 7; k < x + w; k += 19) R(g, k, i, 1, 4, '#2c2016'); }
+      noise(g, rnd, x, y, w, h, ['#45321f', '#30231a'], 0.15);
+    } else if (it.type === 'police') {
+      R(g, x, y, w, h, '#2a3038'); noise(g, rnd, x, y, w, h, ['#323944', '#22272e'], 0.25);
+    } else {
+      const c1 = it.type === 'pharmacy' ? '#3d4542' : '#3a3c42', c2 = it.type === 'pharmacy' ? '#343b38' : '#313238';
+      R(g, x, y, w, h, c1);
+      for (let i = 0; i < w; i += 6) for (let k = 0; k < h; k += 6) if (((i + k) / 6) % 2) R(g, x + i, y + k, 6, 6, c2);
+      noise(g, rnd, x, y, w, h, ['#2a2b30', '#4a4c52'], 0.08);
+    }
+    for (let i = 0; i < 3; i++) if (rnd() < 0.6) stampBloodArt(g, x + rnd() * w, y + rnd() * h, 3 + rnd() * 5, rnd, 0.7);
+    for (let i = 0; i < w * h * 0.01; i++) R(g, x + rnd() * w, y + rnd() * h, 1, 1, ['#5a5148', '#2a2826', '#7e796b'][(rnd() * 3) | 0]);
+  }
+  // roofs of walk-in buildings: separate layers that fade out while you are inside
+  function buildRoofs() {
+    const rnd = ZSim.mulberry32(MAP.seed ^ 99);
+    for (const it of MAP.interiors) {
+      const w = Math.round(it.w * A), h = Math.round(it.h * A);
+      const cv2 = document.createElement('canvas'); cv2.width = w; cv2.height = h;
+      const g = cv2.getContext('2d');
+      drawRoof(g, 0, 0, w, h, rnd);
+      if (it.type === 'house') { // shingles
+        R(g, 0, 0, w, h, '#3a2320');
+        for (let yy = 0; yy < h; yy += 3) for (let xx = (yy / 3) % 2 ? 0 : 3; xx < w; xx += 6) R(g, xx, yy, 5, 2, rnd() < 0.15 ? '#2a1816' : '#4a2c26');
+        R(g, 0, Math.floor(h / 2) - 1, w, 2, '#22140f');
+        R(g, 0, 0, w, 1, '#5a3a30'); R(g, 0, h - 1, w, 1, '#120a08');
+      } else if (it.type === 'pharmacy') {
+        const cx = Math.floor(w / 2), cy = Math.floor(h / 2);
+        R(g, cx - 9, cy - 9, 18, 18, '#0b0b0e'); R(g, cx - 3, cy - 8, 6, 16, '#3ad46a'); R(g, cx - 8, cy - 3, 16, 6, '#3ad46a');
+      } else if (it.type === 'police') {
+        R(g, 4, Math.floor(h / 2) - 3, w - 8, 6, '#1a2a5a');
+        for (let i = 8; i < w - 8; i += 10) R(g, i, Math.floor(h / 2) - 2, 5, 4, '#d8dce6');
+      } else if (it.type === 'store' || it.type === 'gas') {
+        R(g, 3, h - 12, w - 6, 9, '#0b0b0e'); R(g, 4, h - 11, w - 8, 7, it.type === 'gas' ? '#1c3a5a' : '#5a1c1c');
+        for (let i = 10; i < w - 10; i += 7) if (rnd() < 0.7) R(g, i, h - 9, 4, 3, it.type === 'gas' ? '#e8c35a' : '#b8473a');
+      }
+      it.roof = cv2;
+    }
+  }
   function drawRoof(g, x, y, w, h, rnd) {
     R(g, x, y, w, h, '#26262d');
     noise(g, rnd, x, y, w, h, ['#2c2c34', '#212127', '#29282f'], 0.2);
@@ -695,6 +874,17 @@
     const spr = d.type === 'p' ? ZSprites.survivor(d.a, 8, d.tint, '', { fall: 4 }) : ZSprites.zombie(d.a, { kind: d.k, fall: 4 });
     wctx.drawImage(spr, Math.round(d.x * A) - ZSprites.SIZE / 2, Math.round(d.y * A) - ZSprites.SIZE / 2);
   }
+  function stampScorch(x, y, r) {
+    const cx = ap(x), cy = ap(y), R2 = Math.max(3, Math.round(r * A));
+    for (let i = 0; i < R2 * R2 * 2.2; i++) {
+      const aa = Math.random() * 6.28, d = Math.pow(Math.random(), 0.7) * R2;
+      wctx.fillStyle = d < R2 * 0.6 ? 'rgba(8,8,8,0.7)' : 'rgba(20,16,14,0.45)';
+      wctx.fillRect(Math.round(cx + Math.cos(aa) * d), Math.round(cy + Math.sin(aa) * d), 1, 1);
+    }
+  }
+  function stampDebris(x, y) {
+    for (let i = 0; i < 16; i++) { wctx.fillStyle = Math.random() < 0.5 ? '#5a3e26' : '#7a5a3a'; wctx.fillRect(ap(x) + Math.round((Math.random() - 0.5) * 22), ap(y) + Math.round((Math.random() - 0.5) * 22), 1 + (Math.random() < 0.4), 1); }
+  }
   // green acid puddle (spitter globs, bloater goo)
   function stampAcid(x, y, r) {
     const cx = ap(x), cy = ap(y), R2 = Math.max(2, Math.round(r * A));
@@ -711,7 +901,8 @@
   class LocalSession {
     constructor(name) {
       this.myId = 1; this.local = true; this.predictsShots = false; this.paused = false;
-      this.game = new ZSim.Game();
+      const flags = myFlags();
+      this.game = new ZSim.Game({ flags, seed: flags & ZSim.FLAGS.RANDOM ? 1 + Math.floor(Math.random() * 2147483646) : ZSim.DEFAULT_SEED });
       const p = this.game.addPlayer(1, name, 0);
       this.me = { x: p.x, y: p.y, px: p.x, py: p.y };
       applySnapshot(this.game.snapshot(), this.myId);
@@ -748,7 +939,7 @@
     tick(inp) {
       if (!this.me) return;
       inp.seq = ++this.seq;
-      net.send(Object.assign({ t: 'in' }, inp, { fire: inp.fire ? 1 : 0, reload: inp.reload ? 1 : 0 }));
+      net.send(Object.assign({ t: 'in' }, inp, { fire: inp.fire ? 1 : 0, reload: inp.reload ? 1 : 0, use: inp.use ? 1 : 0 }));
       const sp = snap && snap.p.find((p) => p.id === this.myId);
       this.me.px = this.me.x; this.me.py = this.me.y;
       if (sp && sp.d) return;
@@ -777,11 +968,13 @@
     if (s.me) { cam.x = s.me.x; cam.y = s.me.y; }
     $('#pause').classList.add('hidden');
     $('#btn-reload').classList.toggle('hidden', !isTouch);
+    $('#btn-use').classList.toggle('hidden', !isTouch);
     $('#btn-end').style.display = s.local ? 'none' : '';
     hideResults();
     show('screen-game');
   }
   function endSession() {
+    Sfx.rain(false);
     if (session) session.leave();
     session = null;
     sticks.L.id = sticks.R.id = null;
@@ -835,6 +1028,45 @@
     if (!wasLocal) net.send({ t: 'leave' });
   });
   $('#btn-end').addEventListener('click', () => net.send({ t: 'end' }));
+
+  // ============================================================ options menu
+  // feature switches: stored per device; in a room the host's choice counts for everybody
+  const myFlags = () => { const v = localStorage.getItem('zi-flags'); return v == null ? ZSim.ALL_FLAGS : (+v >>> 0) & ZSim.ALL_FLAGS; };
+  const gfx = { shadows: localStorage.getItem('zi-shadows') !== '0' };
+  const GFX = [{ key: 'shadows', label: 'Gebäudeschatten', desc: 'Wände werfen Schatten in den Taschenlampen-Kegel (kostet Leistung)' }];
+  let optsMode = 'menu';
+  function openOpts(mode) { optsMode = mode; renderOpts(); show('screen-opts'); }
+  function renderOpts() {
+    const inRoom = optsMode === 'room' && room;
+    const canEdit = !inRoom || room.host === net.id;
+    const f = inRoom ? room.f : myFlags();
+    $('#opts-hint').textContent = inRoom ? (canEdit ? 'Du bist Host – gilt für alle im Raum.' : 'Nur der Host kann das ändern.') : 'Gilt für Solo und Räume, die du erstellst.';
+    $('#opt-list').innerHTML = ZSim.FLAG_LIST.map((o) => `<li data-bit="${o.bit}" class="${f & o.bit ? 'on' : ''} ${canEdit ? '' : 'locked'}"><span class="tg"></span><span class="lb"><b>${esc(o.label)}</b><small>${esc(o.desc)}</small></span></li>`).join('');
+    $('#gfx-list').innerHTML = GFX.map((o) => `<li data-gfx="${o.key}" class="${gfx[o.key] ? 'on' : ''}"><span class="tg"></span><span class="lb"><b>${esc(o.label)}</b><small>${esc(o.desc)}</small></span></li>`).join('');
+  }
+  $('#opt-list').addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-bit]');
+    if (!li || li.classList.contains('locked')) return;
+    const inRoom = optsMode === 'room' && room;
+    const f = (inRoom ? room.f : myFlags()) ^ +li.dataset.bit;
+    localStorage.setItem('zi-flags', String(f));
+    if (inRoom) { room.f = f; net.send({ t: 'opts', f }); }
+    renderOpts();
+  });
+  $('#gfx-list').addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-gfx]');
+    if (!li) return;
+    gfx[li.dataset.gfx] = !gfx[li.dataset.gfx];
+    localStorage.setItem('zi-' + li.dataset.gfx, gfx[li.dataset.gfx] ? '1' : '0');
+    renderOpts();
+  });
+  $('#btn-opts').addEventListener('click', () => openOpts('menu'));
+  $('#btn-room-opts').addEventListener('click', () => openOpts('room'));
+  $('#btn-opts-back').addEventListener('click', () => show(optsMode === 'room' && room ? 'screen-room' : 'screen-menu'));
+  function optsSummary(f) {
+    const off = ZSim.FLAG_LIST.filter((o) => !(f & o.bit)).map((o) => o.label);
+    return off.length ? `Aus: ${off.join(', ')}` : 'Alle Features an';
+  }
 
   // ============================================================ networking + lobby
   let room = null;
@@ -1000,6 +1232,7 @@
     if (li) joinCode(li.dataset.code);
   });
 
+  const optsSent = new Set();
   function onRoom(m) {
     room = m;
     const me = m.players.find((p) => p.id === net.id);
@@ -1008,7 +1241,12 @@
       return;
     }
     if (session && !session.local) { endSession(); toast('Zurück in der Lobby'); }
-    if (!session) show('screen-room');
+    const isHost0 = m.host === net.id;
+    // a new room takes over the host's saved options once
+    if (isHost0 && !optsSent.has(m.code)) { optsSent.add(m.code); if (m.f !== myFlags()) { net.send({ t: 'opts', f: myFlags() }); m.f = myFlags(); } }
+    $('#room-opts').textContent = optsSummary(m.f == null ? ZSim.ALL_FLAGS : m.f);
+    if ($('#screen-opts').classList.contains('active') && optsMode === 'room') renderOpts();
+    else if (!session) show('screen-room');
     $('#btn-code').textContent = m.code;
     $('#player-list').innerHTML = m.players.map((p) => `
       <li><span class="swatch" style="color:${C.COLORS[p.ci]}"></span>${esc(p.name)}${p.id === m.host ? ' <span class="crown">HOST</span>' : ''}${p.id === net.id ? ' <span class="crown" style="color:var(--mute)">(du)</span>' : ''}
@@ -1109,6 +1347,8 @@
   }
 
   let ox = 0, oy = 0, oxi = 0, oyi = 0;
+  let viewIt = null, focusX = 0, focusY = 0;
+  const doorShake = new Map();
   const ap = (v) => Math.round(v * A); // world → art pixel
 
   function render(dt, alpha) {
@@ -1132,6 +1372,7 @@
         const mate = [...ents.p.values()].find((e) => e.data && !e.data.d);
         if (mate) { focus = mate; fx = mate.x; fy = mate.y; }
       }
+      focusX = fx; focusY = fy;
       const la = focus ? focus.a : 0;
       const ck = 1 - Math.exp(-dt * 6);
       cam.x = lerp(cam.x, fx + Math.cos(la) * 60, ck); cam.y = lerp(cam.y, fy + Math.sin(la) * 60, ck);
@@ -1186,6 +1427,8 @@
       if (ZSprites.hash(ft, 1, 3) > 0.7) { B.fillStyle = '#ffcf6a'; B.fillRect(fx + Math.floor(ZSprites.hash(ft, 2, 3) * 8) - 4, fy - 9 - (ft % 4), 1, 1); }
     }
 
+    drawProps(B, t, ft);
+
     // entities
     const SZ = ZSprites.SIZE / 2;
     if (live) {
@@ -1233,6 +1476,21 @@
       }
     }
 
+    // ---- roofs of walk-in buildings fade while you are inside; doors sit on top of the walls
+    viewIt = live ? ZSim.interiorAt(focusX, focusY) : null;
+    for (const it of MAP.interiors) {
+      const target = it === viewIt ? 0 : 1, a0 = roofA.has(it.id) ? roofA.get(it.id) : target;
+      const a1 = a0 + (target - a0) * Math.min(1, dt * 8);
+      roofA.set(it.id, a1);
+      if (a1 < 0.02 || !it.roof) continue;
+      B.globalAlpha = a1;
+      B.drawImage(it.roof, ap(it.x), ap(it.y));
+      B.globalAlpha = 1;
+    }
+    drawDoors(B, dt);
+    drawSmoke(B, dt, t);
+    if (heli) { pellipse(B, ap(heli[0]) + 30, ap(heli[1]) + 40, 22, 9, 'rgba(0,0,0,0.35)'); }
+
     // ---- lighting: darkness with stepped light pools
     buildLight(t);
     B.setTransform(1, 0, 0, 1, 0, 0);
@@ -1241,13 +1499,21 @@
     // ---- additive layer (warm glow, flashes, tracers)
     B.setTransform(1, 0, 0, 1, -oxi, -oyi);
     B.globalCompositeOperation = 'lighter';
+    const fog = MAP.weather === 'fog' ? 0.8 : 1;
     for (const l of MAP.lights) {
-      if (l.broken) continue;
+      if (l.kind !== 'fire' && !ZSim.lampOn(MAP, l)) continue;
       const f = l.kind === 'fire' ? 0.85 + (ft % 3) * 0.06 : l.flicker ? flicker(t, l.x) : 1;
-      const r = l.r * A * 0.85;
-      B.fillStyle = banded(B, ap(l.x), ap(l.y), r, l.kind === 'fire' ? 0.2 * f : 0.09 * f, l.kind === 'fire' ? '255,110,30' : '255,190,110');
+      const r = l.r * A * 0.85 * fog;
+      B.fillStyle = banded(B, ap(l.x), ap(l.y), r, l.kind === 'fire' ? 0.2 * f : 0.09 * f, l.kind === 'fire' ? '255,110,30' : l.green ? '120,255,170' : '255,190,110');
       B.fillRect(ap(l.x) - r, ap(l.y) - r, r * 2, r * 2);
     }
+    for (const pf of pumpFires()) { const r = 120; B.fillStyle = banded(B, ap(pf.x), ap(pf.y), r, 0.22, '255,110,30'); B.fillRect(ap(pf.x) - r, ap(pf.y) - r, r * 2, r * 2); }
+    // alarm: hazard lights blink on the car
+    for (const c of MAP.cars) if (c.alarmT > 0 && Math.floor(t * 4) % 2) {
+      for (const [px, py] of [[c.x, c.y], [c.x + c.w, c.y], [c.x, c.y + c.h], [c.x + c.w, c.y + c.h]]) { B.fillStyle = banded(B, ap(px), ap(py), 14, 0.6, '255,170,40'); B.fillRect(ap(px) - 14, ap(py) - 14, 28, 28); B.fillStyle = '#ffd27a'; B.fillRect(ap(px) - 1, ap(py) - 1, 2, 2); }
+    }
+    // helicopter searchlight: a pale cone down to the beam spot
+    if (heli) { const r = 70; B.fillStyle = banded(B, ap(heli[2]), ap(heli[3]), r, 0.25, '220,235,255'); B.fillRect(ap(heli[2]) - r, ap(heli[3]) - r, r * 2, r * 2); }
     for (const f of flashes) {
       B.fillStyle = banded(B, ap(f.x), ap(f.y), 40, 0.5, '255,200,120');
       B.fillRect(ap(f.x) - 40, ap(f.y) - 40, 80, 80);
@@ -1284,6 +1550,8 @@
     }
     B.globalCompositeOperation = 'source-over';
 
+    drawHeli(B, t);
+    drawWeather(B, dt, t);
     if (live) drawWorldOverlays(t, myId, meData, mp, dt);
 
     // vignette + damage, stepped
@@ -1318,10 +1586,145 @@
     if (usingTouch) drawSticks();
   }
 
+  const pumpFires = () => MAP.barrels.filter((b) => b.big && b.gone).map((b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 }));
+  function flames(B, fx, fy, n, spread, ft, seed) {
+    for (let i = 0; i < n; i++) {
+      const h = ZSprites.hash(i, ft, seed), h2 = ZSprites.hash(i, ft, seed + 4);
+      B.fillStyle = h2 > 0.66 ? '#ffe28a' : h2 > 0.33 ? '#ff9a2e' : '#d8411c';
+      B.fillRect(fx - spread / 2 + Math.floor(h * spread), fy - Math.floor(h2 * spread) + 2, 2, 2);
+    }
+  }
+  // things that change during the round: explosive barrels, pumps, generators
+  function drawProps(B, t, ft) {
+    const vx0 = oxi / A - 60, vy0 = oyi / A - 60, vx1 = (oxi + BW) / A + 60, vy1 = (oyi + BH) / A + 60;
+    const inView = (s) => s.x < vx1 && s.x + s.w > vx0 && s.y < vy1 && s.y + s.h > vy0;
+    for (const s of MAP.barrels) {
+      if (!inView(s)) continue;
+      const x = ap(s.x), y = ap(s.y), w = Math.round(s.w * A), h = Math.round(s.h * A);
+      if (s.gone) { if (s.big) flames(B, x + w / 2, y + h / 2, 22, 16, ft, 13); continue; }
+      if (s.kind === 'pump') {
+        R(B, x + 2, y + 3, w, h, 'rgba(0,0,0,0.5)');
+        R(B, x, y, w, h, '#0b0b0e'); R(B, x + 1, y + 1, w - 2, h - 2, '#b8332a'); R(B, x + 1, y + 1, w - 2, 2, '#e05a48');
+        R(B, x + 3, y + 5, w - 6, 6, '#1a2a3a'); R(B, x + 4, y + 6, 3, 2, '#7fd6ff');
+        R(B, x + w - 3, y + h - 10, 2, 8, '#202024');
+      } else {
+        R(B, x + 1, y + 2, w, h, 'rgba(0,0,0,0.5)');
+        pcircle(B, x + w / 2, y + h / 2, Math.round(w / 2), '#0b0b0e');
+        pcircle(B, x + w / 2, y + h / 2, Math.round(w / 2) - 1, '#9b1e18');
+        R(B, x + 2, y + h / 2 - 1, w - 4, 2, '#e8c35a');
+        pcircle(B, x + w / 2 - 1, y + h / 2 - 2, 2, '#c8463a');
+      }
+    }
+    for (const g of MAP.gens) {
+      if (!inView(g)) continue;
+      const x = ap(g.x), y = ap(g.y), w = Math.round(g.w * A);
+      const jig = g.on && Math.floor(t * 20) % 2 ? 1 : 0;
+      R(B, x + w - 7 + jig, y + 4, 4, 4, '#0b0b0e');
+      B.fillStyle = g.on ? (Math.floor(t * 3) % 2 ? '#5dff9b' : '#2fa04a') : '#a01818';
+      B.fillRect(x + w - 6 + jig, y + 5, 2, 2);
+      if (g.on && Math.random() < 0.15) smoke.push({ x: g.x + 6, y: g.y, vx: (Math.random() - 0.5) * 10, vy: -25, life: 1.2, max: 1.2, r: 1.5 });
+    }
+  }
+  // doors: closed = wooden leaf, barricade = planks, open = leaf swung inwards, broken = splinters
+  function drawDoors(B, dt) {
+    for (const d of MAP.doors) {
+      const x = ap(d.x), y = ap(d.y), w = Math.round(d.w * A), h = Math.round(d.h * A);
+      let sh = doorShake.get(d.id) || 0;
+      if (sh > 0) { doorShake.set(d.id, sh - dt); sh = Math.round((Math.random() - 0.5) * 2); } else sh = 0;
+      const hz = d.horiz;
+      if (d.st === 0) { // swung open into the building, hinged at one jamb
+        const it = MAP.interiors[d.it], L2 = (hz ? w : h) - 4;
+        const inward = hz ? Math.sign(it.y + it.h / 2 - (d.y + d.h / 2)) : Math.sign(it.x + it.w / 2 - (d.x + d.w / 2));
+        if (hz) R(B, x + 1, inward > 0 ? y + h : y - L2, 3, L2, '#5a3e26');
+        else R(B, inward > 0 ? x + w : x - L2, y + 1, L2, 3, '#5a3e26');
+        continue;
+      }
+      if (d.st === 3) { for (let i = 0; i < 5; i++) R(B, x + ((i * 7) % Math.max(1, w)), y + ((i * 5) % Math.max(1, h)), 2, 1, '#5a3e26'); continue; }
+      R(B, x + sh, y + sh, w, h, '#0b0b0e');
+      R(B, x + 1 + sh, y + 1 + sh, w - 2, h - 2, '#6b4a2e');
+      if (hz) { R(B, x + 1 + sh, y + 1 + sh, w - 2, 1, '#8a6a44'); R(B, x + Math.round(w / 2) + sh, y + 1 + sh, 1, h - 2, '#4a3220'); }
+      else { R(B, x + 1 + sh, y + 1 + sh, 1, h - 2, '#8a6a44'); R(B, x + 1 + sh, y + Math.round(h / 2) + sh, w - 2, 1, '#4a3220'); }
+      if (d.st === 2) { // planks nailed across
+        for (let k = 0; k < 3; k++) {
+          const off = Math.round(((k + 0.5) / 3) * (hz ? w : h));
+          for (let i = -6; i <= 6; i++) hz ? R(B, x + off + Math.round(i * 0.5) + sh, y + Math.round(h / 2) + i + sh, 3, 1, k % 2 ? '#a88a5a' : '#8a6e44') : R(B, x + Math.round(w / 2) + i + sh, y + off + Math.round(i * 0.5) + sh, 1, 3, k % 2 ? '#a88a5a' : '#8a6e44');
+        }
+      }
+    }
+  }
+  // smoke rising from burning wrecks, pump fires and running generators
+  function drawSmoke(B, dt, t) {
+    if (smoke.length < 220) {
+      const cx = cam.x, cy = cam.y;
+      const src = MAP.lights.filter((l) => l.wreck && Math.abs(l.x - cx) < 900 && Math.abs(l.y - cy) < 700).concat(pumpFires().filter((f) => Math.abs(f.x - cx) < 900 && Math.abs(f.y - cy) < 700));
+      for (const f of src) if (Math.random() < dt * 10) smoke.push({ x: f.x + (Math.random() - 0.5) * 30, y: f.y + (Math.random() - 0.5) * 20, vx: 8 + Math.random() * 10, vy: -25 - Math.random() * 25, life: 3 + Math.random() * 2, max: 5, r: 2 + Math.random() * 3 });
+    }
+    smoke = smoke.filter((p) => (p.life -= dt) > 0);
+    for (const p of smoke) {
+      p.x += p.vx * dt; p.y += p.vy * dt; p.r += dt * 2.2;
+      const k = p.life / p.max;
+      B.fillStyle = `rgba(40,40,44,${0.35 * k})`;
+      const r = Math.round(p.r);
+      B.fillRect(ap(p.x) - r, ap(p.y) - r, r * 2, r * 2);
+    }
+  }
+  // helicopter seen from above, rotor spinning
+  function drawHeli(B, t) {
+    if (!heli) return;
+    const x = ap(heli[0]), y = ap(heli[1]);
+    R(B, x - 10, y - 5, 20, 10, '#0b0b0e'); R(B, x - 9, y - 4, 18, 8, '#2a3038'); R(B, x + 4, y - 3, 4, 6, '#3a5068');
+    R(B, x - 24, y - 1, 14, 2, '#1a1e24'); R(B, x - 25, y - 4, 2, 8, '#1a1e24');
+    const ra = t * 22;
+    for (let k = 0; k < 2; k++) {
+      const a = ra + k * Math.PI / 2, c = Math.cos(a), s2 = Math.sin(a);
+      for (let i = -18; i <= 18; i += 1) B.fillRect(Math.round(x + c * i), Math.round(y + s2 * i), 1, 1);
+    }
+    B.fillStyle = Math.floor(t * 2) % 2 ? '#ff3a22' : '#401010'; B.fillRect(x - 25, y - 1, 2, 2);
+    if (Math.floor(t * 1.5) % 2) { B.fillStyle = '#5dff9b'; B.fillRect(x + 9, y - 1, 1, 1); }
+    // rotor thump
+    heliRotor = (heliRotor || 0) - 1 / 60;
+    if (heliRotor <= 0) { heliRotor = 0.11; Sfx.rotor(vol(heli[0], heli[1]) * 0.9 + 0.05); }
+  }
+  let heliRotor = 0, rainDrops = [];
+  function startWeather() {
+    rainDrops = [];
+    Sfx.rain(MAP.weather === 'rain' || MAP.weather === 'storm', MAP.weather === 'storm');
+  }
+  // rain streaks + splashes, rolling fog, lightning flash – drawn over the lit scene
+  function drawWeather(B, dt, t) {
+    const wx = MAP.weather;
+    lightning = Math.max(0, lightning - dt);
+    if (wx === 'rain' || wx === 'storm') {
+      const n = Math.round((BW * BH) / (wx === 'storm' ? 900 : 1500));
+      while (rainDrops.length < n) rainDrops.push({ x: Math.random() * BW, y: Math.random() * BH, v: 0.7 + Math.random() * 0.6 });
+      rainDrops.length = n;
+      B.fillStyle = 'rgba(150,170,200,0.35)';
+      const wind = wx === 'storm' ? 0.45 : 0.2;
+      for (const d of rainDrops) {
+        d.y += dt * 420 * d.v; d.x += dt * 420 * d.v * wind;
+        if (d.y > BH || d.x > BW + 4) { d.y = -6; d.x = Math.random() * (BW + 40) - 40; }
+        const sx = oxi + Math.round(d.x), sy = oyi + Math.round(d.y);
+        for (let i = 0; i < 4; i++) B.fillRect(sx - Math.round(i * wind), sy - i, 1, 1);
+      }
+      B.fillStyle = 'rgba(170,190,220,0.5)';
+      for (let i = 0; i < n / 12; i++) { const sx = oxi + Math.floor(Math.random() * BW), sy = oyi + Math.floor(Math.random() * BH); B.fillRect(sx - 1, sy, 1, 1); B.fillRect(sx + 1, sy, 1, 1); }
+    } else if (wx === 'fog') {
+      for (let i = 0; i < 26; i++) {
+        const fx = (i * 97.3 + t * (6 + (i % 4) * 3)) % (BW + 160) - 80, fy = (i * 61.7 + Math.sin(t * 0.2 + i) * 20) % (BH + 120) - 60;
+        const r = 40 + (i % 5) * 14;
+        B.fillStyle = banded(B, oxi + fx, oyi + fy, r, 0.16, '120,128,140');
+        B.fillRect(oxi + fx - r, oyi + fy - r, r * 2, r * 2);
+      }
+    }
+    if (lightning > 0.2) { B.fillStyle = `rgba(220,230,255,${(lightning - 0.2) * 2})`; B.fillRect(oxi, oyi, BW + 2, BH + 2); }
+  }
+
   function drawWorldOverlays(t, myId, meData, mp, dt0) {
     const B = bctx;
     // glowing eyes of hunting zombies
+    const hidden = (x, y) => { const it = MAP.interiors.length ? ZSim.interiorAt(x, y) : null; return it && it !== viewIt && (roofA.get(it.id) || 0) > 0.5; };
     for (const z of ents.z.values()) {
+      if (hidden(z.x, z.y)) continue;
       const c = Math.cos(z.a), s = Math.sin(z.a), sc = ZSprites.scaleOf(z.k);
       const at = (u, v) => [Math.round(z.x * A + c * u * sc - s * v * sc), Math.round(z.y * A + s * u * sc + c * v * sc)];
       // telegraphs that have to read in the dark: spitter's glowing throat, bloater's blinking fuse
@@ -1360,11 +1763,17 @@
     // "!" alert glyphs
     markers = markers.filter((m) => (m.t -= 1 / 60) > 0);
     for (const m of markers) {
-      const z = ents.z.get(m.id); if (!z) continue;
+      const z = ents.z.get(m.id); if (!z || hidden(z.x, z.y)) continue;
       if (m.t < 0.3 && Math.floor(t * 20) % 2) continue;
       const x = ap(z.x), y = ap(z.y) - 20 - Math.round((0.9 - m.t) * 6);
       B.fillStyle = '#0a0a0e'; B.fillRect(x - 2, y - 1, 4, 9);
       B.fillStyle = '#ff3b3b'; B.fillRect(x - 1, y, 2, 4); B.fillRect(x - 1, y + 5, 2, 2);
+    }
+    // barricade progress over my head
+    if (meData && meData.u > 0 && mp) {
+      const x = ap(mp.x) - 10, y = ap(mp.y) - 22;
+      B.fillStyle = '#0a0a0e'; B.fillRect(x - 1, y - 1, 22, 4);
+      B.fillStyle = '#9be33a'; B.fillRect(x, y, Math.round(20 * meData.u), 2);
     }
     // own laser sight while aiming: dotted pixels
     const meE = ents.p.get(myId);
@@ -1377,13 +1786,43 @@
     }
   }
 
+  const flash = document.createElement('canvas');
+  const flCtx = flash.getContext('2d');
+  const CASTS = { building: 1, wall: 1, door: 1, shelf: 1 };
+  // shadow volumes: every edge of an opaque box, pushed far away from the light
+  function castShadows(g, px, py, range) {
+    const lx = px * A - oxi, ly = py * A - oyi, far = 4000;
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = '#000';
+    g.beginPath();
+    for (const s of MAP.solids) {
+      if (!CASTS[s.kind] || s.st === 0 || s.st === 3) continue;
+      if (s.x > px + range || s.x + s.w < px - range || s.y > py + range || s.y + s.h < py - range) continue;
+      if (px > s.x && px < s.x + s.w && py > s.y && py < s.y + s.h) continue;
+      const x0 = s.x * A - oxi, y0 = s.y * A - oyi, x1 = x0 + s.w * A, y1 = y0 + s.h * A;
+      const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+      for (let i = 0; i < 4; i++) {
+        const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % 4];
+        const da = Math.hypot(ax - lx, ay - ly) || 1, db = Math.hypot(bx - lx, by - ly) || 1;
+        g.moveTo(ax, ay); g.lineTo(bx, by);
+        g.lineTo(bx + ((bx - lx) / db) * far, by + ((by - ly) / db) * far);
+        g.lineTo(ax + ((ax - lx) / da) * far, ay + ((ay - ly) / da) * far);
+        g.closePath();
+      }
+    }
+    g.fill('nonzero');
+    g.globalCompositeOperation = 'source-over';
+  }
   function buildLight(t) {
+    if (flash.width !== light.width || flash.height !== light.height) { flash.width = light.width; flash.height = light.height; }
     const L = lctx;
     const toL = (x, y) => [x * A - oxi, y * A - oyi];
     L.setTransform(1, 0, 0, 1, 0, 0);
     L.globalCompositeOperation = 'source-over';
     L.clearRect(0, 0, light.width, light.height);
-    L.fillStyle = 'rgba(4,5,12,0.94)';
+    const wx = MAP.weather;
+    const dark = (wx === 'rain' || wx === 'storm' ? 0.96 : wx === 'fog' ? 0.9 : 0.94) * (1 - Math.min(0.75, lightning * 2.4));
+    L.fillStyle = wx === 'fog' ? `rgba(14,16,20,${dark})` : `rgba(4,5,12,${dark})`;
     L.fillRect(0, 0, light.width, light.height);
     L.globalCompositeOperation = 'destination-out';
     const pool = (x, y, r, a) => {
@@ -1392,11 +1831,14 @@
       L.fillStyle = banded(L, lx, ly, R2, a, '0,0,0');
       L.fillRect(lx - R2, ly - R2, R2 * 2, R2 * 2);
     };
+    const fogK = wx === 'fog' ? 0.8 : 1;
     for (const l of MAP.lights) {
-      if (l.broken) continue;
-      if (l.kind === 'fire') pool(l.x, l.y, l.r * (0.92 + (Math.floor(t * 12) % 3) * 0.04), 0.95);
-      else pool(l.x, l.y, l.r, 0.88 * (l.flicker ? flicker(t, l.x) : 1));
+      if (l.kind === 'fire') { pool(l.x, l.y, l.r * fogK * (0.92 + (Math.floor(t * 12) % 3) * 0.04), 0.95); continue; }
+      if (!ZSim.lampOn(MAP, l)) continue;
+      pool(l.x, l.y, l.r * fogK, 0.88 * (l.flicker ? flicker(t, l.x) : 1));
     }
+    for (const pf of pumpFires()) pool(pf.x, pf.y, 260 * (0.92 + (Math.floor(t * 12) % 3) * 0.04), 0.95);
+    if (heli) pool(heli[2], heli[3], 150, 0.98);
     for (const f of flashes) pool(f.x, f.y, 220, 0.9);
     for (const b of booms) pool(b.x, b.y, 420 * (1 - b.t), 0.95);
     for (const sp of spits) pool(sp[0], sp[1], 50, 0.6);
@@ -1405,11 +1847,17 @@
       if (!e.data || e.data.d) continue;
       pool(e.x, e.y, 110, 0.8);
       const [lx, ly] = toL(e.x, e.y);
-      for (const [R2, spread, a] of [[600, 0.5, 0.55], [540, 0.3, 1]]) {
+      // flashlight cone (fog shortens it); walls and buildings cast hard shadows into it
+      const FL = flCtx;
+      FL.globalCompositeOperation = 'source-over';
+      FL.clearRect(0, 0, flash.width, flash.height);
+      for (const [R2, spread, a] of [[600 * fogK, 0.5, 0.55], [540 * fogK, 0.3, 1]]) {
         const RR = R2 * A;
-        L.fillStyle = banded(L, lx, ly, RR, a, '0,0,0');
-        L.beginPath(); L.moveTo(lx, ly); L.arc(lx, ly, RR, e.a - spread, e.a + spread); L.closePath(); L.fill();
+        FL.fillStyle = banded(FL, lx, ly, RR, a, '0,0,0');
+        FL.beginPath(); FL.moveTo(lx, ly); FL.arc(lx, ly, RR, e.a - spread, e.a + spread); FL.closePath(); FL.fill();
       }
+      if (gfx.shadows) castShadows(FL, e.x, e.y, 600 * fogK);
+      L.drawImage(flash, 0, 0);
     }
     L.globalCompositeOperation = 'source-over';
   }
@@ -1521,6 +1969,23 @@
       if (isMe && Math.floor(t * 3) % 2) { ctx.fillStyle = '#fff'; ctx.fillRect(px - 3, py - 3, 6, 6); }
       ctx.fillStyle = C.COLORS[p.c]; ctx.fillRect(px - 2, py - 2, 4, 4);
     }
+    for (const g of MAP.gens) { ctx.fillStyle = g.on ? '#e8c35a' : '#55555c'; ctx.fillRect(mx + (g.x + 22) * MM * mk - 2, my + (g.y + 16) * MM * mk - 2, 4, 4); }
+    if (heli && Math.floor(t * 4) % 2) { ctx.fillStyle = '#dce6ff'; ctx.fillRect(mx + heli[0] * MM * mk - 2, my + heli[1] * MM * mk - 2, 4, 4); }
+    // what can I use right here?
+    if (me && !me.d && session.me) {
+      const it = ZSim.interactAt(session.me.x, session.me.y);
+      useBtn.classList.toggle('near', !!it);
+      if (it) {
+        const key = usingTouch ? 'E' : '[E]';
+        const d = it.s;
+        const label = it.kind === 'gen' ? `${key} Generator ${d.on ? 'ausschalten' : 'einschalten'}`
+          : it.kind === 'med' ? `${key} Medizin nehmen · ${Math.max(0, MAP.medLeft == null ? 0 : MAP.medLeft)} übrig`
+          : d.st === 0 ? `${key} Tür schließen`
+          : d.st === 1 ? `${key} öffnen · halten: verbarrikadieren`
+          : `${key} halten: Barrikade abreißen`;
+        txt(label, W / 2, H - Math.max(70, 40 * U), Math.max(18, Math.round(10 * U)), '#9be33a', 'center');
+      }
+    }
     if (snap && !session.local) {
       let y = my + mh + 8;
       txt(`RAUM ${room ? room.code : ''}`, W - 14, y, small, '#8b8f98', 'right'); y += small;
@@ -1540,7 +2005,7 @@
     if (hintT > 0 && !banner) {
       hintT -= 1 / 60;
       ctx.globalAlpha = clamp(hintT, 0, 1);
-      txt(usingTouch ? 'LINKS laufen  ·  RECHTS zielen – weiter ziehen = feuern' : 'WASD laufen · Maus zielen · Klick feuern · R nachladen', W / 2, H * 0.24, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
+      txt(usingTouch ? 'LINKS laufen  ·  RECHTS zielen – weiter ziehen = feuern' : 'WASD laufen · Maus zielen · Klick feuern · R nachladen · E benutzen', W / 2, H * 0.24, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
       txt('Bleib im Licht. Sie hören Schüsse.', W / 2, H * 0.24 + Math.max(20, 12 * U), Math.max(16, Math.round(9 * U)), '#8b8f98', 'center');
       ctx.globalAlpha = 1;
     }
@@ -1604,7 +2069,7 @@
       // waiting for first snapshot
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.fillStyle = '#050608'; ctx.fillRect(0, 0, W, H);
     } else {
-      if (!world.built) buildStatic();
+      if (!world.built) { buildStatic(); buildRoofs(); }
       render(dt, 0);
     }
     requestAnimationFrame(frame);
@@ -1614,5 +2079,5 @@
   net.connect();
   requestAnimationFrame(frame);
   // debug handle for automated tests
-  window.__zi = { get session() { return session; }, get snap() { return snap; }, net };
+  window.__zi = { get session() { return session; }, get snap() { return snap; }, get map() { return MAP; }, net };
 })();
