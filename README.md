@@ -30,6 +30,26 @@ Lokal testen: `?peer=127.0.0.1:9000` (eigener PeerJS-Server) bzw. `?p2p` erzwing
 
 Mit dediziertem Server (stabiler, Raumliste):
 
+## Server auf Cloudflare Workers (kostenlos, ohne Kreditkarte) – empfohlen
+
+Der Worker (`worker/index.js`) hält Lobby und alle Räume in **einem Durable Object** und nutzt dieselbe
+Logik wie der Node-Server (`server/hub.js` → `public/lobby.js` → `public/sim.js`).
+
+**Variante A – direkt im Dashboard (kein Token nötig):**
+1. https://dash.cloudflare.com → Konto anlegen (normale E-Mail, keine Karte)
+2. **Workers & Pages → Create → Import a repository** → GitHub verbinden → Repo `zombimposter`
+3. Branch `claude/ecstatic-dirac-kmzhct`, Build command leer, Deploy command `npx wrangler deploy` → Deploy
+4. URL kopieren (`https://zombimposter.<name>.workers.dev`) und in `public/config.js` als `window.ZI_SERVER` eintragen.
+
+**Variante B – per GitHub Actions:** Repository-Secrets `CLOUDFLARE_API_TOKEN` (Vorlage „Edit Cloudflare Workers“)
+und `CLOUDFLARE_ACCOUNT_ID` anlegen – `.github/workflows/cloudflare.yml` deployt dann bei jedem Push.
+
+Lokal: `npx wrangler dev` → `http://localhost:8080/?server=ws://localhost:8787` (Seite aus `public/` serven).
+Test ohne Commit: `https://pupi-93.github.io/zombimposter/?server=https://zombimposter.<name>.workers.dev`
+
+Free-Plan-Grenzen: eingehende WebSocket-Nachrichten zählen 20:1 als Requests (100k/Tag) – reicht für viele
+Spielstunden am Tag. Ist der Server nicht erreichbar, schaltet das Spiel automatisch auf P2P um.
+
 ## Server auf Koyeb (kostenlos, Login mit GitHub)
 
 Create Service → Web Service → GitHub → Repo `pupi-93/zombimposter`, Branch `claude/ecstatic-dirac-kmzhct`
@@ -69,7 +89,9 @@ Free-Plan: Der Server schläft nach ~15 Min ohne Spieler ein, der erste Aufruf b
 ## Architektur
 
 ```
-server.js          HTTP (statische Dateien) + WebSocket-Lobby + Game-Loop pro Raum
+server.js          Node: HTTP (statische Dateien) + WebSocket → server/hub.js
+server/hub.js      Lobby-Hub (Raumliste, Protokoll) – Node UND Cloudflare
+worker/index.js    Cloudflare Worker + Durable Object → server/hub.js
 public/lobby.js    Raum-Logik (Lobby + Game-Loop) – Server UND Browser-Host (P2P)
 public/sim.js      geteilte Simulation (Map, Kollision, KI, Waffen) – Server UND Browser
 public/sprites.js  prozedurale Pixel-Sprites (Survivor, Zombie, Leiche)

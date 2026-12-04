@@ -1,0 +1,13 @@
+# Cloudflare Worker: lobby + game server (Durable Object, free plan compatible)
+name = "zombimposter"
+main = "worker/index.js"
+compatibility_date = "2025-11-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "GameHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameHub"]

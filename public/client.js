@@ -762,13 +762,16 @@
       // free hosting sleeps when idle – tell the player why it takes a moment
       clearTimeout(this.wakeT);
       this.wakeT = setTimeout(() => { if (ws.readyState === 0) this.status('', 'Server wacht auf… (bis 1 Min)'); }, 3500);
-      ws.onopen = () => { clearTimeout(this.wakeT); this.ok = true; this.retry = 0; this.status('ok', 'online'); this.send({ t: 'name', name: playerName() }); autoJoin(); };
+      ws.onopen = () => { clearTimeout(this.wakeT); this.everOpen = true; this.ok = true; this.retry = 0; this.status('ok', 'online'); this.send({ t: 'name', name: playerName() }); autoJoin(); };
       ws.onclose = () => {
         this.ok = false;
         this.status('off', 'offline – nur Solo');
         if (session && !session.local) { endSession(); show('screen-menu'); toast('Verbindung verloren'); }
         room = null;
         clearTimeout(this.wakeT);
+        if (this.mode !== 'ws') return;
+        // server never reachable (down / free quota used up) → play peer-to-peer instead
+        if (!this.everOpen && this.retry >= 2 && window.Peer) { this.ws = null; return this.startP2P(); }
         setTimeout(() => this.connect(), Math.min(8000, 1000 * 2 ** this.retry++));
       };
       ws.onmessage = (m) => this.onMessage(JSON.parse(m.data));
