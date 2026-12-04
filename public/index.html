@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#07090d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>ZOMBIMPOSTER</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- ===== Title / main menu ===== -->
+  <section id="screen-menu" class="screen active">
+    <div class="panel">
+      <h1 class="logo">ZOMB<span>IMPOSTER</span></h1>
+      <p class="tag">Ash Street · Nacht 1</p>
+
+      <label class="field">
+        <span>Dein Name</span>
+        <input id="in-name" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Survivor">
+      </label>
+
+      <div class="row">
+        <button id="btn-create" class="btn primary">Raum erstellen</button>
+        <button id="btn-solo" class="btn">Solo testen</button>
+      </div>
+
+      <div class="join">
+        <input id="in-code" maxlength="4" autocomplete="off" spellcheck="false" placeholder="CODE">
+        <button id="btn-join" class="btn">Beitreten</button>
+      </div>
+
+      <div class="rooms">
+        <div class="rooms-head"><span>Offene Räume</span><span id="net-status" class="dot">verbinde…</span></div>
+        <ul id="room-list"><li class="empty">Noch keine Räume – erstell einen.</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Room lobby ===== -->
+  <section id="screen-room" class="screen">
+    <div class="panel">
+      <p class="tag">Raum-Code</p>
+      <button id="btn-code" class="code" title="Einladung teilen">----</button>
+      <p class="hint" id="share-hint">Tippen zum Teilen</p>
+
+      <ul id="player-list" class="players"></ul>
+
+      <div class="row">
+        <button id="btn-ready" class="btn">Bereit</button>
+        <button id="btn-start" class="btn primary">Starten</button>
+      </div>
+      <p class="hint" id="room-hint"></p>
+      <button id="btn-leave" class="btn ghost">Raum verlassen</button>
+    </div>
+  </section>
+
+  <!-- ===== In-game overlay ===== -->
+  <section id="screen-game" class="screen hud">
+    <button id="btn-pause" class="icon-btn" aria-label="Menü">❚❚</button>
+    <button id="btn-reload" class="icon-btn reload" aria-label="Nachladen">R</button>
+    <div id="pause" class="pause hidden">
+      <div class="panel small">
+        <h2>Pause</h2>
+        <p class="hint" id="pause-info"></p>
+        <button id="btn-resume" class="btn primary">Weiter</button>
+        <button id="btn-end" class="btn">Zurück zur Lobby (alle)</button>
+        <button id="btn-quit" class="btn ghost">Spiel verlassen</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast"></div>
+  <div id="rotate" class="rotate">Für mehr Übersicht: Handy quer halten ↻</div>
+
+  <script src="sim.js"></script>
+  <script src="client.js"></script>
+</body>
+</html>

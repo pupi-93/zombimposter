@@ -1,0 +1,15 @@
+{
+  "name": "zombimposter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Top-down co-op zombie shooter prototype with online lobby",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/sim.test.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "ws": "^8.23.1"
+  }
+}

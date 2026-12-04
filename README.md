@@ -1,0 +1,47 @@
+# ZOMBIMPOSTER – Prototyp v0.1
+
+Top-down Koop-Zombie-Shooter mit Online-Lobby. Map 1: **Ash Street** – eine dunkle, verlassene Straße nach der Apokalypse.
+
+## Starten
+
+```bash
+npm install
+npm start          # http://localhost:3000
+npm test           # Headless-Tests der Simulation
+```
+
+Im gleichen WLAN mitspielen: `http://<deine-LAN-IP>:3000` auf dem Handy öffnen.
+
+## Steuerung
+
+| | Touch (Handy) | Desktop |
+|---|---|---|
+| Laufen | linker Stick (erscheint dort, wo du hintippst) | WASD / Pfeiltasten |
+| Zielen | rechter Stick | Maus |
+| Schießen | rechten Stick **über den gestrichelten Ring** ziehen | Linksklick / Leertaste |
+| Nachladen | automatisch, oder `R`-Button | `R` |
+
+## Was drin ist
+
+- **Lobby**: Raum erstellen (4-Buchstaben-Code), Raumliste live, per Code oder Einladungslink (`?r=CODE`, Teilen-Sheet am Handy) beitreten, Bereit-Status, Host startet. Drop-in während laufender Runde. Bis 6 Spieler.
+- **Netcode**: autoritativer Server mit 30 Hz, Client-Prediction + Reconciliation für die eigene Figur (keine Eingabeverzögerung), Interpolation für alle anderen.
+- **Zombie-KI**: wandern idle herum → entdecken dich (Sichtlinie im Dunkeln ~300 px, Taschenlampe auf sie gerichtet ~470 px, ganz nah immer) → jagen dich → suchen deine letzte bekannte Position, wenn sie dich verlieren. Schüsse locken sie an. Gebäude blockieren Sicht, Autos nicht.
+- **Atmosphäre**: Lightmap mit Taschenlampen-Kegeln, flackernden/kaputten Laternen, brennenden Fässern; rot glühende Augen = „du wurdest entdeckt“; Blut & Leichen bleiben liegen; synthetisierte Sounds (keine Assets); Haptik am Handy.
+- **Solo testen** funktioniert komplett offline im Browser (gleiche Simulation wie der Server).
+
+## Architektur
+
+```
+server.js          HTTP (statische Dateien) + WebSocket-Lobby + Game-Loop pro Raum
+public/sim.js      geteilte Simulation (Map, Kollision, KI, Waffen) – Server UND Browser
+public/client.js   UI, Twin-Stick-Input, Prediction, Canvas-Renderer, Audio
+public/index.html  Screens: Menü → Raum → Spiel
+test/sim.test.js   Smoke-Tests der Simulation
+```
+
+## Nächste Schritte (Ideen)
+
+- Imposter-Mechanik: ein Spieler ist heimlich infiziert
+- Wellen/Ziel (Funkgerät reparieren, Ausgang erreichen), Munition als Loot
+- Schatten der Gebäude für die Taschenlampe, Sprites statt Vektorformen
+- Deployment (Render/Fly.io), Reconnect in laufende Runde
