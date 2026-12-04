@@ -34,6 +34,7 @@ Auf Pages läuft nur **Solo** (statisches Hosting, kein WebSocket-Server). Für 
 - **Lobby**: Raum erstellen (4-Buchstaben-Code), Raumliste live, per Code oder Einladungslink (`?r=CODE`, Teilen-Sheet am Handy) beitreten, Bereit-Status, Host startet. Drop-in während laufender Runde. Bis 6 Spieler.
 - **Netcode**: autoritativer Server mit 30 Hz, Client-Prediction + Reconciliation für die eigene Figur (keine Eingabeverzögerung), Interpolation für alle anderen.
 - **Zombie-KI**: wandern idle herum → entdecken dich (Sichtlinie im Dunkeln ~300 px, Taschenlampe auf sie gerichtet ~470 px, ganz nah immer) → jagen dich → suchen deine letzte bekannte Position, wenn sie dich verlieren. Schüsse locken sie an. Gebäude blockieren Sicht, Autos nicht.
+- **Pixel Art**: Szene wird in Low-Res (1 Pixel = 2 Welteinheiten) gerendert und ganzzahlig hochskaliert. Figuren sind prozedurale Pixel-Sprites (`public/sprites.js`) mit 16 Blickrichtungen, Laufanimation und automatischer Outline; Licht in harten Stufen.
 - **Atmosphäre**: Lightmap mit Taschenlampen-Kegeln, flackernden/kaputten Laternen, brennenden Fässern; rot glühende Augen = „du wurdest entdeckt“; Blut & Leichen bleiben liegen; synthetisierte Sounds (keine Assets); Haptik am Handy.
 - **Solo testen** funktioniert komplett offline im Browser (gleiche Simulation wie der Server).
 
@@ -42,6 +43,7 @@ Auf Pages läuft nur **Solo** (statisches Hosting, kein WebSocket-Server). Für 
 ```
 server.js          HTTP (statische Dateien) + WebSocket-Lobby + Game-Loop pro Raum
 public/sim.js      geteilte Simulation (Map, Kollision, KI, Waffen) – Server UND Browser
+public/sprites.js  prozedurale Pixel-Sprites (Survivor, Zombie, Leiche)
 public/client.js   UI, Twin-Stick-Input, Prediction, Canvas-Renderer, Audio
 public/index.html  Screens: Menü → Raum → Spiel
 test/sim.test.js   Smoke-Tests der Simulation
