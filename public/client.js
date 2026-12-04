@@ -1354,6 +1354,7 @@
   const ap = (v) => Math.round(v * A); // world → art pixel
 
   function render(dt, alpha) {
+    ZSprites.tick(2.5); // sprite build budget for this frame (ms)
     gameTime += dt;
     const t = gameTime;
     const live = !!(session && session.me);
@@ -1701,15 +1702,19 @@
       while (rainDrops.length < n) rainDrops.push({ x: Math.random() * BW, y: Math.random() * BH, v: 0.7 + Math.random() * 0.6 });
       rainDrops.length = n;
       B.fillStyle = 'rgba(150,170,200,0.35)';
+      B.beginPath();
       const wind = wx === 'storm' ? 0.45 : 0.2;
       for (const d of rainDrops) {
         d.y += dt * 420 * d.v; d.x += dt * 420 * d.v * wind;
         if (d.y > BH || d.x > BW + 4) { d.y = -6; d.x = Math.random() * (BW + 40) - 40; }
         const sx = oxi + Math.round(d.x), sy = oyi + Math.round(d.y);
-        for (let i = 0; i < 4; i++) B.fillRect(sx - Math.round(i * wind), sy - i, 1, 1);
+        for (let i = 0; i < 4; i++) B.rect(sx - Math.round(i * wind), sy - i, 1, 1);
       }
+      B.fill(); // one batched fill instead of hundreds of fillRects
+      B.beginPath();
       B.fillStyle = 'rgba(170,190,220,0.5)';
-      for (let i = 0; i < n / 12; i++) { const sx = oxi + Math.floor(Math.random() * BW), sy = oyi + Math.floor(Math.random() * BH); B.fillRect(sx - 1, sy, 1, 1); B.fillRect(sx + 1, sy, 1, 1); }
+      for (let i = 0; i < n / 12; i++) { const sx = oxi + Math.floor(Math.random() * BW), sy = oyi + Math.floor(Math.random() * BH); B.rect(sx - 1, sy, 1, 1); B.rect(sx + 1, sy, 1, 1); }
+      B.fill();
     } else if (wx === 'fog') {
       for (let i = 0; i < 26; i++) {
         const fx = (i * 97.3 + t * (6 + (i % 4) * 3)) % (BW + 160) - 80, fy = (i * 61.7 + Math.sin(t * 0.2 + i) * 20) % (BH + 120) - 60;

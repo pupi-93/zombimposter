@@ -313,28 +313,62 @@
     return ((Math.round(angle / ((Math.PI * 2) / DIRS)) % DIRS) + DIRS) % DIRS;
   }
 
+  // ---- build budget: building a sprite costs ~0.3–3 ms, so a crowd of new poses could
+  // stall a frame. Each frame gets a small budget (tick). A miss past the budget shows a
+  // close sprite that is already built and queues the real one; idle budget pre-builds
+  // every walk frame of each kind/tint that has been seen.
+  let budgetEnd = Infinity;
+  const urgent = new Map(), warm = [], warmed = new Set();
+  const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  function get(key, make, fallbacks) {
+    let s = cache.get(key);
+    if (s) return s;
+    if (fallbacks && now() > budgetEnd) {
+      for (const k of fallbacks) { const f = cache.get(k); if (f) { urgent.set(key, make); return f; } }
+    }
+    s = make(); cache.set(key, s);
+    return s;
+  }
+  function tick(ms) {
+    budgetEnd = now() + ms;
+    for (const [k, make] of urgent) {
+      if (now() > budgetEnd) return;
+      urgent.delete(k);
+      if (!cache.has(k)) cache.set(k, make());
+    }
+    while (warm.length && now() < budgetEnd) warm.pop()();
+  }
+
   // survivor(angle, frame, tint, variant, x) – x: { recoil, reload, fall (0..4, 4 = corpse) }
+  const sKey = (dir, frame, tint, variant, recoil, reload, fall) => `s|${dir}|${frame}|${tint}|${variant || ''}|${recoil ? 1 : 0}|${reload || 0}|${fall}`;
   function survivorSprite(angle, frame, tint, variant, x) {
     x = x || {};
     const dir = dirIndex(angle), fall = x.fall || 0;
-    const key = `s|${dir}|${frame}|${tint}|${variant || ''}|${x.recoil ? 1 : 0}|${x.reload || 0}|${fall}`;
-    let s = cache.get(key);
-    if (!s) {
-      s = build('s', dir, { frame, t: [tint, shade(tint, 0.66), shade(tint, 1.25)], recoil: x.recoil, reload: x.reload, dead: fall >= 2, fall: fall / 4 }, variant);
-      cache.set(key, s);
+    const make = () => build('s', dir, { frame, t: [tint, shade(tint, 0.66), shade(tint, 1.25)], recoil: x.recoil, reload: x.reload, dead: fall >= 2, fall: fall / 4 }, variant);
+    if (!warmed.has('s' + tint)) {
+      warmed.add('s' + tint);
+      for (let d = 0; d < DIRS; d++) for (let f = 0; f < FRAMES; f++) warm.unshift(() => survivorSprite(d * Math.PI * 2 / DIRS, f, tint, '', {}));
     }
-    return s;
+    const fb = fall ? null : [sKey(dir, frame, tint, '', x.recoil, x.reload, 0), sKey(dir, frame, tint, '', 0, 0, 0), sKey(dir, 0, tint, '', 0, 0, 0)];
+    return get(sKey(dir, frame, tint, variant, x.recoil, x.reload, fall), make, fb);
   }
   // zombie(angle, o) – o: { frame, chase, variant, kind, pose, act, fall (0..4, 4 = corpse) }
+  const zKey = (dir, frame, chase, variant, kind, pose, act, fall) => `z|${dir}|${frame}|${chase ? 1 : 0}|${variant || ''}|${kind}|${pose || ''}|${act}|${fall}`;
   function zombieSprite(angle, o) {
     const dir = dirIndex(angle), kind = o.kind || 0, fall = o.fall || 0, act = o.act || 0;
-    const key = `z|${dir}|${o.frame || 0}|${o.chase ? 1 : 0}|${o.variant || ''}|${kind}|${o.pose || ''}|${act}|${fall}`;
-    let s = cache.get(key);
-    if (!s) {
-      s = build('z', dir, { frame: o.frame || 0, chase: o.chase, dead: o.variant === 'dead' || fall >= 2, kind, pose: o.pose, act, fall: fall / 4 }, o.variant);
-      cache.set(key, s);
+    // a hit flash lasts a few frames: one white silhouette per direction/pose is enough
+    const frame = o.variant === 'flash' && !fall ? 0 : o.frame || 0;
+    const make = () => build('z', dir, { frame, chase: o.chase, dead: o.variant === 'dead' || fall >= 2, kind, pose: o.pose, act, fall: fall / 4 }, o.variant);
+    if (!warmed.has('z' + kind)) {
+      warmed.add('z' + kind);
+      for (const ch of [0, 1]) for (let d = 0; d < DIRS; d++) for (let f = 0; f < FRAMES; f++) warm.unshift(() => zombieSprite(d * Math.PI * 2 / DIRS, { frame: f, chase: ch, kind }));
     }
-    return s;
+    let fb = null;
+    if (!fall) {
+      fb = [zKey(dir, frame, o.chase, '', kind, o.pose, act, 0), zKey(dir, frame, o.chase, '', kind, '', 0, 0)];
+      for (let df = 1; df < FRAMES / 2; df++) for (const f of [(frame + df) % FRAMES, (frame - df + FRAMES) % FRAMES]) fb.push(zKey(dir, f, o.chase, '', kind, '', 0, 0), zKey(dir, f, !o.chase, '', kind, '', 0, 0));
+    }
+    return get(zKey(dir, frame, o.chase, o.variant, kind, o.pose, act, fall), make, fb);
   }
   const SHADOW = [1, 0.9, 1.45, 0.85, 0.95, 1.35, 0.9];
   function shadowSprite(kind) {
@@ -348,5 +382,5 @@
   // world units travelled per full walk cycle (matches the stride length on screen)
   const cycleOf = (type, kind) => (type === 'p' ? 88 : [56, 92, 78, 44, 60, 52, 80][kind || 0]);
 
-  root.ZSprites = { SIZE, FRAMES, survivor: survivorSprite, zombie: zombieSprite, shadow: shadowSprite, scaleOf, eyesOf, cycleOf, shade, hash };
+  root.ZSprites = { SIZE, FRAMES, survivor: survivorSprite, zombie: zombieSprite, tick, shadow: shadowSprite, scaleOf, eyesOf, cycleOf, shade, hash };
 })(typeof self !== 'undefined' ? self : this);
