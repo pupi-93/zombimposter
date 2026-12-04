@@ -19,6 +19,12 @@ Einmalig aktivieren: **Settings → Pages → Source: GitHub Actions**.
 
 Auf Pages allein läuft nur **Solo** (statisches Hosting). Online-Spiel braucht den Server:
 
+## Server auf Koyeb (kostenlos, Login mit GitHub)
+
+Create Service → Web Service → GitHub → Repo `pupi-93/zombimposter`, Branch `claude/ecstatic-dirac-kmzhct`
+→ Builder **Buildpack** (nutzt `Procfile` / `npm start`) → Port **8000** (HTTP, Pfad `/`)
+→ Env `PORT=8000` → Instance **Free** → Deploy. Health check: `/healthz`.
+
 ## Server auf Render (kostenlos)
 
 1. https://dashboard.render.com → mit GitHub anmelden
