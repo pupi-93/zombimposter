@@ -17,7 +17,13 @@ Im gleichen WLAN mitspielen: `http://<deine-LAN-IP>:3000` auf dem Handy öffnen.
 Der Workflow `.github/workflows/pages.yml` testet die Simulation und veröffentlicht `public/` bei jedem Push.
 Einmalig aktivieren: **Settings → Pages → Source: GitHub Actions**.
 
-Auf Pages allein läuft nur **Solo** (statisches Hosting). Online-Spiel braucht den Server:
+Auf Pages läuft Online-Spiel **ohne eigenen Server per Peer-to-Peer**: Wer „Raum erstellen“ tippt, ist Host –
+sein Browser rechnet das Spiel (gleiche `lobby.js`/`sim.js` wie der Server), die anderen verbinden sich per
+WebRTC (PeerJS, öffentlicher Vermittlungs- und Relay-Dienst). Einschränkungen: Host muss das Spiel im
+Vordergrund offen lassen, keine öffentliche Raumliste (Code/Link teilen).
+Lokal testen: `?peer=127.0.0.1:9000` (eigener PeerJS-Server) bzw. `?p2p` erzwingt P2P.
+
+Mit dediziertem Server (stabiler, Raumliste):
 
 ## Server auf Koyeb (kostenlos, Login mit GitHub)
 
@@ -59,6 +65,7 @@ Free-Plan: Der Server schläft nach ~15 Min ohne Spieler ein, der erste Aufruf b
 
 ```
 server.js          HTTP (statische Dateien) + WebSocket-Lobby + Game-Loop pro Raum
+public/lobby.js    Raum-Logik (Lobby + Game-Loop) – Server UND Browser-Host (P2P)
 public/sim.js      geteilte Simulation (Map, Kollision, KI, Waffen) – Server UND Browser
 public/sprites.js  prozedurale Pixel-Sprites (Survivor, Zombie, Leiche)
 public/client.js   UI, Twin-Stick-Input, Prediction, Canvas-Renderer, Audio

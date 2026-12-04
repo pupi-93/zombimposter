@@ -598,17 +598,23 @@
 
   // ============================================================ networking + lobby
   let room = null;
+  const params = new URLSearchParams(location.search);
+  const cleanName = (n) => String(n || '').trim().slice(0, 14) || 'Survivor';
+
+  // Transport: 'ws' = dedicated server, 'p2p' = one player hosts in the browser (PeerJS), 'off' = solo only
   const net = {
-    ws: null, id: null, ok: false, retry: 0,
+    ws: null, id: null, ok: false, retry: 0, mode: 'off',
     connect() {
       // server: ?server=… (testing) > config.js > same host that served the page
-      const custom = (new URLSearchParams(location.search).get('server') || window.ZI_SERVER || '').trim()
+      const custom = (params.get('server') || window.ZI_SERVER || '').trim()
         .replace(/^http(s?):\/\//, 'ws$1://').replace(/\/+$/, '');
       const staticHost = location.protocol === 'file:' || /github\.io$|claudeusercontent|claude\.ai/.test(location.hostname);
-      if (!custom && staticHost) return this.status('off', 'nur Solo – kein Server');
+      const forceP2P = params.has('p2p') || params.has('peer');
+      if (forceP2P || (!custom && staticHost)) return this.startP2P();
       let ws;
       try { ws = this.ws = new WebSocket(custom || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`); }
-      catch (e) { return this.status('off', 'nur Solo – kein Server'); }
+      catch (e) { return this.startP2P(); }
+      this.mode = 'ws';
       this.status('', 'verbinde…');
       // free hosting sleeps when idle – tell the player why it takes a moment
       clearTimeout(this.wakeT);
@@ -624,7 +630,17 @@
       };
       ws.onmessage = (m) => this.onMessage(JSON.parse(m.data));
     },
-    send(msg) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(msg)); },
+    startP2P() {
+      if (!window.Peer || !window.ZLobby) { this.mode = 'off'; return this.status('off', 'nur Solo'); }
+      this.mode = 'p2p'; this.ok = true;
+      this.status('ok', 'P2P · ohne Server');
+      $('#room-list').innerHTML = '<li class="empty">Ohne Server keine Raumliste – erstell einen Raum oder nutz Code/Link vom Host.</li>';
+      autoJoin();
+    },
+    send(msg) {
+      if (this.mode === 'p2p') return p2p.send(msg);
+      if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(msg));
+    },
     status(cls, text) { const el = $('#net-status'); el.className = 'dot ' + cls; el.textContent = text; },
     onMessage(m) {
       switch (m.t) {
@@ -633,6 +649,100 @@
         case 'room': onRoom(m); break;
         case 'snap': if (session && !session.local) session.onSnap(m.s); break;
         case 'error': toast(m.msg); break;
+      }
+    },
+  };
+
+  // ---------------------------------------------------------- peer-to-peer (host runs the room in its browser)
+  const P2P_PREFIX = 'zombimposter-v1-';
+  const p2p = {
+    peer: null, conn: null, room: null, local: null, nextId: 2,
+    opts() {
+      const q = params.get('peer'); // local signalling server for testing, e.g. ?peer=localhost:9000
+      if (!q) return { debug: 0 };
+      const [host, port] = q.split(':');
+      return { host, port: +port || 9000, path: '/', secure: false, debug: 0 };
+    },
+    reset() {
+      const peer = this.peer;
+      if (this.room) this.room.stop();
+      this.peer = this.conn = this.room = this.local = null;
+      if (peer) try { peer.destroy(); } catch (e) { /* ignore */ }
+    },
+    fail(e) {
+      const msgs = { 'peer-unavailable': 'Raum nicht gefunden', network: 'Keine Verbindung zum Vermittlungsdienst', 'server-error': 'Vermittlungsdienst nicht erreichbar', 'browser-incompatible': 'Browser unterstützt kein P2P' };
+      toast(msgs[e && e.type] || 'Verbindung fehlgeschlagen');
+      this.reset();
+      room = null;
+      if (!session) show('screen-menu');
+      net.status('ok', 'P2P · ohne Server');
+    },
+    host(attempt = 0) {
+      this.reset();
+      const code = ZLobby.makeCode();
+      net.status('', 'öffne Raum…');
+      const peer = (this.peer = new Peer(P2P_PREFIX + code, this.opts()));
+      peer.on('open', () => {
+        if (this.peer !== peer) return;
+        net.status('ok', 'P2P · du bist Host');
+        this.room = new ZLobby.Room(code, {});
+        this.local = { id: 1, name: playerName(), send: (m) => net.onMessage(m) };
+        net.id = 1;
+        this.room.join(this.local);
+      });
+      peer.on('connection', (conn) => {
+        const m = { id: this.nextId++, name: 'Survivor', send: (msg) => { if (conn.open) conn.send(msg); } };
+        conn.on('open', () => m.send({ t: 'hello', id: m.id }));
+        conn.on('data', (msg) => {
+          if (!msg || typeof msg !== 'object' || !this.room) return;
+          if (msg.t === 'join') { m.name = cleanName(msg.name); if (!m.room) this.room.join(m); }
+          else if (msg.t === 'leave') { this.room.leave(m); conn.close(); }
+          else if (m.room) { if (msg.t === 'name') m.name = cleanName(msg.name); this.room.handle(m, msg); }
+        });
+        const drop = () => { if (this.room && m.room) this.room.leave(m); };
+        conn.on('close', drop);
+        conn.on('error', drop);
+      });
+      peer.on('disconnected', () => { if (this.peer === peer) try { peer.reconnect(); } catch (e) { /* open games keep running */ } });
+      peer.on('error', (e) => {
+        if (this.peer !== peer) return;
+        if (e.type === 'unavailable-id' && attempt < 3) return this.host(attempt + 1);
+        if (this.room && e.type === 'peer-unavailable') return;
+        this.fail(e);
+      });
+    },
+    join(code) {
+      this.reset();
+      net.status('', `suche Raum ${code}…`);
+      const peer = (this.peer = new Peer(undefined, this.opts()));
+      peer.on('open', () => {
+        if (this.peer !== peer) return;
+        const conn = (this.conn = peer.connect(P2P_PREFIX + code, { serialization: 'json', reliable: true }));
+        const timer = setTimeout(() => { if (!conn.open && this.conn === conn) this.fail({ type: 'peer-unavailable' }); }, 15000);
+        conn.on('open', () => { clearTimeout(timer); net.status('ok', 'P2P · verbunden'); conn.send({ t: 'join', name: playerName() }); });
+        conn.on('data', (m) => net.onMessage(m));
+        conn.on('close', () => {
+          if (this.conn !== conn) return; // we left on purpose
+          this.reset();
+          if (session && !session.local) endSession();
+          room = null;
+          show('screen-menu');
+          toast('Host hat den Raum geschlossen');
+          net.status('ok', 'P2P · ohne Server');
+        });
+      });
+      peer.on('error', (e) => { if (this.peer === peer) this.fail(e); });
+    },
+    send(msg) {
+      if (this.room && this.local) { // we are the host: handle locally
+        if (msg.t === 'leave') { this.reset(); net.status('ok', 'P2P · ohne Server'); return; }
+        if (msg.t === 'name') this.local.name = cleanName(msg.name);
+        this.room.handle(this.local, msg);
+        return;
+      }
+      if (this.conn && this.conn.open) {
+        this.conn.send(msg);
+        if (msg.t === 'leave') { this.conn = null; setTimeout(() => { if (!this.conn) this.reset(); net.status('ok', 'P2P · ohne Server'); }, 150); }
       }
     },
   };
@@ -670,6 +780,7 @@
     $('#room-hint').textContent = isHost
       ? m.players.length < 2 ? 'Lade Freunde mit dem Code ein – oder starte allein.' : allReady ? 'Alle bereit.' : 'Warte auf die anderen…'
       : 'Warte auf den Host…';
+    if (isHost && net.mode === 'p2p') $('#room-hint').textContent += ' Du bist Host: lass das Spiel offen und im Vordergrund.';
   }
 
   function joinCode(code) {
@@ -677,17 +788,23 @@
     if (code.length !== 4) return toast('Code hat 4 Zeichen');
     if (!net.ok) return toast('Keine Verbindung zum Server');
     Sfx.init();
+    if (net.mode === 'p2p') return p2p.join(code);
     net.send({ t: 'join', code, name: playerName() });
   }
   function autoJoin() {
     const code = new URLSearchParams(location.search).get('r');
-    if (code && !room) { joinCode(code); history.replaceState(null, '', location.pathname); }
+    if (code && !room) {
+      joinCode(code);
+      params.delete('r');
+      history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : ''));
+    }
   }
 
   $('#btn-create').addEventListener('click', () => {
     if (!net.ok) return toast('Server offline – probier „Solo testen“');
     Sfx.init();
     localStorage.setItem('zi-name', nameInput.value.trim());
+    if (net.mode === 'p2p') return p2p.host();
     net.send({ t: 'create', name: playerName() });
   });
   $('#btn-join').addEventListener('click', () => joinCode($('#in-code').value));
