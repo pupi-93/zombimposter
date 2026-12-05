@@ -16,7 +16,7 @@
     H: 4000,
     PR: 14, // player radius
     ZR: 15, // walker radius
-    P_SPEED: 175,
+    P_SPEED: 190,
     P_HP: 100,
     RESPAWN: 5,
     SPAWN_INVULN: 2,
@@ -27,8 +27,8 @@
     BULLET_SPEED: 1100,
     BULLET_LIFE: 0.5,
     ROUND: 300, // seconds until the horde
-    Z_START: 24,
-    Z_MAX: 110,
+    Z_START: 30,
+    Z_MAX: 130,
     CROWD: 0.75, // per extra player: more zombies, faster spawns, XP split (solo is the reference)
     Z_WANDER: 32,
     Z_SEARCH: 80,
@@ -45,6 +45,8 @@
     CARD_T: 30, // seconds to pick a level-up card before one is chosen
     COMBO_T: 2.6, // seconds between kills to keep a combo alive
     CRIT: 0.12, // chance a bullet crits (double damage)
+    WPN_T: 30, // seconds a weapon card lasts once fired up
+    WPN_OFFER: 0.4, // chance a level-up offers a weapon card (only with an empty slot)
     COLORS: ['#4fd1ff', '#ffb547', '#c77dff', '#5dff9b', '#ff6b8b', '#f4f1de'],
   };
 
@@ -54,13 +56,13 @@
   // bursts next to you – or when shot, taking its friends with it) · 6 screamer (wave 2+: shrieks and
   // calls every zombie around, then keeps its distance)
   const KINDS = [
-    { name: 'Walker', r: 15, hp: 3, speed: 1, dmg: 14, push: 9, xp: 1 },
+    { name: 'Walker', r: 15, hp: 4, speed: 1, dmg: 14, push: 9, xp: 1 },
     { name: 'Renner', r: 13, hp: 2, speed: 1.7, dmg: 9, push: 12, xp: 1 },
-    { name: 'Brecher', r: 21, hp: 12, speed: 0.72, dmg: 30, push: 2, xp: 4 },
+    { name: 'Brecher', r: 21, hp: 15, speed: 0.72, dmg: 30, push: 2, xp: 4 },
     { name: 'Kriecher', r: 12, hp: 2, speed: 0.6, dmg: 12, push: 6, sight: 0.35, still: true, xp: 1 },
-    { name: 'Spucker', r: 14, hp: 3, speed: 0.85, dmg: 8, push: 8, xp: 2 },
-    { name: 'Platzer', r: 19, hp: 4, speed: 0.7, dmg: 0, push: 3, xp: 2 },
-    { name: 'Schreier', r: 13, hp: 2, speed: 1.15, dmg: 6, push: 11, xp: 2 },
+    { name: 'Spucker', r: 14, hp: 4, speed: 0.85, dmg: 8, push: 8, xp: 2 },
+    { name: 'Platzer', r: 19, hp: 5, speed: 0.7, dmg: 0, push: 3, xp: 2 },
+    { name: 'Schreier', r: 13, hp: 3, speed: 1.15, dmg: 6, push: 11, xp: 2 },
   ];
   const Z = {
     SPIT_RANGE: 330, SPIT_WIND: 0.55, SPIT_CD: 2.6, SPIT_SPEED: 360, SPIT_LIFE: 1.3, SPIT_DMG: 16,
@@ -104,16 +106,35 @@
 
   // level-up cards: kills give XP, each level offers 3 of these (max stacks each)
   const CARDS = [
-    { id: 'fire', name: 'Abzug', desc: '+15 % Feuerrate', max: 5 },
-    { id: 'speed', name: 'Sprinter', desc: '+8 % Tempo', max: 4 },
-    { id: 'hp', name: 'Zäh', desc: '+20 Max-HP, heilt 20', max: 5 },
-    { id: 'dmg', name: 'Wucht', desc: '+50 % Schaden', max: 4 },
-    { id: 'mag', name: 'Trommel', desc: '+4 Schuss im Magazin', max: 4 },
-    { id: 'reload', name: 'Flinke Hände', desc: '−20 % Nachladezeit', max: 3 },
-    { id: 'regen', name: 'Adrenalin', desc: '+1 HP pro Sekunde', max: 3 },
-    { id: 'xp', name: 'Schnell lernen', desc: '+25 % Erfahrung', max: 3 },
-    { id: 'medic', name: 'Sanitäter', desc: 'Wiederbeleben 40 % schneller, +30 HP für den Kumpel', max: 2 },
+    { id: 'fire', name: 'Abzug', desc: '+15 % Feuerrate', max: 5, r: 0 },
+    { id: 'speed', name: 'Sprinter', desc: '+8 % Tempo', max: 4, r: 0 },
+    { id: 'hp', name: 'Zäh', desc: '+20 Max-HP, heilt 20', max: 5, r: 0 },
+    { id: 'dmg', name: 'Wucht', desc: '+50 % Schaden', max: 4, r: 1 },
+    { id: 'mag', name: 'Trommel', desc: '+4 Schuss im Magazin', max: 4, r: 0 },
+    { id: 'reload', name: 'Flinke Hände', desc: '−20 % Nachladezeit', max: 3, r: 0 },
+    { id: 'regen', name: 'Adrenalin', desc: '+1 HP pro Sekunde', max: 3, r: 1 },
+    { id: 'xp', name: 'Schnell lernen', desc: '+25 % Erfahrung', max: 3, r: 1 },
+    { id: 'medic', name: 'Sanitäter', desc: 'Wiederbeleben 40 % schneller, +30 HP für den Kumpel', max: 2, r: 1 },
+    { id: 'pierce', name: 'Durchschlag', desc: 'Kugeln treffen +1 Zombie mehr', max: 3, r: 2 },
+    { id: 'chain', name: 'Kettenreaktion', desc: '15 % Chance: Kill explodiert', max: 3, r: 2 },
+    { id: 'vamp', name: 'Vampir', desc: 'Jeder Kill heilt 2 HP', max: 3, r: 1 },
+    { id: 'luck', name: 'Glück', desc: '+8 % kritische Treffer', max: 3, r: 1 },
+    // weapon cards: go into the weapon slot, fired up with Q for WPN_T seconds
+    { id: 'minigun', name: 'Minigun', desc: 'Kugelhagel ohne Nachladen', max: 99, r: 3, w: 0 },
+    { id: 'shotgun', name: 'Schrotflinte', desc: '9 Schrotkugeln im Fächer, wirft zurück', max: 99, r: 3, w: 1 },
+    { id: 'flamer', name: 'Flammenwerfer', desc: 'Feuerkegel – Brennende stecken andere an', max: 99, r: 3, w: 2 },
+    { id: 'rail', name: 'Railgun', desc: 'Durchschlägt alles in einer Linie', max: 99, r: 3, w: 3 },
+    { id: 'tesla', name: 'Tesla', desc: 'Blitz springt auf 7 Zombies', max: 99, r: 3, w: 4 },
   ];
+  // the weapons behind those cards (cd = seconds between shots)
+  const WEAPONS = [
+    { id: 'minigun', name: 'MINIGUN', cd: 0.05, col: '#ffd27a' },
+    { id: 'shotgun', name: 'SCHROTFLINTE', cd: 0.42, col: '#ff9a4a' },
+    { id: 'flamer', name: 'FLAMMENWERFER', cd: 0.045, col: '#ff6a2a' },
+    { id: 'rail', name: 'RAILGUN', cd: 0.55, col: '#7af0ff' },
+    { id: 'tesla', name: 'TESLA', cd: 0.24, col: '#b88aff' },
+  ];
+  const WEAPON_CARDS = CARDS.map((c, i) => (c.w != null ? i : -1)).filter((i) => i >= 0);
   const xpNeed = (lvl) => 5 + 4 * (lvl - 1); // XP for the next level
   // stats of a player from their cards
   function applyCards(p) {
@@ -127,6 +148,10 @@
     p.regen = n('regen');
     p.xpMul = 1 + 0.25 * n('xp');
     p.medic = n('medic');
+    p.pierce = n('pierce');
+    p.chainP = 0.15 * n('chain');
+    p.vamp = 2 * n('vamp');
+    p.crit = C.CRIT + 0.08 * n('luck');
   }
 
   // what a zombie is doing right now (sent to clients so they can animate the telegraph)
@@ -147,7 +172,7 @@
     return {
       f, horde,
       wave: horde ? 5 : Math.min(4, Math.floor(t / 60)),
-      target: horde ? C.Z_MAX : Math.round(C.Z_START + 50 * Math.pow(f, 1.3)),
+      target: horde ? C.Z_MAX : Math.round(C.Z_START + 65 * Math.pow(f, 1.3)),
       spawnEvery: horde ? 0.12 : 3 - 2.5 * f,
       speed: horde ? 1.45 : 1 + 0.35 * f,
       hpBonus: f > 0.6 ? 1 : 0,
@@ -1024,7 +1049,7 @@
 
   function sanitizeInput(i) {
     const n = (v) => (typeof v === 'number' && isFinite(v) ? clamp(v, -1, 1) : 0);
-    return { mx: n(i && i.mx), my: n(i && i.my), ax: n(i && i.ax), ay: n(i && i.ay), fire: !!(i && i.fire), reload: !!(i && i.reload), use: !!(i && i.use), pick: clamp((i && i.pick) | 0, 0, 3), seq: (i && i.seq) | 0 };
+    return { mx: n(i && i.mx), my: n(i && i.my), ax: n(i && i.ax), ay: n(i && i.ay), fire: !!(i && i.fire), reload: !!(i && i.reload), use: !!(i && i.use), wpn: !!(i && i.wpn), pick: clamp((i && i.pick) | 0, 0, 3), seq: (i && i.seq) | 0 };
   }
 
   // ---------------------------------------------------------------- game
@@ -1115,7 +1140,7 @@
         inv: C.SPAWN_INVULN, kills: 0, deaths: 0, inputs: [], last: sanitizeInput(null), ack: 0,
         useOn: false, useT: 0, useTgt: null, useDone: false, useP: 0,
         lives: C.LIVES, down: false, bleedT: 0, revP: 0,
-        xp: this.xp, lvl: this.lvl, combo: 0, comboT: 0, bestCombo: 0, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
+        weapon: -1, wpn: -1, wpnT: 0, xp: this.xp, lvl: this.lvl, combo: 0, comboT: 0, bestCombo: 0, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
       };
       applyCards(p);
       this.players.set(id, p);
@@ -1176,6 +1201,7 @@
       }
       for (const p of this.players.values()) this.stepPlayer(p, dt, d);
       this.stepBullets(dt);
+      this.stepBurn(dt);
       this.stepSpits(dt, d);
       this.stepZombies(dt, d);
       if (this.truck) this.stepTruck(dt, d);
@@ -1228,6 +1254,7 @@
       const inp = batch[batch.length - 1];
       p.last = inp;
       p.ack = inp.seq;
+      if (p.dead && p.wpn >= 0) { p.wpn = -1; p.wpnT = 0; this.dealCards(); }
       if (p.dead) {
         if (p.lives <= 0) return; // out of lives: spectating
         p.respawnT -= dt;
@@ -1239,6 +1266,7 @@
         }
         return;
       }
+      if (p.wpn >= 0 && (p.wpnT -= dt) <= 0) { p.wpn = -1; p.wpnT = 0; this.emit({ t: 'wpnend', id: p.id }); this.dealCards(); }
       if (p.down) {
         p.bleedT -= dt;
         if (p.bleedT <= 0) this.bleedOut(p, d);
@@ -1279,6 +1307,12 @@
         p.reloadT -= dt;
         if (p.reloadT <= 0) { p.reloadT = 0; p.ammo = p.mag; this.emit({ t: 'reloaded', id: p.id }); }
       }
+      // weapon slot: Q fires it up; while it runs: no ammo, no reloading
+      if (inp.wpn && p.weapon >= 0 && p.wpn < 0) {
+        p.wpn = p.weapon; p.weapon = -1; p.wpnT = C.WPN_T; p.reloadT = 0; p.fireCd = 0;
+        this.emit({ t: 'wpn', id: p.id, w: p.wpn, x: Math.round(p.x), y: Math.round(p.y) });
+      }
+      if (p.wpn >= 0) { if (inp.fire && p.fireCd <= 0) this.fireWeapon(p); return; }
       if (inp.reload && p.reloadT <= 0 && p.ammo < p.mag) this.startReload(p);
       if (inp.fire && p.fireCd <= 0 && p.reloadT <= 0) {
         if (p.ammo > 0) this.shoot(p);
@@ -1399,7 +1433,13 @@
         for (const q of this.players.values()) q.pendLv++;
         this.emit({ t: 'lvl', id: p.id, l: this.lvl });
       }
-      for (const q of this.players.values()) { q.lvl = this.lvl; q.xp = this.xp; if (!q.offer && q.pendLv > 0) this.offerCards(q); }
+      for (const q of this.players.values()) { q.lvl = this.lvl; q.xp = this.xp; }
+      this.dealCards();
+    }
+    // level-ups wait while anyone's weapon runs – no pause in the middle of the harvest
+    dealCards() {
+      for (const q of this.players.values()) if (q.wpn >= 0) return;
+      for (const q of this.players.values()) if (!q.offer && q.pendLv > 0) this.offerCards(q);
     }
     paused() { for (const p of this.players.values()) if (p.offer) return true; return false; }
     // while anyone is choosing, only card picks are processed; in multiplayer a pick is made for you after CARD_T
@@ -1418,14 +1458,23 @@
       return true;
     }
     offerCards(p) {
-      const pool = CARDS.map((c, i) => i).filter((i) => p.cards[i] < CARDS[i].max);
-      if (!pool.length) { p.pendLv = 0; return; }
+      const pool = CARDS.map((c, i) => i).filter((i) => CARDS[i].w == null && p.cards[i] < CARDS[i].max);
       const offer = [];
+      // a weapon card now and then – only while the slot is free and nothing is running
+      if (p.weapon < 0 && p.wpn < 0 && this.rnd() < C.WPN_OFFER) offer.push(WEAPON_CARDS[Math.floor(this.rnd() * WEAPON_CARDS.length)]);
       while (offer.length < 3 && pool.length) offer.push(pool.splice(Math.floor(this.rnd() * pool.length), 1)[0]);
+      if (!offer.length) { p.pendLv = 0; return; }
+      for (let i = offer.length - 1; i > 0; i--) { const j = Math.floor(this.rnd() * (i + 1)); [offer[i], offer[j]] = [offer[j], offer[i]]; }
       p.pendLv--; p.offer = offer; p.offerT = C.CARD_T;
     }
     takeCard(p, ci) {
       p.offer = null;
+      if (CARDS[ci].w != null) { // weapon: into the slot
+        p.weapon = CARDS[ci].w;
+        this.emit({ t: 'card', id: p.id, c: ci });
+        if (p.pendLv > 0) this.offerCards(p);
+        return;
+      }
       p.cards[ci]++;
       const hp0 = p.maxHp;
       applyCards(p);
@@ -1505,6 +1554,81 @@
       if (p.ammo === 0) this.startReload(p);
     }
 
+    // ---- weapon cards
+    fireWeapon(p) {
+      const W = WEAPONS[p.wpn], a0 = p.a, mx = p.x + Math.cos(a0) * 22, my = p.y + Math.sin(a0) * 22;
+      p.fireCd = W.cd * Math.sqrt(p.fireMul);
+      const dmg = p.dmg;
+      const bullet = (a, sp, life, d, extra) => this.bullets.push(Object.assign({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, owner: p.id, dmg: d, pierce: p.pierce }, extra));
+      if (W.id === 'minigun') bullet(a0 + (this.rnd() - 0.5) * 0.16, C.BULLET_SPEED * 1.1, C.BULLET_LIFE, 1.3 * dmg, { pierce: p.pierce + 1 });
+      else if (W.id === 'shotgun') for (let i = 0; i < 9; i++) bullet(a0 + (i - 4) * 0.075 + (this.rnd() - 0.5) * 0.05, C.BULLET_SPEED * (0.85 + this.rnd() * 0.25), 0.32, 2.2 * dmg, { kb: 1 });
+      else if (W.id === 'flamer') bullet(a0 + (this.rnd() - 0.5) * 0.36, 560 + this.rnd() * 120, 0.42, 0.6 * dmg, { fl: 1, pierce: 99 });
+      else if (W.id === 'rail') this.railShot(p, mx, my, a0, 9 * dmg);
+      else if (W.id === 'tesla') this.teslaShot(p, mx, my, a0, 3.2 * dmg);
+      this.emit({ t: 'shot', id: p.id, x: Math.round(mx), y: Math.round(my), a: Math.round(a0 * 100) / 100, w: p.wpn });
+      this.shotNoise(p);
+    }
+    shotNoise(p) {
+      const hear = C.Z_SHOT_HEAR * (this.map.weather === 'rain' || this.map.weather === 'storm' ? 0.7 : 1);
+      for (const z of this.zombies) {
+        if (z.state === 1) continue;
+        const dx = z.x - p.x, dy = z.y - p.y;
+        if (dx * dx + dy * dy < hear * hear) { z.state = 2; z.lx = p.x; z.ly = p.y; z.searchT = C.Z_FORGET; }
+      }
+    }
+    // the first wall along a ray (0..1 of the segment), for the railgun
+    wallT(x, y, dx, dy) {
+      let best = 1;
+      for (const s of query(Math.min(x, x + dx), Math.min(y, y + dy), Math.max(x, x + dx), Math.max(y, y + dy))) {
+        if (!blocksShot(s)) continue;
+        const t = segRect(x, y, dx, dy, s);
+        if (t >= 0 && t < best) best = t;
+      }
+      return best;
+    }
+    railShot(p, x, y, a, dmg) {
+      const L = 1500, dx = Math.cos(a) * L, dy = Math.sin(a) * L, t = this.wallT(x, y, dx, dy);
+      const hit = this.zombies.filter((z) => { const u = segCircle(x, y, dx, dy, z.x, z.y, z.r + 6); return u >= 0 && u <= t; });
+      for (const z of hit) { this.emit({ t: 'hit', id: z.id, x: Math.round(z.x), y: Math.round(z.y), a, by: p.id }); this.damageZombie(z, dmg, a, p.id); }
+      this.emit({ t: 'rail', id: p.id, x: Math.round(x), y: Math.round(y), x2: Math.round(x + dx * t), y2: Math.round(y + dy * t), n: hit.length });
+    }
+    teslaShot(p, x, y, a, dmg) {
+      // first target: nearest in the aim cone, then jump to the nearest unhit neighbour
+      let cur = null, bd = 1e9;
+      for (const z of this.zombies) {
+        const d = Math.hypot(z.x - x, z.y - y);
+        if (d > 460 || Math.abs(angDiff(Math.atan2(z.y - y, z.x - x), a)) > 0.6) continue;
+        if (d < bd && lineOfSight(x, y, z.x, z.y)) { bd = d; cur = z; }
+      }
+      const pts = [[Math.round(x), Math.round(y)]], done = new Set();
+      if (!cur) { pts.push([Math.round(x + Math.cos(a) * 160), Math.round(y + Math.sin(a) * 160)]); this.emit({ t: 'zap', id: p.id, p: pts }); return; }
+      for (let k = 0; k < 7 && cur; k++) {
+        done.add(cur); pts.push([Math.round(cur.x), Math.round(cur.y)]);
+        const from = cur;
+        this.damageZombie(cur, dmg * (k ? 0.85 : 1), Math.atan2(cur.y - y, cur.x - x), p.id);
+        cur = null; bd = 210;
+        for (const z of this.zombies) { if (done.has(z)) continue; const d = Math.hypot(z.x - from.x, z.y - from.y); if (d < bd) { bd = d; cur = z; } }
+      }
+      this.emit({ t: 'zap', id: p.id, p: pts });
+    }
+    // burning zombies: take damage over time and set their neighbours alight
+    stepBurn(dt) {
+      for (const z of [...this.zombies]) {
+        if (!(z.burnT > 0) || z.hp <= 0) continue;
+        z.burnT -= dt; z.burnAcc = (z.burnAcc || 0) + dt;
+        if (z.burnAcc >= 0.33) {
+          z.burnAcc -= 0.33;
+          for (const o of this.zombies) if (o !== z && !(o.burnT > 0) && Math.hypot(o.x - z.x, o.y - z.y) < z.r + o.r + 10 && this.rnd() < 0.5) { o.burnT = 2.5; o.burnBy = z.burnBy; }
+          this.damageZombie(z, 0.8, z.a + Math.PI, z.burnBy);
+        }
+      }
+    }
+    // chain-reaction card: a small pop that only hurts zombies
+    pop(x, y, by) {
+      this.emit({ t: 'boom', x: Math.round(x), y: Math.round(y), r: 80, k: 3 });
+      for (const o of this.zombies.filter((o) => Math.hypot(o.x - x, o.y - y) < 80 + o.r)) this.damageZombie(o, 3, Math.atan2(o.y - y, o.x - x), by);
+    }
+
     stepBullets(dt) {
       const out = [];
       for (const b of this.bullets) {
@@ -1518,14 +1642,21 @@
           if (t >= 0 && t < bestT) { bestT = t; hitWall = true; hitS = s; }
         }
         for (const z of this.zombies) {
-          if (z.x < minX || z.x > maxX || z.y < minY || z.y > maxY) continue;
-          const t = segCircle(b.x, b.y, dx, dy, z.x, z.y, z.r + 2);
+          if (z.x < minX || z.x > maxX || z.y < minY || z.y > maxY || (b.hits && b.hits.includes(z.id))) continue;
+          const t = segCircle(b.x, b.y, dx, dy, z.x, z.y, z.r + (b.fl ? 8 : 2));
           if (t >= 0 && t < bestT) { bestT = t; hitZ = z; hitWall = false; }
         }
         if (bestT <= 1) {
           const hx = b.x + dx * bestT, hy = b.y + dy * bestT;
-          if (hitZ) this.hitZombie(hitZ, b, hx, hy);
-          else if (hitWall) {
+          if (hitZ) {
+            this.hitZombie(hitZ, b, hx, hy);
+            if (b.pierce > 0) { // keeps going: continue from the hit point next tick
+              b.pierce--; (b.hits || (b.hits = [])).push(hitZ.id);
+              b.x = hx; b.y = hy; b.life -= dt * bestT;
+              if (b.life > 0) out.push(b);
+              continue;
+            }
+          } else if (hitWall) {
             this.emit({ t: 'spark', x: hx, y: hy });
             if (hitS.kind === 'xbarrel' || hitS.kind === 'pump') { if (--hitS.hp <= 0) this.blowBarrel(hitS, b.owner); }
             else if (hitS.kind === 'junk') this.hitJunk(hitS, b.dmg || 1);
@@ -1543,9 +1674,15 @@
       const a = Math.atan2(b.vy, b.vx);
       const shooter = this.players.get(b.owner);
       if (z.state !== 1 && shooter && !shooter.dead) { z.state = 1; z.target = shooter.id; z.lx = shooter.x; z.ly = shooter.y; this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y, k: z.kind }); }
-      const crit = this.rnd() < C.CRIT;
+      if (b.fl) { // flames: no crits, light them up
+        z.burnT = 3; z.burnBy = b.owner;
+        this.damageZombie(z, b.dmg || 0.5, a, b.owner);
+        return;
+      }
+      const crit = this.rnd() < (shooter && shooter.crit != null ? shooter.crit : C.CRIT);
       this.emit(crit ? { t: 'hit', id: z.id, x: hx, y: hy, a, cr: 1, by: b.owner } : { t: 'hit', id: z.id, x: hx, y: hy, a, by: b.owner });
       this.damageZombie(z, (b.dmg || 1) * (crit ? 2 : 1), a, b.owner);
+      if (b.kb && z.hp > 0) { z.x += Math.cos(a) * 14; z.y += Math.sin(a) * 14; collideCircle(z, z.r); }
     }
 
     damageZombie(z, dmg, a, by) {
@@ -1566,11 +1703,14 @@
         cb = shooter.comboT > 0 ? shooter.combo + 1 : 1;
         shooter.combo = cb; shooter.comboT = C.COMBO_T;
         if (cb > shooter.bestCombo) shooter.bestCombo = cb;
-        xp = (KINDS[z.kind].xp || 1) * (1 + 0.1 * Math.min(10, cb - 1));
+        // mass kills: +10 % per combo step up to ×3 – stack them up, then mow them down
+        xp = (KINDS[z.kind].xp || 1) * (1 + 0.1 * Math.min(20, cb - 1));
         this.gainXp(shooter, xp);
+        if (shooter.vamp && standing(shooter)) shooter.hp = Math.min(shooter.maxHp, shooter.hp + shooter.vamp);
       }
       this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by, k: z.kind, cb, xp: Math.round(xp * (shooter ? shooter.xpMul : 1) * 10) / 10 });
       if (z.kind === 5) this.explode(z, by);
+      else if (shooter && shooter.chainP && this.rnd() < shooter.chainP) this.pop(z.x, z.y, by);
     }
 
     // bloater bursts: hurts players and tears apart zombies around it (chains into other bloaters)
@@ -2152,7 +2292,8 @@
           u: p.useP ? Math.round(p.useP * 20) / 20 : 0,
           lv: p.lives, dn: p.down ? Math.ceil(p.bleedT) : 0, rv: p.revP ? Math.round(p.revP * 20) / 20 : 0,
           l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, of: p.offer || 0, ot: p.offer && this.players.size > 1 ? Math.ceil(p.offerT) : 0,
-          cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: Math.round(p.spd * (p.slow || 1) * 1000) / 1000, fc: Math.round(C.FIRE_CD * p.fireMul * 1000) / 1000,
+          cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: Math.round(p.spd * (p.slow || 1) * 1000) / 1000, fc: Math.round((p.wpn >= 0 ? WEAPONS[p.wpn].cd * Math.sqrt(p.fireMul) : C.FIRE_CD * p.fireMul) * 1000) / 1000,
+          wp: p.weapon, wa: p.wpn, wt: p.wpn >= 0 ? Math.ceil(p.wpnT) : 0,
           vs: p.seat == null ? -1 : p.seat, ca: p.carry == null ? -1 : p.carry,
         })),
         // the pickup: [x, y, angle*100, speed, hp %, parts installed, flags: 1 runs · 2 stalled · 4 parked, repair %]
@@ -2160,7 +2301,7 @@
           this.truck.parts.join(''), (this.truck.ready ? 1 : 0) | (this.truck.stall ? 2 : 0) | (this.truck.parked ? 4 : 0), Math.round((this.truck.rep || 0) * 100)] : 0,
         it: this.items.filter((q) => q.by == null).map((q) => [q.id, q.k, q.x, q.y]),
         // compact: [id, x, y, angle*100, state, kind, act]
-        z: this.zombies.map((z) => [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind, z.act]),
+        z: this.zombies.map((z) => (z.burnT > 0 ? [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind, z.act, 1] : [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind, z.act])),
         s: this.spits.map((s) => [Math.round(s.x), Math.round(s.y), Math.round(s.vx), Math.round(s.vy)]),
         // world state: doors (0 open, 1 closed, 2 barricaded, 3 broken), barrels blown, generators on, alarms, medicine
         m: {
@@ -2170,7 +2311,7 @@
         },
         pk: this.pickups.map((k) => [k.id, k.x, k.y]),
         h: this.heli ? [Math.round(this.heli.x), Math.round(this.heli.y), Math.round(this.heli.bx), Math.round(this.heli.by), this.heli.evac ? 1 : 0] : 0,
-        b: this.bullets.map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) })),
+        b: this.bullets.filter((b) => !b.fl).map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) })),
         e: this.events,
       };
       this.events = [];
@@ -2195,7 +2336,7 @@
   const lampOn = (m, l) => !l.broken && (l.build != null ? !!m.builds[l.build].built : l.gen == null || !m.gens.length || !!m.gens[l.gen].on);
 
   return {
-    C, Z, ACT, KINDS, CARDS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, WEATHERS, WORLD, USE_R, ESC, SEATS, seatPos, truckDist, pathProgress,
+    C, Z, ACT, KINDS, CARDS, WEAPONS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, WEATHERS, WORLD, USE_R, ESC, SEATS, seatPos, truckDist, pathProgress,
     get MAP() { return MAP; }, buildMap, useMap, applyMapState, lampOn, interiorAt, interactAt, rectDist,
     difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp,
   };

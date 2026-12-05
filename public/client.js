@@ -72,6 +72,15 @@
       o.connect(g).connect(this.master); o.start(t); o.stop(t + dur + 0.05);
     },
     shot(v) { this.noiseHit(0.9 * v, 2600, 0.14); this.tone(0.6 * v, 140, 38, 0.12, 'triangle'); },
+    // weapon cards: each one sounds like itself
+    wshot(w, v = 1) {
+      if (w === 0) { this.noiseHit(0.45 * v, 3400, 0.05); this.tone(0.3 * v, 220, 90, 0.05, 'square'); }
+      else if (w === 1) { this.noiseHit(1.2 * v, 1400, 0.3); this.tone(0.9 * v, 90, 30, 0.25, 'triangle'); }
+      else if (w === 2) { if (Math.random() < 0.35) this.noiseHit(0.35 * v, 700, 0.18); }
+      else if (w === 3) { this.tone(0.5 * v, 2400, 180, 0.3, 'sawtooth'); this.noiseHit(0.6 * v, 5000, 0.12, 'highpass'); }
+      else if (w === 4) { for (let i = 0; i < 3; i++) setTimeout(() => this.noiseHit(0.35 * v, 6000, 0.03, 'highpass'), i * 25); this.tone(0.2 * v, 900, 1500, 0.08, 'square'); }
+    },
+    power() { [0, 4, 7, 12, 16].forEach((n, i) => setTimeout(() => { const f = this.note(n); this.tone(0.24, f, f * 1.01, 0.14, 'sawtooth'); }, i * 55)); this.noiseHit(0.6, 300, 0.5); this.tone(0.5, 60, 30, 0.6, 'sine'); },
     hit(v) { this.noiseHit(0.5 * v, 700, 0.07); },
     spark(v) { this.noiseHit(0.25 * v, 4000, 0.04, 'highpass'); },
     click() { this.tone(0.18, 1400, 900, 0.03, 'square'); },
@@ -256,7 +265,7 @@
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
   // iOS: long-press opens the loupe / text selection and double-tap zooms – block the
   // native touch handling on everything you touch during play (pointer events still fire)
-  for (const el of [cv, $('#btn-use'), $('#btn-reload'), $('#cards')]) {
+  for (const el of [cv, $('#btn-use'), $('#btn-reload'), $('#btn-wpn'), $('#cards')]) {
     el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
     el.addEventListener('touchend', (e) => e.preventDefault(), { passive: false });
   }
@@ -264,13 +273,15 @@
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
     keys.add(e.code); usingTouch = false; Sfx.init();
-    if (/^Digit[123]$/.test(e.code)) pickReq = +e.code[5];
+    if (/^Digit[123]$/.test(e.code)) { pickReq = +e.code[5]; const b = cardsEl.querySelector(`.card[data-i="${pickReq}"]`); if (b) { b.classList.add('picked'); cardsEl.classList.add('chosen'); } }
+    if (e.code === 'KeyQ') wpnReq = true;
     if (e.code === 'KeyR') reloadReq = true;
     if (e.code === 'Escape' && session) togglePause();
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => { keys.clear(); mouse.down = false; });
   $('#btn-reload').addEventListener('pointerdown', (e) => { e.stopPropagation(); reloadReq = true; Sfx.init(); });
+  $('#btn-wpn').addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); wpnReq = true; Sfx.init(); });
   const useBtn = $('#btn-use');
   useBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); useHeld = true; Sfx.init(); try { useBtn.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ } });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) useBtn.addEventListener(ev, () => { useHeld = false; });
@@ -307,8 +318,8 @@
       ax = dx / d; ay = dy / d;
       fire = mouse.down || keys.has('Space');
     }
-    const inp = { mx, my, ax, ay, fire, reload: reloadReq, use: useHeld || keys.has('KeyE'), pick: pickReq };
-    reloadReq = false; pickReq = 0;
+    const inp = { mx, my, ax, ay, fire, reload: reloadReq, use: useHeld || keys.has('KeyE'), pick: pickReq, wpn: wpnReq };
+    reloadReq = false; pickReq = 0; wpnReq = false;
     return inp;
   }
 
@@ -324,10 +335,12 @@
   let shake = 0, hurtFx = 0, gameTime = 0, hintT = 0, reloadStart = 0;
   let lastGrowl = 0, banner = null;
   // reward feedback ("juice"): floating numbers, XP orbs, combo counter, streak call-outs, hit-stop
+  let wpnReq = false, beams = [], wpnFx = 0, wpnCol = '#ffd27a';
   let xpBar = { x: 40, y: 40 }, floats = [], orbs = [], announce = null, hitStop = 0, xpFlash = 0, orbN = 0, ambT = 3;
   const combo = { n: 0, t: 0, punch: 0, best: 0 };
   const STREAKS = [[2, 'DOPPEL!', '#ffe08a'], [3, 'TRIPLE!', '#ffd27a'], [5, 'MASSAKER!', '#ffb347'], [8, 'BLUTRAUSCH!', '#ff7a3a'],
-    [12, 'UNAUFHALTSAM!', '#ff3b5c'], [17, 'ZOMBIEFRESSER!', '#ff4adf'], [25, 'GOTTMODUS!', '#7af0ff'], [35, 'LEGENDE!', '#ffffff']];
+    [12, 'UNAUFHALTSAM!', '#ff3b5c'], [17, 'ZOMBIEFRESSER!', '#ff4adf'], [25, 'GOTTMODUS!', '#7af0ff'], [35, 'LEGENDE!', '#ffffff'],
+    [50, 'GEMETZEL!', '#ff2a2a'], [70, 'ZOMBIE-ERNTE!', '#9be33a'], [100, 'APOKALYPSE!', '#ffe14a'], [150, 'UNSTERBLICH!', '#ffffff']];
   const comboCol = (n) => { let c = '#e8e6df'; for (const [k, , col] of STREAKS) if (n >= k) c = col; return c; };
   function floatText(x, y, str, col, size, dur) { floats.push({ x, y, str, col, size: size || 6, t: 0, dur: dur || 0.9, vx: (Math.random() - 0.5) * 30 }); }
   function callout(str, col, tier) { announce = { str, col, t: 0, dur: 1.3, tier }; }
@@ -339,7 +352,7 @@
     spits = []; dying = []; rings = []; booms = []; smoke = []; heli = null; lightning = 0; roofA = new Map();
     truckE = null; items = [];
     snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0; banner = null;
-    floats = []; orbs = []; announce = null; hitStop = 0; xpFlash = 0; combo.n = combo.t = combo.punch = combo.best = 0;
+    beams = []; wpnFx = 0; floats = []; orbs = []; announce = null; hitStop = 0; xpFlash = 0; combo.n = combo.t = combo.punch = combo.best = 0;
     if (!worldClean.width || worldClean.width !== world.width) buildStatic();
     else { wctx.globalCompositeOperation = 'copy'; wctx.drawImage(worldClean, 0, 0); wctx.globalCompositeOperation = 'source-over'; }
   }
@@ -375,11 +388,11 @@
       if (p.d || p.dn) { e.x = p.x; e.y = p.y; }
     }
     for (const id of ents.p.keys()) if (!seenP.has(id)) ents.p.delete(id);
-    for (const [id, x, y, a100, st, k, act] of s.z) { // compact: [id, x, y, angle*100, state, kind, act]
+    for (const [id, x, y, a100, st, k, act, burn] of s.z) { // compact: [id, x, y, angle*100, state, kind, act, burning?]
       seenZ.add(id);
       let e = ents.z.get(id);
       if (!e) { e = { id, x, y, a: a100 / 100, hitT: 0, atkT: 0, phase: Math.random() * 10 }; ents.z.set(id, e); }
-      e.tx = x; e.ty = y; e.ta = a100 / 100; e.s = st; e.k = k; e.act = act || 0;
+      e.tx = x; e.ty = y; e.ta = a100 / 100; e.s = st; e.k = k; e.act = act || 0; e.burn = burn || 0;
     }
     for (const id of ents.z.keys()) if (!seenZ.has(id)) ents.z.delete(id);
     bullets = s.b; spits = s.s || []; pickups = s.pk || []; bulletsAt = performance.now();
@@ -403,12 +416,45 @@
     switch (ev.t) {
       case 'shot': {
         const pe = ents.p.get(ev.id); if (pe) pe.recoilT = 0.07;
+        if (ev.w === 2) for (let i = 0; i < 4; i++) { const aa = ev.a + (Math.random() - 0.5) * 0.5, sp = 420 + Math.random() * 260; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.3 + Math.random() * 0.15, max: 0.45, c: Math.random() < 0.4 ? '#fff4b0' : Math.random() < 0.6 ? '#ffb347' : '#ff5a1a', s: 2.6, glow: 1, flame: 1 }); }
+        if (ev.w != null) {
+          if (ev.id === myId && session.predictsShots) break;
+          if (ev.w !== 2) muzzle(ev.x, ev.y, ev.a);
+          Sfx.wshot(ev.w, vol(ev.x, ev.y) * 0.7);
+          break;
+        }
         if (typeof ev.id === 'string') { muzzle(ev.x, ev.y, ev.a); Sfx.shot(vol(ev.x, ev.y) * 0.5); break; } // auto-gun
         if (ev.id === myId && session.predictsShots) break;
         muzzle(ev.x, ev.y, ev.a);
         Sfx.shot(vol(ev.x, ev.y) * 0.8);
         break;
       }
+      case 'rail': {
+        beams.push({ k: 'rail', x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: 0, dur: 0.3 });
+        const L = Math.hypot(ev.x2 - ev.x, ev.y2 - ev.y);
+        for (let d = 0; d < L; d += 18) { const x = ev.x + ((ev.x2 - ev.x) * d) / L, y = ev.y + ((ev.y2 - ev.y) * d) / L; particles.push({ x, y, vx: (Math.random() - 0.5) * 60, vy: (Math.random() - 0.5) * 60, life: 0.4, max: 0.4, c: Math.random() < 0.5 ? '#7af0ff' : '#e8ffff', s: 2, glow: 1 }); }
+        if (ev.id === myId) { shake = Math.max(shake, 6); if (ev.n >= 3) floatText(ev.x2, ev.y2 - 20, `${ev.n} DURCHSCHLAG!`, '#7af0ff', 7, 1); }
+        else Sfx.wshot(3, vol(ev.x, ev.y) * 0.7);
+        break;
+      }
+      case 'zap': {
+        beams.push({ k: 'zap', p: ev.p, t: 0, dur: 0.16, seed: Math.random() * 1000 });
+        for (const [x, y] of ev.p.slice(1)) for (let i = 0; i < 5; i++) { const aa = Math.random() * 6.28; particles.push({ x, y, vx: Math.cos(aa) * 160, vy: Math.sin(aa) * 160, life: 0.2, max: 0.2, c: Math.random() < 0.5 ? '#c8a0ff' : '#ffffff', s: 2, glow: 1 }); }
+        if (ev.id !== myId) Sfx.wshot(4, vol(ev.p[0][0], ev.p[0][1]) * 0.7);
+        break;
+      }
+      case 'wpn': {
+        const W = ZSim.WEAPONS[ev.w];
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.6, r: 140, c: W.col });
+        if (ev.id === myId) {
+          Sfx.power(); vibrate([40, 30, 80]); shake = Math.max(shake, 10); hitStop = Math.max(hitStop, 0.08);
+          wpnFx = 1; wpnCol = W.col;
+          banner = { title: W.name + '!', sub: `${ZSim.C.WPN_T} Sekunden – mäh sie alle um!`, t: 2.2 };
+          for (let i = 0; i < 50; i++) { const aa = Math.random() * 6.28, sp = 120 + Math.random() * 380; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.6, max: 0.6, c: Math.random() < 0.5 ? W.col : '#ffffff', s: 2, glow: 1 }); }
+        } else { const p = ents.p.get(ev.id); if (p && p.data) toast(`${p.data.n} zündet ${W.name}!`); }
+        break;
+      }
+      case 'wpnend': if (ev.id === myId) { toast('Waffe leer – zurück zur Pistole'); Sfx.click(); } break;
       case 'hit': {
         const z = ents.z.get(ev.id); if (z) z.hitT = 0.24;
         blood(ev.x, ev.y, ev.a, 8);
@@ -445,6 +491,12 @@
       }
       case 'fuse': { const z = ents.z.get(ev.id); if (z) Sfx.fuse(vol(z.x, z.y)); break; }
       case 'boom': {
+        if (ev.k === 3) { // chain-reaction pop: small, punchy
+          booms.push({ x: ev.x, y: ev.y, t: 0, s: (ev.r || 80) / ZSim.Z.BOOM_R });
+          for (let i = 0; i < 18; i++) { const aa = Math.random() * 6.28, sp = 80 + Math.random() * 260; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.35, max: 0.35, c: Math.random() < 0.5 ? '#ffb347' : '#ffe9a8', s: 2, glow: 1 }); }
+          Sfx.boom(0.35 * vol(ev.x, ev.y)); shake = Math.max(shake, 3);
+          break;
+        }
         const v = vol(ev.x, ev.y), R0 = ev.r || ZSim.Z.BOOM_R, fireK = ev.k > 0;
         booms.push({ x: ev.x, y: ev.y, t: 0, s: R0 / ZSim.Z.BOOM_R });
         rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.45, r: R0, c: '#ffcf7a' });
@@ -725,6 +777,7 @@
     const wasCards = cardsKey && cardsKey[0] !== 'w';
     cardsKey = key;
     cardsEl.classList.toggle('hidden', !key);
+    cardsEl.classList.remove('chosen');
     if (!key) return;
     const box = cardsEl.querySelector('.cards-row');
     if (wait) {
@@ -735,16 +788,53 @@
     }
     if (!wasCards) Sfx.lvl();
     box.innerHTML = me.of.map((ci, i) => {
-      const c = ZSim.CARDS[ci], n = cardN(me, c.id);
-      return `<button class="card" data-i="${i + 1}"><b>${c.name}</b><span>${c.desc}</span><i>${'▮'.repeat(n + 1)}${'▯'.repeat(Math.max(0, c.max - n - 1))}</i></button>`;
+      const c = ZSim.CARDS[ci], n = cardN(me, c.id), wpn = c.w != null;
+      const foot = wpn ? `<em>${ZSim.C.WPN_T} s · Q zünden</em>` : `<i>${'<u class="on"></u>'.repeat(n + 1)}${'<u></u>'.repeat(Math.max(0, c.max - n - 1))}</i>`;
+      return `<button class="card r${c.r || 0}${wpn ? ' wpn' : ''}" data-i="${i + 1}" style="--d:${i}"><small>${RARITY[c.r || 0]}</small>` +
+        `<span class="art"><img src="${iconCanvas(c.id).url}" alt=""></span><b>${c.name}</b><span class="desc">${c.desc}</span>${foot}<kbd>${i + 1}</kbd></button>`;
     }).join('');
     cardsEl.querySelector('.cards-title').textContent = `LEVEL ${me.l} – wähle eine Karte`;
   }
   cardsEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation(); e.preventDefault();
     const b = e.target.closest('.card');
-    if (b) { pickReq = +b.dataset.i; b.classList.add('picked'); vibrate(20); }
+    if (b) { pickReq = +b.dataset.i; b.classList.add('picked'); cardsEl.classList.add('chosen'); vibrate(20); }
   });
+
+  // ---------- card icons: 12×12 pixel art, cached as canvases (HUD) and data URLs (cards)
+  const ICON_PAL = { o: '#120c08', Y: '#ffd27a', y: '#c8963a', w: '#fff4b0', '-': '#8a8a90', R: '#ff3b5c', r: '#a8182e', O: '#ff9a4a',
+    G: '#8a8e98', g: '#4a4d56', B: '#7af0ff', M: '#3ad46a', Z: '#6a9a4a', L: '#3ad46a', l: '#1e7a3a', W: '#9a6a3a', F: '#ff6a2a', P: '#c8a0ff' };
+  const ICONS = {
+    fire: ['', '', '......oooo..', '-----oyYYwo.', '.....oyYYYwo', '---..oyYYYYo', '.....oyYYYwo', '-----oyYYwo.', '......oooo..'],
+    speed: ['', 'oo...oo.....', 'oYo..oYo....', '.oYo..oYo...', '..oYo..oYo..', '...oYo..oYo.', '..oYo..oYo..', '.oYo..oYo...', 'oYo..oYo....', 'oo...oo.....'],
+    hp: ['', '..ooo..ooo..', '.oRRRooRRRo.', 'oRwRRRRRRRro', 'oRwRRRRRRRro', 'oRRRRRRRRRro', '.oRRRRRRRro.', '..oRRRRRro..', '...oRRRro...', '....oRro....', '.....oo.....'],
+    dmg: ['.....o......', '..o..oO..o..', '..oO.oOo.Oo.', '...oOOYOOo..', '.ooOYYwYYOoo', 'oOOYYwwwYYOO', '.ooOYYwYYOoo', '...oOOYOOo..', '..oO.oOo.Oo.', '..o..oO..o..', '.....o......'],
+    mag: ['....oooo....', '....oYYo....', '...ooYYoo...', '...oGGGGo...', '...oGgGGo...', '...oGgGGo...', '....oGgGGo..', '....oGgGGo..', '.....oGgGGo.', '.....oGGGGo.', '.....oooooo.'],
+    reload: ['....oooo....', '..ooBBBBoo..', '.oBBooooBBo.', '.oBo....oBoo', 'oBo....oBBBo', 'oBo.....oBo.', '.oBo........', '.oBBo...oo..', '..oBBooBBo..', '...ooBBBo...', '.....ooo....'],
+    regen: ['', '..ooo..ooo..', '.oRRRooRRRo.', 'oRRRRRRRRRRo', 'oRRwRRRRRRRo', 'wwwRwRRwwwww', 'oRRRRwRwRRRo', '.oRRRRwRRRo.', '..oRRRRRRo..', '...oRRRRo...', '....oRRo....'],
+    xp: ['.....oo.....', '.....oYo....', '....oYYo....', 'oooooYYooooo', 'oYYYYYwYYYYo', '.oYYYwwYYYo.', '..oYYYYYYo..', '..oYYooYYo..', '.oYYo..oYYo.', '.oYo....oYo.', '.oo......oo.'],
+    medic: ['', '....oooo....', '....oMMo....', '....oMMo....', '.ooooMMoooo.', '.oMMMMMMMMo.', '.oMMMMMMMMo.', '.ooooMMoooo.', '....oMMo....', '....oMMo....', '....oooo....'],
+    pierce: ['', '', '', '..ooo...ooo.', '.oZZZo.oZZZo', 'yYYYYYYYYYYw', '.oZZZo.oZZZo', '..ooo...ooo.'],
+    chain: ['..O......O..', '.OYO....OYO.', '..O..OO..O..', '....OYYO....', '...OYwwYO...', '...OYwwYO...', '....OYYO....', '..O..OO..O..', '.OYO....OYO.', '..O......O..'],
+    vamp: ['.....oo.....', '.....oRo....', '....oRRo....', '....oRRRo...', '...oRRwRRo..', '..oRRwRRRRo.', '..oRRRRRRRo.', '..oRRRRRRRo.', '...oRRRRRo..', '....ooooo...'],
+    luck: ['', '..ooo..ooo..', '.oLLLooLLLo.', '.oLlLLLLlLo.', '..oLLlLLLo..', '..ooLlLLoo..', '.oLLLLlLLLo.', '.oLlLooLLlo.', '..ooo.oo.oo.', '......o.....', '.....o......'],
+    minigun: ['', '', '....oooooooo', 'ooooGGGGGGGG', 'oGGGgggggggg', 'oGGGGGGGGGGG', 'oGGGgggggggg', 'oYYoGGGGGGGG', 'oYo.oooooooo', '.oo.........'],
+    shotgun: ['', '', '', 'oooooooooooo', 'oWWWoGGGGGGG', 'oWWWWoggggGo', 'oWWWoooooooo', 'oWWo.oYo....', 'ooo..oo.....'],
+    flamer: ['', '..........F.', '.........FYF', 'oooooooooFYF', 'oGGGGGGGGoF.', 'ooRRooggo...', '.oRRo.oo....', '.oRRo.......', '.oooo.......'],
+    rail: ['', '', 'oooooooooooo', 'oGBGBGBGBGGw', 'oggggggggggo', 'oGGooooooooo', 'oYo.........', 'oo..........'],
+    tesla: ['......oooo..', '.....oPPPo..', '....oPPPo...', '...oPwPo....', '..oPPPPPPo..', '..ooooPPo...', '.....oPo....', '....oPo.....', '...oPo......', '...oo.......'],
+  };
+  const iconCache = new Map();
+  function iconCanvas(id) {
+    if (iconCache.has(id)) return iconCache.get(id);
+    const rows = ICONS[id] || ICONS.xp, c = document.createElement('canvas'); c.width = c.height = 12;
+    const g = c.getContext('2d'), top = Math.floor((12 - rows.length) / 2);
+    rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) { const col = ICON_PAL[row[x]]; if (col) { g.fillStyle = col; g.fillRect(x, y + top, 1, 1); } } });
+    c.url = c.toDataURL();
+    iconCache.set(id, c);
+    return c;
+  }
+  const RARITY = ['GEWÖHNLICH', 'SELTEN', 'EPISCH', 'WAFFE'];
 
   function muzzle(x, y, a) {
     flashes.push({ x, y, a, t: 0.06 });
@@ -1361,7 +1451,7 @@
     tick(inp) {
       if (!this.me) return;
       inp.seq = ++this.seq;
-      net.send(Object.assign({ t: 'in' }, inp, { fire: inp.fire ? 1 : 0, reload: inp.reload ? 1 : 0, use: inp.use ? 1 : 0 }));
+      net.send(Object.assign({ t: 'in' }, inp, { fire: inp.fire ? 1 : 0, reload: inp.reload ? 1 : 0, use: inp.use ? 1 : 0, wpn: inp.wpn ? 1 : 0 }));
       const sp = snap && snap.p.find((p) => p.id === this.myId);
       this.me.px = this.me.x; this.me.py = this.me.y;
       if (sp && (sp.d || sp.dn || sp.vs === 0 || snap.g.pz)) return; // the driver doesn't shoot
@@ -1372,13 +1462,13 @@
       }
       // instant feedback for own shots (server stays authoritative for hits)
       this.fireCd -= C.TICK;
-      if (inp.fire && this.fireCd <= 0 && sp && sp.am > 0 && !sp.rl) {
+      if (inp.fire && this.fireCd <= 0 && sp && ((sp.am > 0 && !sp.rl) || sp.wa >= 0)) {
         this.fireCd = sp.fc || C.FIRE_CD;
         const a = Math.hypot(inp.ax, inp.ay) > 0.15 ? Math.atan2(inp.ay, inp.ax) : (ents.p.get(this.myId) || {}).a || 0;
         const mpos = sp.vs >= 0 && truckE ? ZSim.seatPos(truckE, sp.vs) : this.me;
-        muzzle(mpos.x + Math.cos(a) * 22, mpos.y + Math.sin(a) * 22, a);
+        if (sp.wa !== 2) muzzle(mpos.x + Math.cos(a) * 22, mpos.y + Math.sin(a) * 22, a);
         const pe = ents.p.get(this.myId); if (pe) pe.recoilT = 0.07;
-        Sfx.shot(0.8);
+        if (sp.wa >= 0) { Sfx.wshot(sp.wa, 0.8); if (sp.wa === 1) shake = Math.max(shake, 4); } else Sfx.shot(0.8);
       }
     }
     leave() { net.send({ t: 'leave' }); }
@@ -2018,7 +2108,43 @@
         B.fillRect(Math.round(bx - dx * i), Math.round(by - dy * i), 1, 1);
       }
     }
-    for (const p of particles) if (p.glow) { B.fillStyle = p.c; B.fillRect(ap(p.x), ap(p.y), p.s > 1.8 ? 2 : 1, p.s > 1.8 ? 2 : 1); }
+    for (const p of particles) if (p.glow) {
+      if (p.flame) { const k = p.life / p.max, r = Math.max(1, Math.round((1 - k) * 4 + 1)); glow(B, ap(p.x), ap(p.y), 6 + r * 2, 0.25 * k, '255,140,40'); B.fillStyle = k > 0.6 ? '#fff4b0' : k > 0.3 ? p.c : '#a8301a'; B.fillRect(ap(p.x) - (r >> 1), ap(p.y) - (r >> 1), r, r); continue; }
+      B.fillStyle = p.c; B.fillRect(ap(p.x), ap(p.y), p.s > 1.8 ? 2 : 1, p.s > 1.8 ? 2 : 1);
+    }
+    // burning zombies: licking flames and a warm glow
+    for (const z of ents.z.values()) if (z.burn) {
+      glow(B, ap(z.x), ap(z.y), 16, 0.35, '255,120,30');
+      if (Math.random() < dt * 30) particles.push({ x: z.x + (Math.random() - 0.5) * 18, y: z.y + (Math.random() - 0.5) * 14, vx: (Math.random() - 0.5) * 20, vy: -60 - Math.random() * 60, life: 0.35, max: 0.35, c: '#ffb347', s: 2.6, glow: 1, flame: 1 });
+    }
+    // railgun beams and tesla arcs
+    beams = beams.filter((b) => (b.t += dt) < b.dur);
+    for (const b of beams) {
+      const k = 1 - b.t / b.dur;
+      if (b.k === 'rail') {
+        const x1 = ap(b.x), y1 = ap(b.y), x2 = ap(b.x2), y2 = ap(b.y2);
+        B.globalAlpha = k;
+        B.strokeStyle = 'rgba(122,240,255,0.5)'; B.lineWidth = 5 * k + 1; B.beginPath(); B.moveTo(x1, y1); B.lineTo(x2, y2); B.stroke();
+        B.strokeStyle = '#e8ffff'; B.lineWidth = 1.5; B.beginPath(); B.moveTo(x1, y1); B.lineTo(x2, y2); B.stroke();
+        B.globalAlpha = 1;
+        glow(B, x2, y2, 22, 0.5 * k, '122,240,255');
+      } else {
+        let r = b.seed;
+        const jr = () => { r = (r * 9301 + 49297) % 233280; return r / 233280 - 0.5; };
+        B.globalAlpha = Math.min(1, k * 1.5);
+        for (const [lw, col] of [[3, 'rgba(184,138,255,0.55)'], [1, '#ffffff']]) {
+          r = b.seed; B.strokeStyle = col; B.lineWidth = lw; B.beginPath();
+          for (let i = 0; i < b.p.length - 1; i++) {
+            const [ax, ay] = b.p[i], [bx, by] = b.p[i + 1];
+            if (i === 0) B.moveTo(ap(ax), ap(ay));
+            for (let s2 = 1; s2 <= 4; s2++) { const f = s2 / 4; B.lineTo(ap(ax + (bx - ax) * f) + (s2 < 4 ? jr() * 10 : 0), ap(ay + (by - ay) * f) + (s2 < 4 ? jr() * 10 : 0)); }
+          }
+          B.stroke();
+        }
+        B.globalAlpha = 1;
+        for (const [x, y] of b.p.slice(1)) glow(B, ap(x), ap(y), 14, 0.5 * k, '184,138,255');
+      }
+    }
     // acid globs: wobbling green blobs with a dripping trail
     for (const sp of spits) {
       const [sx0, sy0, vx, vy] = sp, sx = (sx0 + vx * bt) * A, sy = (sy0 + vy * bt) * A, l = Math.hypot(vx, vy) || 1;
@@ -2671,6 +2797,22 @@
       ctx.fillStyle = fill < 0.3 && Math.floor(gameTime * 10) % 2 ? '#ff3b3b' : col;
       ctx.fillRect(x + U, y + sz + 3 + Math.max(14, 8 * U) + 2, Math.round((bw - 2 * U) * fill), U);
     }
+    // big combos pay more XP: show the multiplier under the counter
+    if (combo.n >= 6) {
+      const x = snapU(12), y = snapU(10 + safeInsets().t) + 50 * U + Math.round((8 + Math.min(6, combo.n / 4)) * U) + 22 * U;
+      txt(`XP ×${(1 + 0.1 * Math.min(20, combo.n - 1)).toFixed(1)}`, x, y, Math.max(14, Math.round(8 * U)), comboCol(combo.n));
+    }
+    // active weapon: name and a draining bar, bottom centre
+    if (me && me.wa >= 0) {
+      const WP = ZSim.WEAPONS[me.wa], bw = 110 * U, bx = W / 2 - bw / 2, by = H - 64 * U, f = clamp((me.wt || 0) / ZSim.C.WPN_T, 0, 1);
+      pixText(`${WP.name} ${me.wt}s`, W / 2, by - 10 * U, Math.round(7 * U), me.wt <= 5 && Math.floor(gameTime * 6) % 2 ? '#ffffff' : WP.col, 'center');
+      ctx.fillStyle = '#0a0a0e'; ctx.fillRect(bx - U, by - U, bw + 2 * U, 5 * U);
+      ctx.fillStyle = WP.col; ctx.fillRect(bx, by, Math.round(bw * f), 3 * U);
+    }
+    if (wpnFx > 0) { // screen edge flash in the weapon's colour
+      wpnFx = Math.max(0, wpnFx - dt * 1.6);
+      ctx.globalAlpha = wpnFx * 0.45; ctx.strokeStyle = wpnCol; ctx.lineWidth = 18 * U; ctx.strokeRect(0, 0, W, H); ctx.globalAlpha = 1;
+    }
     // streak call-out: slams in, shakes, fades
     if (announce) {
       announce.t += dt;
@@ -2785,8 +2927,11 @@
     txt(`${o.l} ${d} m`, clamp(x - Math.cos(a) * 30 * U, 50, W - 50), clamp(y - Math.sin(a) * 18 * U, 40, H - 40), Math.max(14, Math.round(8 * U)), o.c, 'center');
   }
 
+  let wpnBtnKey = '';
   function drawHud(me, t) {
     const safeT = safeInsets().t;
+    const wk = isTouch && me && me.wp >= 0 && !me.d ? ZSim.WEAPONS[me.wp].id : '';
+    if (wk !== wpnBtnKey) { wpnBtnKey = wk; const b = $('#btn-wpn'); b.classList.toggle('hidden', !wk); if (wk) b.querySelector('img').src = iconCanvas(wk).url; }
     const x0 = snapU(12), top = snapU(10 + safeT);
     if (me) {
       // health: heart + 10 segments
@@ -2820,6 +2965,16 @@
       pixText(`LV ${me.l || 1}`, x0, ly, Math.round(5 * U), '#ffd27a');
       const xbx = x0 + 22 * U, xbw = 40 * U;
       xpBar.x = xbx + Math.round((xbw - 2 * U) * clamp(me.xp || 0, 0, 1)); xpBar.y = ly + 2 * U;
+      // weapon slot: the card you're saving up, Q / button to fire it up
+      if (me.wp >= 0) {
+        const W = ZSim.WEAPONS[me.wp], sx = xbx + xbw + 6 * U, sy = ly - 8 * U, sz = 16 * U, pulse = 0.5 + 0.5 * Math.sin(t * 6);
+        ctx.fillStyle = '#0a0a0e'; ctx.fillRect(sx - U, sy - U, sz + 2 * U, sz + 2 * U);
+        ctx.fillStyle = W.col; ctx.globalAlpha = 0.35 + 0.4 * pulse; ctx.fillRect(sx - 2 * U, sy - 2 * U, sz + 4 * U, sz + 4 * U); ctx.globalAlpha = 1;
+        ctx.fillStyle = '#1a1418'; ctx.fillRect(sx, sy, sz, sz);
+        ctx.imageSmoothingEnabled = false; ctx.drawImage(iconCanvas(W.id), sx + 2 * U, sy + 2 * U, 12 * U, 12 * U);
+        pixText(isTouch && usingTouch ? 'TIPP' : 'Q', sx + sz + 3 * U, sy + 2 * U, Math.round(6 * U), W.col);
+        pixText('BEREIT', sx + sz + 3 * U, sy + 10 * U, Math.round(4 * U), '#e8e6df');
+      }
       ctx.fillStyle = '#0a0a0e'; ctx.fillRect(xbx, ly, xbw, 4 * U);
       ctx.fillStyle = xpFlash > 0.3 && Math.floor(t * 20) % 2 ? '#fff4b0' : '#ffd27a'; ctx.fillRect(xbx + U, ly + U, Math.round((xbw - 2 * U) * clamp(me.xp || 0, 0, 1)), 2 * U);
       if (xpFlash > 0) { ctx.globalAlpha = xpFlash * 0.6; ctx.fillStyle = '#ffd27a'; ctx.fillRect(xbx - U, ly - U, xbw + 2 * U, 6 * U); ctx.globalAlpha = 1; }

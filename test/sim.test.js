@@ -393,7 +393,7 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
 
 // lives: down → bleed out → lose a life → respawn; out of lives → gameover
 {
-  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {}; g.pickups = []; // no stray extra lives in the way
   const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B');
   const d = Sim.difficulty(0);
   a.inv = b.inv = 0;
@@ -422,7 +422,7 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
 {
   const g = new Game();
   assert.ok(g.pickups.length === Sim.WORLD.LIFE_START, 'lives lying around: ' + g.pickups.length);
-  const p = g.addPlayer(1, 'A'); p.lives = 2;
+  const p = g.addPlayer(1, 'A'); p.lives = 2; g.zombies = [];
   const k = g.pickups[0]; p.x = k.x; p.y = k.y; g.pushInput(1, {}); g.step();
   assert.ok(p.lives === 3 && !g.pickups.includes(k), 'picked up a life');
   p.lives = C.LIVES_MAX; const k2 = g.pickups[0]; p.x = k2.x; p.y = k2.y; g.pushInput(1, {}); g.step();
@@ -450,7 +450,7 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   for (let i = 0; i < 30 * (C.CARD_T + 1); i++) { g.pushInput(1, { mx: 1 }); g.step(); }
   assert.ok(p.offer && g.time === t0 && g.snapshot().g.pz === 1, 'solo: paused, no auto-pick');
   g.pushInput(1, { pick: 2 }); g.step();
-  assert.ok(!p.offer && p.cards.reduce((a, b) => a + b, 0) === 2 && !g.snapshot().g.pz, 'picked, round resumes');
+  assert.ok(!p.offer && p.cards.reduce((a, b) => a + b, 0) + (p.weapon >= 0 ? 1 : 0) === 2 && !g.snapshot().g.pz, 'picked, round resumes');
   const hpC = Sim.CARDS.findIndex((c) => c.id === 'hp'), mh0 = p.maxHp; p.hp = 50; g.takeCard(p, hpC);
   assert.ok(p.maxHp === mh0 + 20 && p.hp === 70, 'Zäh raises max HP and heals');
   const z = g.spawnZombie(p.x + 100, p.y, 2); const xp0 = p.xp + p.lvl * 1000;
@@ -489,6 +489,35 @@ const difficulty1 = (g) => { const solo = new Game({ flags: 0, seed: g.seed }); 
   assert.ok(p.combo === 0 && p.bestCombo === 3, 'combo expires, best stays');
 }
 
+// weapon cards: into the slot, Q fires it up for WPN_T s, mows down a stacked pile; level-ups wait for the end
+{
+  for (let w = 0; w < Sim.WEAPONS.length; w++) {
+    const g = new Game({ seed: 3, flags: 0 }); g.spawnWaves = () => {}; g.zombies = [];
+    const p = g.addPlayer(1, 'A'); p.inv = 1e9;
+    const r = g.map.roads[0]; p.x = r.x + r.w / 2; p.y = r.y + r.h / 2;
+    const ci = Sim.CARDS.findIndex((c) => c.w === w);
+    p.offer = [ci]; g.pushInput(1, { pick: 1 }); g.step();
+    assert.ok(p.weapon === w && p.wpn === -1, Sim.WEAPONS[w].id + ': card goes into the slot');
+    for (let i = 0; i < 25; i++) { const z = g.spawnZombie(p.x + 220 + (i % 5) * 18, p.y - 40 + Math.floor(i / 5) * 18, 0); z.state = 1; z.target = 1; }
+    g.pushInput(1, { wpn: 1 }); g.step();
+    assert.ok(p.wpn === w && p.weapon === -1 && p.wpnT > C.WPN_T - 1, 'fired up');
+    for (let i = 0; i < 30 * 6 && g.zombies.length; i++) { g.pushInput(1, { ax: 1, ay: 0, fire: true }); g.step(); p.a = 0; }
+    assert.ok(p.kills >= 20, Sim.WEAPONS[w].id + ' mows the pile down: ' + p.kills);
+    assert.ok(g.lvl > 2 && !p.offer && p.pendLv > 0 && !g.paused(), 'level-ups wait while the weapon runs');
+    for (let i = 0; i < 30 * C.WPN_T; i++) { g.pushInput(1, {}); g.step(); if (p.offer) break; }
+    assert.ok(p.wpn === -1 && p.offer && g.paused(), 'weapon over → cards dealt');
+  }
+}
+// new upgrades: pierce, vampire, luck, chain reaction
+{
+  const g = new Game({ seed: 3, flags: 0 }); g.spawnWaves = () => {}; g.zombies = [];
+  const p = g.addPlayer(1, 'A');
+  for (const id of ['pierce', 'vamp', 'luck', 'chain']) { p.cards[Sim.CARDS.findIndex((c) => c.id === id)] = 3; }
+  Sim.applyCards ? Sim.applyCards(p) : g.takeCard(p, 0);
+  assert.ok(p.pierce === 3 && p.vamp === 6 && p.crit > C.CRIT && p.chainP > 0.4, 'upgrade stats');
+  p.hp = 50; g.damageZombie(g.spawnZombie(p.x + 300, p.y, 0), 99, 0, p.id);
+  assert.ok(p.hp === 56, 'vampire heals on a kill');
+}
 // escape mode: parts → truck runs → board → drive out → highway → landing zone → build → heli → win
 {
   const g = new Game({ seed: 77 }); g.zombies = []; g.spawnWaves = () => {};

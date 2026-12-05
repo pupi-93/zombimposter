@@ -117,6 +117,10 @@ input:focus { box-shadow: inset var(--px) var(--px) 0 #000, inset 0 0 0 calc(var
 #btn-use { left: calc(50% - 60px); bottom: calc(16px + var(--safe-b)); width: 52px; height: 52px; color: var(--acid); font-size: 16px; opacity: 0.45; }
 #btn-use.near { opacity: 1; box-shadow: inset var(--px) var(--px) 0 var(--hi), 0 3px 0 #000, 0 0 0 var(--px) var(--acid-d); }
 #btn-use.hidden { display: none; }
+#btn-wpn { left: calc(50% - 26px); bottom: calc(78px + var(--safe-b)); width: 52px; height: 52px; padding: 6px; border-color: #ff4a2a; animation: wpn-btn 0.8s ease-in-out infinite alternate; }
+#btn-wpn img { width: 100%; image-rendering: pixelated; }
+#btn-wpn.hidden { display: none; }
+@keyframes wpn-btn { from { box-shadow: 0 0 0 0 rgba(255,74,42,0.4); } to { box-shadow: 0 0 18px 6px rgba(255,74,42,0.6); } }
 
 /* options: chunky pixel toggles */
 .opts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -165,15 +169,43 @@ h2.over { font-size: 22px; color: var(--blood); text-shadow: 3px 3px 0 #000; tex
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
 
 /* level-up cards: big tap targets in the upper middle, clear of both sticks */
-.cards { position: fixed; left: 50%; top: calc(13% + var(--safe-t)); transform: translateX(-50%); z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: auto; }
-.cards-title { font-family: "Press Start 2P", ui-monospace, monospace; font-size: 12px; color: #ffd27a; text-shadow: 2px 2px 0 #0a0a0e; }
-.cards-row { display: flex; gap: 10px; }
-.card { width: min(28vw, 150px); min-height: 80px; padding: 10px 8px; display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center;
-  background: rgba(14, 14, 20, 0.92); border: 3px solid #ffd27a; color: #e8e6df; font-family: "VT323", ui-monospace, monospace; font-size: 18px; line-height: 1.05; text-align: center;
-  box-shadow: 4px 4px 0 #0a0a0e; touch-action: manipulation; }
-.card b { font-family: "Press Start 2P", ui-monospace, monospace; font-size: 10px; color: #ffd27a; font-weight: normal; }
-.card i { font-style: normal; color: #ffd27a; letter-spacing: 1px; font-size: 14px; }
-.card:active, .card.picked { transform: translate(2px, 2px); box-shadow: 2px 2px 0 #0a0a0e; background: #2a2414; }
+.cards { position: fixed; left: 50%; top: calc(19% + var(--safe-t)); transform: translateX(-50%); z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: auto;
+  box-shadow: 0 0 0 200vmax rgba(6, 6, 10, 0.55); background: rgba(6, 6, 10, 0.55); border-radius: 50%; }
+.cards-title { font-family: "Press Start 2P", ui-monospace, monospace; font-size: 12px; color: #ffd27a; text-shadow: 2px 2px 0 #0a0a0e; animation: title-pop 0.4s cubic-bezier(.2,1.6,.4,1) both; }
+@keyframes title-pop { from { opacity: 0; transform: scale(2); } to { opacity: 1; transform: none; } }
+.cards-row { display: flex; gap: 12px; perspective: 700px; }
+/* a real card: portrait, rarity frame, big pixel icon, dealt in with a spin */
+.card { --c: #b8b4a8; --c2: #4a4a52; position: relative; width: min(28vw, 150px); aspect-ratio: 5 / 7; padding: 8px 8px 10px; display: flex; flex-direction: column; gap: 5px; align-items: center;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c2) 55%, #0e0e14) 0%, #0e0e14 62%); border: 3px solid var(--c); outline: 3px solid #0a0a0e;
+  color: #e8e6df; font-family: var(--txt); font-size: 17px; line-height: 1.05; text-align: center; overflow: hidden;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 18%, transparent), 6px 8px 0 #0a0a0e; touch-action: manipulation; cursor: pointer;
+  animation: deal 0.42s cubic-bezier(.2,1.4,.4,1) both; animation-delay: calc(var(--d) * 0.08s); transition: transform 0.15s, filter 0.15s; }
+.card.r1 { --c: #4fa8ff; --c2: #1c3a66; }
+.card.r2 { --c: #c77dff; --c2: #45206a; }
+.card.r3 { --c: #ff4a2a; --c2: #6a1a10; animation: deal 0.42s cubic-bezier(.2,1.4,.4,1) both, wpn-glow 0.9s ease-in-out 0.4s infinite alternate; animation-delay: calc(var(--d) * 0.08s), 0.4s; }
+.card small { font: 400 6px var(--pix); letter-spacing: 1px; color: var(--c); align-self: stretch; text-align: left; }
+.card .art { width: 72%; aspect-ratio: 1; display: grid; place-items: center; background: radial-gradient(circle, color-mix(in srgb, var(--c) 35%, transparent) 0%, transparent 70%);
+  border: 2px solid color-mix(in srgb, var(--c) 45%, #000); box-shadow: inset 0 0 0 2px #0a0a0e; }
+.card .art img { width: 78%; image-rendering: pixelated; filter: drop-shadow(2px 2px 0 #000); }
+.card b { font: 400 9px var(--pix); color: #fff; text-shadow: 2px 2px 0 #000; font-weight: normal; }
+.card .desc { color: #d9d4c3; flex: 1; display: flex; align-items: center; }
+.card i { font-style: normal; display: flex; gap: 3px; }
+.card i u { width: 8px; height: 8px; background: #2a2a30; border: 1px solid #000; }
+.card i u.on { background: var(--c); box-shadow: 0 0 6px var(--c); }
+.card em { font: 400 7px var(--pix); font-style: normal; color: #ffe14a; text-shadow: 1px 1px 0 #000; }
+.card kbd { position: absolute; top: 5px; right: 6px; font: 400 7px var(--pix); color: #8b8f98; }
+/* shine sweeping over epic and weapon cards */
+.card.r2::after, .card.r3::after { content: ""; position: absolute; inset: -40% -60%; background: linear-gradient(105deg, transparent 42%, rgba(255,255,255,0.28) 50%, transparent 58%);
+  animation: shine 2.4s ease-in-out 0.6s infinite; pointer-events: none; }
+@media (hover: hover) { .card:hover { transform: translateY(-8px) rotateX(6deg) scale(1.04); filter: brightness(1.15); } }
+.card:active { transform: scale(0.97); }
+.cards.chosen .card { animation: discard 0.35s ease-in forwards; }
+.cards.chosen .card.picked { animation: chosen 0.45s ease-out forwards; }
+@keyframes deal { from { opacity: 0; transform: translateY(-60px) rotate(-14deg) scale(0.6); } to { opacity: 1; transform: none; } }
+@keyframes shine { 0%, 60% { transform: translateX(-60%); } 100% { transform: translateX(60%); } }
+@keyframes wpn-glow { from { box-shadow: 0 0 0 6px rgba(255,74,42,0.18), 6px 8px 0 #0a0a0e; } to { box-shadow: 0 0 22px 8px rgba(255,90,30,0.55), 6px 8px 0 #0a0a0e; } }
+@keyframes discard { to { opacity: 0; transform: translateY(40px) scale(0.85); } }
+@keyframes chosen { 30% { transform: scale(1.18); filter: brightness(2); } 100% { transform: scale(1.1) translateY(-20px); opacity: 0; } }
 .cards-bar { width: 60%; height: 5px; background: #0a0a0e; }
 .cards-time { height: 100%; width: 100%; background: #ffd27a; transition: width 0.3s linear; }
 .cards.hidden { display: none; }
