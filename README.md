@@ -17,6 +17,18 @@ zunehmend gezielt auf euch zukommen.
 | Platzer | Welle 4 | bläht sich neben dir auf und platzt – aus der Distanz abgeschossen reißt er seine Nachbarn mit (Kettenreaktion) | Bei 0:00 kommt **die Horde**: alle
 Gefallenen kommen ein letztes Mal zurück, danach kein Respawn – wer zuletzt fällt, beendet die Runde (Ergebnis-Screen).
 
+## Flucht-Modus (Standard)
+
+Drei Teile, ein Ziel: raus hier.
+
+| Teil | Was passiert |
+|---|---|
+| **1 · Stadt** | Ein kaputter Pickup steht auf der Hauptstraße. **Batterie** (Polizei), **Reifen** (Supermarkt) und **Benzinkanister** (Tankstelle) liegen in den Gebäuden – drüberlaufen nimmt sie auf (macht langsamer), am Truck **E halten** baut sie ein. Läuft der Truck: **E** = einsteigen. Wer zuerst einsteigt, **fährt** (linker Stick / WASD lenkt, Stick nach hinten = rückwärts) und kann nicht schießen. Beifahrerfenster + 4 Plätze auf der Ladefläche: nur zielen und schießen. Ausfahrt im Osten. Die Horde um 5:00 kommt trotzdem. |
+| **2 · Landstraße** | Neue Karte: kurvige Straße durch den Wald. Zombie-Rudel auf der Fahrbahn (überfahren gibt Kills, **Brecher stoppen den Truck**), Wracks zum Ausweichen, **Straßensperren** (Fässer wegschießen oder durchrammen), Renner jagen hinterher. Der Truck hat HP – bei 0 bleibt er liegen: **E halten** repariert (auch von der Ladefläche), die anderen halten die Zombies fern. Wer stirbt, steigt beim Respawn wieder auf. |
+| **3 · Landeplatz** | Umzäuntes Gelände mit Helipad. **60 s Aufbau**: Bauplätze mit **E halten** (Sandsäcke hinter den Toren, 4 Flutlichter, 2 Selbstschussanlagen – deren Kills zählen für den, der sie gebaut hat), Tore schließen/verbarrikadieren. Dann **letzte Welle** (2:30), danach landet der Heli: **alle, die noch stehen, aufs Helipad = gerettet.** |
+
+Ausschalten unter **⚙ Optionen → Flucht-Modus**: dann klassisch „Überleben bis zur Horde“.
+
 ## Die Stadt
 
 Jede Runde wird eine **neue Stadt** aus einem Zufalls-Seed gebaut. Straßen verschieben sich, Park, Supermarkt und

@@ -93,6 +93,21 @@
     crit() { this.tone(0.22, 1800, 2600, 0.05, 'square'); this.noiseHit(0.3, 6000, 0.05, 'highpass'); },
     streak(tier) { for (let i = 0; i < 3 + tier; i++) setTimeout(() => this.tone(0.17, this.note(i * 2 + tier), this.note(i * 2 + tier), 0.11, 'square'), i * 65); this.tone(0.35, 70, 40, 0.35, 'sine'); },
     levelUp() { [0, 2, 4, 7].forEach((n, i) => setTimeout(() => { const f = this.note(n + 5); this.tone(0.2, f, f, 0.16, 'square'); this.tone(0.1, f / 2, f / 2, 0.2, 'triangle'); }, i * 80)); },
+    pickup() { this.tone(0.2, 660, 990, 0.08, 'square'); setTimeout(() => this.tone(0.18, 990, 1320, 0.1, 'square'), 70); },
+    install() { this.noiseHit(0.4, 1800, 0.05); this.tone(0.25, 300, 200, 0.06, 'square'); setTimeout(() => { this.noiseHit(0.4, 1800, 0.05); this.tone(0.2, 880, 1320, 0.15, 'square'); }, 140); },
+    // the truck's engine: one running oscillator, pitch follows the speed
+    motor(level, speed) {
+      if (!this.ctx) return;
+      if (!this.mot) {
+        const o = this.ctx.createOscillator(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+        o.type = 'sawtooth'; f.type = 'lowpass'; f.frequency.value = 320; g.gain.value = 0;
+        o.connect(f).connect(g).connect(this.master); o.start();
+        this.mot = { o, g };
+      }
+      const t = this.ctx.currentTime;
+      this.mot.o.frequency.setTargetAtTime(38 + speed * 0.16, t, 0.08);
+      this.mot.g.gain.setTargetAtTime(level, t, 0.1);
+    },
     record() { [0, 4, 7, 9, 12].forEach((n, i) => setTimeout(() => this.tone(0.2, this.note(n), this.note(n), 0.22, 'square'), i * 110)); },
     heal() { this.tone(0.25, 520, 1040, 0.25, 'sine'); setTimeout(() => this.tone(0.2, 780, 1560, 0.3, 'sine'), 120); },
     thunder(v) { this.noiseHit(0.9 * v, 220, 2.2); this.tone(0.5 * v, 55, 30, 1.8, 'sine'); },
@@ -294,6 +309,8 @@
   let particles = [], flashes = [], markers = [];
   let spits = [], dying = [], rings = [], booms = [];
   let heli = null, smoke = [], lightning = 0, roofA = new Map();
+  // escape mode: the pickup (interpolated like everyone else), loose truck parts
+  let truckE = null, items = [];
   let snap = null;
   let shake = 0, hurtFx = 0, gameTime = 0, hintT = 0, reloadStart = 0;
   let lastGrowl = 0, banner = null;
@@ -311,6 +328,7 @@
     ents.p.clear(); ents.z.clear();
     bullets = []; particles = []; flashes = []; markers = [];
     spits = []; dying = []; rings = []; booms = []; smoke = []; heli = null; lightning = 0; roofA = new Map();
+    truckE = null; items = [];
     snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0; banner = null;
     floats = []; orbs = []; announce = null; hitStop = 0; xpFlash = 0; combo.n = combo.t = combo.punch = combo.best = 0;
     if (!worldClean.width || worldClean.width !== world.width) buildStatic();
@@ -318,10 +336,15 @@
   }
 
   // switch to the round's city (built locally from its seed – same on every client)
-  function ensureMap(seed, flags) {
-    if (`${seed}|${flags}` === mapKey) return;
-    MAP = ZSim.buildMap(seed, flags);
-    mapKey = `${seed}|${flags}`;
+  function ensureMap(seed, flags, stage) {
+    const key = `${seed}|${flags}|${stage || 0}`;
+    if (key === mapKey) return;
+    const sameRound = mapKey && mapKey.split('|').slice(0, 2).join('|') === `${seed}|${flags}`;
+    MAP = ZSim.buildMap(seed, flags, stage || 0);
+    mapKey = key;
+    if (sameRound) { // next part of the escape: wipe the old scenery's leftovers
+      particles = []; dying = []; rings = []; booms = []; smoke = []; markers = []; floats = []; orbs = []; roofA = new Map(); truckE = null;
+    }
     ZSim.useMap(MAP);
     buildStatic();
     buildRoofs();
@@ -330,7 +353,7 @@
 
   function applySnapshot(s, myId) {
     snap = s;
-    if (s.g && s.g.sd != null) ensureMap(s.g.sd, s.g.f);
+    if (s.g && s.g.sd != null) ensureMap(s.g.sd, s.g.f, s.g.st);
     ZSim.useMap(MAP);
     ZSim.applyMapState(MAP, s.m);
     heli = s.h || null;
@@ -351,6 +374,12 @@
     }
     for (const id of ents.z.keys()) if (!seenZ.has(id)) ents.z.delete(id);
     bullets = s.b; spits = s.s || []; pickups = s.pk || []; bulletsAt = performance.now();
+    items = s.it || [];
+    if (s.tr) {
+      const [x, y, a100, v, hp, parts, fl, rep] = s.tr;
+      if (!truckE || Math.hypot(truckE.x - x, truckE.y - y) > 400) truckE = { x, y, a: a100 / 100 };
+      Object.assign(truckE, { tx: x, ty: y, ta: a100 / 100, v, hp, parts, ready: fl & 1, stall: fl & 2, parked: fl & 4, rep });
+    } else truckE = null;
     updateCards(s.p.find((p) => p.id === myId));
     for (const ev of s.e) handleEvent(ev, myId);
   }
@@ -365,6 +394,7 @@
     switch (ev.t) {
       case 'shot': {
         const pe = ents.p.get(ev.id); if (pe) pe.recoilT = 0.07;
+        if (typeof ev.id === 'string') { muzzle(ev.x, ev.y, ev.a); Sfx.shot(vol(ev.x, ev.y) * 0.5); break; } // auto-gun
         if (ev.id === myId && session.predictsShots) break;
         muzzle(ev.x, ev.y, ev.a);
         Sfx.shot(vol(ev.x, ev.y) * 0.8);
@@ -561,6 +591,84 @@
       case 'card':
         if (ev.id === myId) { const c = ZSim.CARDS[ev.c]; if (c) toast(`${c.name}: ${c.desc}`); }
         break;
+      case 'part': {
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.45, r: 40, c: PART_COL[ev.k] });
+        if (ev.id === myId) { Sfx.pickup(); vibrate(30); floatText(ev.x, ev.y - 14, PART_NAMES[ev.k].toUpperCase() + '!', PART_COL[ev.k], 7, 1.1); toast('Bring es zum Truck – E halten zum Einbauen'); }
+        else { const p = ents.p.get(ev.id); if (p && p.data) toast(`${p.data.n} hat ${PART_NAMES[ev.k] === 'Reifen' ? 'den' : 'die'} ${PART_NAMES[ev.k]}`); }
+        break;
+      }
+      case 'drop': if (ev.id === myId) toast(`${PART_NAMES[ev.k]} fallen gelassen`); break;
+      case 'install': {
+        Sfx.install(); if (ev.id === myId) vibrate([30, 30, 60]);
+        for (let i = 0; i < 18; i++) particles.push({ x: ev.x + (Math.random() - 0.5) * 120, y: ev.y + (Math.random() - 0.5) * 60, vx: (Math.random() - 0.5) * 80, vy: -40 - Math.random() * 80, life: 0.6, max: 0.6, c: PART_COL[ev.k], s: 2, glow: 1 });
+        floatText(ev.x, ev.y - 40, `${PART_NAMES[ev.k].toUpperCase()} DRIN!`, '#9be33a', 8, 1.4);
+        break;
+      }
+      case 'truckready':
+        banner = { title: 'DER TRUCK LÄUFT!', sub: 'Alle einsteigen – wer zuerst einsteigt, fährt. Raus aus der Stadt!', t: 4 };
+        Sfx.engine(1, true); setTimeout(() => Sfx.levelUp(), 300); shake = Math.max(shake, 6); vibrate([60, 40, 120]);
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.8, r: 200, c: '#9be33a' });
+        break;
+      case 'truck':
+        if (ev.id === myId) toast(ev.fast ? 'Zu schnell zum Abspringen' : 'Es fehlen noch Teile: ' + PART_NAMES.filter((n, k) => ev.need[k] !== '1').join(', '));
+        break;
+      case 'board': {
+        const p = ents.p.get(ev.id);
+        if (ev.id === myId) { Sfx.slam(1); vibrate(25); toast(ev.s === 0 ? 'Du fährst! Links lenken – Rückwärts: Stick nach hinten' : ev.s === 1 ? 'Beifahrerfenster – schieß, was kommt!' : 'Ladefläche – schieß, was kommt!'); }
+        else if (p && p.data && ev.s === 0) toast(`${p.data.n} fährt`);
+        break;
+      }
+      case 'leave': if (ev.id === myId) Sfx.slam(0.7); break;
+      case 'runover': {
+        blood(ev.x, ev.y, Math.random() * 6.28, 26); gibs(ev.x, ev.y, Math.random() * 6.28, 6, 6.28);
+        stampBlood(ev.x, ev.y, 14 + Math.random() * 10);
+        Sfx.thud(Math.max(0.4, vol(ev.x, ev.y))); shake = Math.max(shake, 3);
+        if (ev.id === myId) { vibrate(20); hitStop = Math.max(hitStop, 0.025); }
+        break;
+      }
+      case 'crash': {
+        const v = vol(ev.x, ev.y);
+        Sfx.crash(Math.max(0.4, v)); shake = Math.max(shake, ev.z ? 9 : 5 + ev.v / 80); vibrate(ev.z ? [60, 30, 60] : 50);
+        for (let i = 0; i < 16; i++) { const aa = Math.random() * 6.28, sp = 60 + Math.random() * 220; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.4, max: 0.4, c: Math.random() < 0.5 ? '#ffd27a' : '#8a8c92', s: 2, glow: Math.random() < 0.5 ? 1 : 0 }); }
+        if (ev.z) floatText(ev.x, ev.y - 30, 'BRECHER!', '#ff6a3a', 8, 1);
+        break;
+      }
+      case 'stall':
+        banner = { title: 'TRUCK LIEGT LIEGEN', sub: 'E halten zum Reparieren – die anderen halten sie auf!', t: 3.5, red: 1 };
+        Sfx.crash(1); Sfx.engine(0.8, false); shake = Math.max(shake, 10); vibrate([100, 50, 200]);
+        break;
+      case 'repaired':
+        toast('Truck läuft wieder!'); Sfx.engine(1, true); if (ev.id === myId) { Sfx.levelUp(); floatText(ev.x, ev.y - 40, 'REPARIERT', '#9be33a', 8, 1.3); }
+        break;
+      case 'junk': {
+        Sfx.crash(Math.max(0.3, vol(ev.x, ev.y))); stampDebris(ev.x, ev.y);
+        for (let i = 0; i < 22; i++) { const aa = Math.random() * 6.28, sp = 60 + Math.random() * 260; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.5 + Math.random() * 0.4, max: 0.9, c: ['#6b4a2e', '#8a6a44', '#55575e'][i % 3], s: 3 }); }
+        break;
+      }
+      case 'built': {
+        const BN = { sand: 'SANDSÄCKE', light: 'FLUTLICHT', mg: 'SELBSTSCHUSSANLAGE' };
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.5, r: 60, c: '#9be33a' });
+        Sfx.hammer(Math.max(0.4, vol(ev.x, ev.y)));
+        if (ev.id === myId) { setTimeout(() => Sfx.install(), 300); vibrate(40); floatText(ev.x, ev.y - 20, BN[ev.k] + '!', '#9be33a', 7, 1.2); }
+        break;
+      }
+      case 'stage': {
+        const T2 = [null, { title: 'RAUS AUS DER STADT', sub: 'Folgt der Straße zum Landeplatz. Fahrer: ausweichen! Alle anderen: schießen!' },
+          { title: 'DER LANDEPLATZ', sub: `Baut die Base aus – in ${Math.round(ZSim.ESC.PREP)} s kommt die letzte Welle` }][ev.n];
+        if (T2) banner = Object.assign({ t: 5 }, T2);
+        Sfx.siren(); hitStop = 0; shake = 0;
+        break;
+      }
+      case 'final':
+        banner = { title: 'LETZTE WELLE', sub: 'Der Heli kommt – haltet die Base!', t: 4.5, red: 1 };
+        Sfx.horde(); shake = 12; vibrate([120, 60, 120, 60, 300]);
+        break;
+      case 'heli2': banner = { title: 'HELI IM ANFLUG', sub: 'Gleich ist es geschafft!', t: 3.5 }; Sfx.siren(); break;
+      case 'landed':
+        banner = { title: 'ALLE AUFS HELIPAD!', sub: 'Der Heli wartet – jeder, der noch steht, muss drauf', t: 5 };
+        Sfx.levelUp(); vibrate([60, 40, 60, 40, 200]);
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 1, r: 180, c: '#5dff9b' });
+        break;
       case 'reload': if (ev.id === myId) { reloadStart = performance.now(); Sfx.reload(); } break;
       case 'reloaded': if (ev.id === myId) Sfx.click(); break;
     }
@@ -678,6 +786,21 @@
         R(g, x, y, w, 2, '#4a4a53'); R(g, x, y + h - 2, w, 2, '#4a4a53');
         for (const cx of [x + 6, x + w - 10]) for (const cy of [y + 4, y + h - 8]) R(g, cx, cy, 4, 4, '#55555e');
         for (let i = 0; i < 6; i++) pellipse(g, x + 20 + rnd() * (w - 40), y + 10 + rnd() * (h - 20), 6, 3, '#121216');
+      } else if (z.kind === 'field') {
+        R(g, x, y, w, h, '#121a0e');
+        noise(g, rnd, x, y, w, h, ['#16220f', '#0e160b', '#1b2a14', '#101a0c', '#1f2f16'], 0.3);
+        for (let i = 0; i < (w * h) / 2500; i++) pellipse(g, x + rnd() * w, y + rnd() * h, 3 + Math.floor(rnd() * 8), 2 + Math.floor(rnd() * 4), rnd() < 0.5 ? '#0c1309' : '#1a2814');
+      } else if (z.kind === 'yard') {
+        R(g, x, y, w, h, '#24252a');
+        noise(g, rnd, x, y, w, h, ['#2a2b31', '#1e1f24', '#2d2c2a'], 0.25);
+        for (let i = x; i < x + w; i += 50) R(g, i, y, 1, h, '#1b1c20');
+        for (let i = y; i < y + h; i += 50) R(g, x, i, w, 1, '#1b1c20');
+      } else if (z.kind === 'helipad') {
+        const cx = x + w / 2, cy = y + h / 2, r = Math.round(w / 2);
+        pcircle(g, cx, cy, r, '#0b0b0e'); pcircle(g, cx, cy, r - 2, '#2c2e34'); pcircle(g, cx, cy, r - 6, '#c8b24a'); pcircle(g, cx, cy, r - 9, '#2c2e34');
+        noise(g, rnd, cx - r, cy - r, r * 2, r * 2, ['#25272c', '#33353b'], 0.05);
+        const hw = Math.round(r * 0.45), hh = Math.round(r * 0.6), bar = Math.max(4, Math.round(r * 0.14));
+        R(g, cx - hw, cy - hh, bar, hh * 2, '#d8d4c8'); R(g, cx + hw - bar, cy - hh, bar, hh * 2, '#d8d4c8'); R(g, cx - hw, cy - bar / 2, hw * 2, bar, '#d8d4c8');
       } else if (z.kind === 'lot') {
         R(g, x, y, w, h, '#18181c');
         noise(g, rnd, x, y, w, h, ['#1c1c21', '#141418', '#202026'], 0.22);
@@ -691,6 +814,7 @@
     const SW = MAP.SW;
     for (const r of MAP.roads) {
       const x = a(r.o === 'h' ? r.x : r.x - SW), y = a(r.o === 'h' ? r.y - SW : r.y), w = a(r.o === 'h' ? r.w : r.w + SW * 2), h = a(r.o === 'h' ? r.h + SW * 2 : r.h);
+      if (MAP.rural) { R(g, x, y, w, h, '#2a2620'); noise(g, rnd, x, y, w, h, ['#332e27', '#221f1a', '#3a342b'], 0.35); continue; }
       R(g, x, y, w, h, '#2a2a31');
       noise(g, rnd, x, y, w, h, ['#303038', '#24242a', '#2e2d33'], 0.18);
       if (r.o === 'h') { for (let i = x; i < x + w; i += 12) R(g, i, y, 1, h, '#202026'); for (let i = y; i < y + h; i += 12) R(g, x, i, w, 1, '#202026'); }
@@ -723,7 +847,7 @@
       for (let i = 4; i < w - 8; i += 14) { stripe(x + i, y - 26, 8, 20); stripe(x + i, y + h + 6, 8, 20); }
     }
     for (const d of MAP.decals) drawDecal(g, d, rnd);
-    for (const it of MAP.interiors) drawFloor(g, it, rnd);
+    for (const it of MAP.interiors) if (it.type !== 'base') drawFloor(g, it, rnd);
     for (const s of MAP.solids) if (!NO_SHADOW[s.kind] && s.it == null) R(g, s.x * A + 5, s.y * A + 6, s.w * A, s.h * A, 'rgba(0,0,0,0.5)');
     for (const s of MAP.solids) if (s.it != null && s.kind !== 'wall' && s.kind !== 'door') R(g, s.x * A + 2, s.y * A + 2, s.w * A, s.h * A, 'rgba(0,0,0,0.45)');
     for (const s of MAP.solids) drawSolid(g, s, rnd);
@@ -756,7 +880,7 @@
     const g = mini.getContext('2d');
     const m = (v) => Math.round(v * MM);
     R(g, 0, 0, mini.width, mini.height, '#0d0d12');
-    for (const z of MAP.zones) R(g, m(z.x), m(z.y), m(z.w), m(z.h), z.kind === 'park' ? '#16301a' : '#1d1d24');
+    for (const z of MAP.zones) R(g, m(z.x), m(z.y), m(z.w), m(z.h), z.kind === 'park' || z.kind === 'field' ? (z.kind === 'field' ? '#101c10' : '#16301a') : z.kind === 'helipad' ? '#c8b24a' : z.kind === 'yard' ? '#2a2b31' : '#1d1d24');
     for (const r of MAP.roads) R(g, m(r.x), m(r.y), Math.max(2, m(r.w)), Math.max(2, m(r.h)), '#3a3a44');
     for (const s of MAP.solids) if (s.kind === 'building') R(g, m(s.x), m(s.y), Math.max(1, m(s.w)), Math.max(1, m(s.h)), '#22222b');
     for (const it of MAP.interiors) R(g, m(it.x), m(it.y), Math.max(1, m(it.w)), Math.max(1, m(it.h)), it.type === 'pharmacy' ? '#1d3a26' : it.type === 'police' ? '#1f2638' : '#2a2a34');
@@ -880,6 +1004,21 @@
         for (let i = x + 3; i < x + w - 8; i += 3) R(g, i, y + 5, 1, h - 8, '#3e3412');
         R(g, x + w - 7, y + 4, 4, 4, '#1a1a1e');
         break;
+      case 'fence': { // chain link: posts + mesh, see-through
+        const horiz = w >= h;
+        R(g, x, y + (horiz ? Math.floor(h / 2) - 1 : 0), horiz ? w : 1, horiz ? 2 : h, '#0b0b0e');
+        for (let i = 0; i < (horiz ? w : h); i++) if ((i + (horiz ? y : x)) % 2 === 0) horiz ? R(g, x + i, y + Math.floor(h / 2) - 1, 1, 1, '#7a7e86') : R(g, x + Math.floor(w / 2), y + i, 1, 1, '#7a7e86');
+        for (let i = 0; i < (horiz ? w : h); i += 18) horiz ? R(g, x + i, y + 1, 2, h - 2, '#4a4c52') : R(g, x + 1, y + i, w - 2, 2, '#4a4c52');
+        break;
+      }
+      case 'container': {
+        R(g, x, y, w, h, '#0b0b0e'); R(g, x + 1, y + 1, w - 2, h - 2, s.color || '#3a4a5a');
+        const horiz = w >= h;
+        for (let i = 3; i < (horiz ? w : h) - 2; i += 3) horiz ? R(g, x + i, y + 1, 1, h - 2, shade(s.color || '#3a4a5a', 0.7)) : R(g, x + 1, y + i, w - 2, 1, shade(s.color || '#3a4a5a', 0.7));
+        R(g, x + 1, y + 1, w - 2, 1, shade(s.color || '#3a4a5a', 1.4));
+        noise(g, rnd, x + 1, y + 1, w - 2, h - 2, ['#5a3420', '#4a2a18'], 0.06);
+        break;
+      }
       case 'barrel':
         pcircle(g, x + w / 2, y + h / 2, Math.round(w / 2), '#0b0b0e');
         pcircle(g, x + w / 2, y + h / 2, Math.round(w / 2) - 1, '#6a3a1e');
@@ -888,7 +1027,7 @@
     }
   }
 
-  const NO_SHADOW = { border: 1, tree: 1, door: 1, xbarrel: 1, pump: 1, wall: 1 };
+  const NO_SHADOW = { border: 1, tree: 1, door: 1, xbarrel: 1, pump: 1, wall: 1, fence: 1, truck: 1, junk: 1, sandbag: 1, turret: 1 };
   // interior floors, by building type
   function drawFloor(g, it, rnd) {
     const x = Math.round(it.x * A), y = Math.round(it.y * A), w = Math.round(it.w * A), h = Math.round(it.h * A);
@@ -912,6 +1051,7 @@
   function buildRoofs() {
     const rnd = ZSim.mulberry32(MAP.seed ^ 99);
     for (const it of MAP.interiors) {
+      if (it.type === 'base') continue; // the yard has no roof
       const w = Math.round(it.w * A), h = Math.round(it.h * A);
       const cv2 = document.createElement('canvas'); cv2.width = w; cv2.height = h;
       const g = cv2.getContext('2d');
@@ -1052,7 +1192,7 @@
       applySnapshot(s, this.myId);
       const sp = s.p.find((p) => p.id === this.myId);
       if (!sp) return;
-      if (!this.me || sp.d || sp.dn) { this.me = { x: sp.x, y: sp.y, px: sp.x, py: sp.y, spd: sp.sp }; this.pending = []; return; }
+      if (!this.me || sp.d || sp.dn || sp.vs >= 0 || this.wasSeated) { this.me = { x: sp.x, y: sp.y, px: sp.x, py: sp.y, spd: sp.sp }; this.pending = []; this.wasSeated = sp.vs >= 0; return; }
       this.me.spd = sp.sp;
       // reconcile: server position at last acked input + replay of unacked inputs
       this.pending = this.pending.filter((i) => i.seq > sp.ack);
@@ -1068,16 +1208,19 @@
       net.send(Object.assign({ t: 'in' }, inp, { fire: inp.fire ? 1 : 0, reload: inp.reload ? 1 : 0, use: inp.use ? 1 : 0 }));
       const sp = snap && snap.p.find((p) => p.id === this.myId);
       this.me.px = this.me.x; this.me.py = this.me.y;
-      if (sp && (sp.d || sp.dn)) return;
-      this.pending.push({ seq: inp.seq, mx: inp.mx, my: inp.my });
-      if (this.pending.length > 90) this.pending.shift();
-      ZSim.movePlayer(this.me, inp.mx, inp.my, C.TICK);
+      if (sp && (sp.d || sp.dn || sp.vs === 0)) return; // the driver doesn't shoot
+      if (!(sp && sp.vs >= 0)) { // in a seat the truck moves you – nothing to predict
+        this.pending.push({ seq: inp.seq, mx: inp.mx, my: inp.my });
+        if (this.pending.length > 90) this.pending.shift();
+        ZSim.movePlayer(this.me, inp.mx, inp.my, C.TICK);
+      }
       // instant feedback for own shots (server stays authoritative for hits)
       this.fireCd -= C.TICK;
       if (inp.fire && this.fireCd <= 0 && sp && sp.am > 0 && !sp.rl) {
         this.fireCd = sp.fc || C.FIRE_CD;
         const a = Math.hypot(inp.ax, inp.ay) > 0.15 ? Math.atan2(inp.ay, inp.ax) : (ents.p.get(this.myId) || {}).a || 0;
-        muzzle(this.me.x + Math.cos(a) * 22, this.me.y + Math.sin(a) * 22, a);
+        const mpos = sp.vs >= 0 && truckE ? ZSim.seatPos(truckE, sp.vs) : this.me;
+        muzzle(mpos.x + Math.cos(a) * 22, mpos.y + Math.sin(a) * 22, a);
         const pe = ents.p.get(this.myId); if (pe) pe.recoilT = 0.07;
         Sfx.shot(0.8);
       }
@@ -1113,8 +1256,12 @@
   function hideResults() { $('#results').classList.add('hidden'); clearInterval(resultsTimer); }
   function showResults(ev, myId) {
     const extra = Math.max(0, ev.time - C.ROUND);
-    $('#res-time').textContent = `Überlebt ${fmtTime(ev.time)}`;
-    $('#res-sub').textContent = extra ? `davon ${fmtTime(extra)} gegen die Horde` : 'Die Horde hat euch sofort erwischt.';
+    $('#res-title').textContent = ev.win ? 'Gerettet!' : 'Überrannt';
+    $('#res-title').classList.toggle('win', !!ev.win);
+    $('#res-time').textContent = ev.win ? `Entkommen nach ${fmtTime(ev.time)}` : `Überlebt ${fmtTime(ev.time)}`;
+    $('#res-sub').textContent = ev.win ? 'Der Heli bringt euch raus. Ihr habt es geschafft.'
+      : ev.st === 1 ? 'Auf der Landstraße erwischt.' : ev.st === 2 ? 'Am Landeplatz überrannt – so knapp.'
+      : extra ? `davon ${fmtTime(extra)} gegen die Horde` : 'Die Horde hat euch sofort erwischt.';
     const stats = ev.stats.slice().sort((a, b) => b.k - a.k);
     $('#res-list').innerHTML = stats.map((p) => `<li><span class="swatch" style="color:${C.COLORS[p.c]}"></span>${esc(p.n)}${p.id === myId ? ' <span class="crown" style="color:var(--mute)">(du)</span>' : ''}<span class="state ready">☠ ${p.k}</span><span class="state combo">x${p.b || 0}</span><span class="state">✝ ${p.d}</span></li>`).join('');
     // personal records (per device): beat one and the screen celebrates it
@@ -1139,7 +1286,7 @@
       clearInterval(resultsTimer); tick(); resultsTimer = setInterval(tick, 1000);
     }
     $('#pause').classList.add('hidden'); cardsEl.classList.add('hidden');
-    setTimeout(() => { $('#results').classList.remove('hidden'); if (newRec) setTimeout(() => Sfx.record(), 350); }, 1200); // let the last bite land
+    setTimeout(() => { $('#results').classList.remove('hidden'); if (newRec || ev.win) setTimeout(() => Sfx.record(), 350); }, ev.win ? 2000 : 1200); // let the last bite land
     vibrate([200, 100, 400]);
   }
   $('#btn-again').addEventListener('click', () => {
@@ -1168,6 +1315,8 @@
 
   // ============================================================ options menu
   // feature switches: stored per device; in a room the host's choice counts for everybody
+  if (localStorage.getItem('zi-flags') != null && localStorage.getItem('zi-flags-v') !== '2') localStorage.setItem('zi-flags', String((+localStorage.getItem('zi-flags') >>> 0) | ZSim.FLAGS.ESCAPE));
+  localStorage.setItem('zi-flags-v', '2');
   const myFlags = () => { const v = localStorage.getItem('zi-flags'); return v == null ? ZSim.ALL_FLAGS : (+v >>> 0) & ZSim.ALL_FLAGS; };
   const gfx = { shadows: localStorage.getItem('zi-shadows') !== '0' };
   const GFX = [{ key: 'shadows', label: 'Gebäudeschatten', desc: 'Wände werfen Schatten in den Taschenlampen-Kegel (kostet Leistung)' }];
@@ -1510,6 +1659,7 @@
   function render(dt, alpha) {
     ZSprites.tick(2.5); // sprite build budget for this frame (ms)
     if (hitStop > 0) { hitStop -= dt; dt *= 0.12; } // big moments: the world holds its breath for a few frames
+    Sfx.motor(truckE && truckE.ready && !truckE.stall && session ? 0.05 + 0.07 * Math.min(1, Math.abs(truckE.v) / 400) * Math.max(0.3, vol(truckE.x, truckE.y)) : 0, truckE ? Math.abs(truckE.v) : 0);
     gameTime += dt;
     const t = gameTime;
     const live = !!(session && session.me);
@@ -1524,8 +1674,14 @@
         e.x = lerp(e.x, e.tx, k); e.y = lerp(e.y, e.ty, k); e.a += ZSim.angDiff(e.ta, e.a) * k;
       }
       for (const z of ents.z.values()) { z.x = lerp(z.x, z.tx, k); z.y = lerp(z.y, z.ty, k); z.a += ZSim.angDiff(z.ta, z.a) * k; z.hitT -= dt; z.atkT -= dt; }
+      if (truckE) {
+        truckE.x = lerp(truckE.x, truckE.tx, k); truckE.y = lerp(truckE.y, truckE.ty, k); truckE.a += ZSim.angDiff(truckE.ta, truckE.a) * k;
+        for (const e of ents.p.values()) if (e.data && e.data.vs >= 0) { const sp = ZSim.seatPos(truckE, e.data.vs); e.x = sp.x; e.y = sp.y; if (e.data.vs === 0) e.a = truckE.a; }
+        if (meData && meData.vs >= 0) { const sp = ZSim.seatPos(truckE, meData.vs); mp.x = sp.x; mp.y = sp.y; }
+      }
       for (const e of ents.p.values()) { e.recoilT = (e.recoilT || 0) - dt; e.hurtT = (e.hurtT || 0) - dt; e.spawnT = (e.spawnT || 0) - dt; }
       let focus = ents.p.get(myId), fx = mp.x, fy = mp.y;
+      if (truckE && meData && meData.vs >= 0) { fx += Math.cos(truckE.a) * truckE.v * 0.45; fy += Math.sin(truckE.a) * truckE.v * 0.45; }
       if (meData && meData.d) { // waiting or out of lives: watch a teammate
         const mate = [...ents.p.values()].find((e) => e.data && !e.data.d && !e.data.dn);
         if (mate) { focus = mate; fx = mate.x; fy = mate.y; }
@@ -1645,8 +1801,10 @@
           if (e.data.inv && Math.floor(t * 10) % 2) continue;
           const fr = walkFrame(e, e.x, e.y, ZSprites.cycleOf(kind, e.k), t);
           const reload = e.data.rl ? 1 + (Math.floor(t * 3) % 2) : 0;
+          if (e.data.vs === 0) continue; // the driver sits under the cab roof
           spr = ZSprites.survivor(e.a, fr, C.COLORS[e.data.c] || '#ffffff', e.hurtT > 0 ? 'hurt' : '', { recoil: e.recoilT > 0, reload });
           ZSprites.draw(B, spr, ap(e.x) - SZ, ap(e.y) - SZ);
+          if (e.data.ca >= 0) drawPartIcon(B, e.data.ca, ap(e.x), ap(e.y) - 15 - (Math.floor(t * 4) % 2));
         }
       }
     }
@@ -1682,6 +1840,9 @@
       glow(B, ap(l.x), ap(l.y), r, l.kind === 'fire' ? 0.2 * f : 0.09 * f, l.kind === 'fire' ? '255,110,30' : l.green ? '120,255,170' : '255,190,110');
     }
     for (const [, kx, ky] of pickups) glow(B, ap(kx), ap(ky), 26, 0.35 + 0.15 * Math.sin(t * 4), '255,80,110');
+    for (const [, k, ix, iy] of items) glow(B, ap(ix), ap(iy), 30, 0.4 + 0.2 * Math.sin(t * 5), k === 0 ? '255,210,90' : k === 1 ? '200,210,230' : '255,90,60');
+    if (truckE && truckE.ready && !truckE.stall) { const c = Math.cos(truckE.a), sn = Math.sin(truckE.a); for (const v of [-17, 17]) glow(B, ap(truckE.x + c * 96 - sn * v), ap(truckE.y + sn * 96 + c * v), 10, 0.7, '255,240,200'); }
+    if (truckE && truckE.ready && !truckE.parked) { const c = Math.cos(truckE.a), sn = Math.sin(truckE.a); for (const v of [-24, 24]) glow(B, ap(truckE.x - c * 96 - sn * v), ap(truckE.y - sn * 96 + c * v), 6, truckE.v < 0 ? 0.9 : 0.5, '255,40,30'); }
     for (const pf of pumpFires()) { const r = 120; glow(B, ap(pf.x), ap(pf.y), r, 0.22, '255,110,30'); }
     // alarm: hazard lights blink on the car
     for (const c of MAP.cars) if (c.alarmT > 0 && Math.floor(t * 4) % 2) {
@@ -1756,6 +1917,7 @@
     drawNames(myId);
     drawOffscreenMates(myId);
     drawJuice(dt, mp, meData);
+    drawObjectiveArrow(meData, t);
     drawHud(meData, t);
     if (usingTouch) drawSticks();
   }
@@ -1769,6 +1931,75 @@
     }
   }
   // things that change during the round: explosive barrels, pumps, generators
+  // ---- the pickup: rusty orange, open bed; what's missing shows (open hood, a wheel on a jack, no cap)
+  const truckSprites = new Map();
+  function truckSprite(parts, ready, stall, dmg) {
+    const key = `${parts}|${ready}|${stall}|${dmg}`;
+    let c = truckSprites.get(key);
+    if (c) return c;
+    const L = Math.round(ZSim.ESC.L * A), T = Math.round(ZSim.ESC.W * A), P = 3;
+    c = document.createElement('canvas'); c.width = L + 2 * P; c.height = T + 2 * P;
+    const g = c.getContext('2d'); g.translate(P, P);
+    const rnd = ZSim.mulberry32(5), body = '#8a4a22', dark = '#5e3016', light = '#b0642e';
+    const has = (k) => parts[k] === '1';
+    // wheels (front-left one missing until the tyre is in)
+    for (const [wx, wy] of [[12, -2], [12, T - 4], [L - 26, -2], [L - 26, T - 4]]) {
+      if (!has(1) && wx > L / 2 && wy < 0) { R(g, wx + 2, wy + 1, 8, 4, '#5a5c62'); continue; }
+      R(g, wx, wy, 13, 6, '#0b0b0e'); R(g, wx + 1, wy + 1, 11, 4, '#222226');
+    }
+    R(g, 1, 0, L - 2, T, '#0b0b0e'); R(g, 0, 1, L, T - 2, '#0b0b0e');
+    R(g, 1, 1, L - 2, T - 2, body);
+    R(g, 1, 1, L - 2, 1, light); R(g, 1, T - 3, L - 2, 2, dark);
+    // bed
+    R(g, 4, 4, Math.round(L * 0.5), T - 8, '#2a1e16');
+    for (let i = 8; i < Math.round(L * 0.5); i += 5) R(g, 4 + i, 5, 1, T - 10, '#3a2a1e');
+    R(g, 1, 3, 3, T - 6, dark); // tailgate
+    // cab
+    const cx0 = Math.round(L * 0.53), cx1 = Math.round(L * 0.78);
+    R(g, cx0, 3, cx1 - cx0, T - 6, '#0b0b0e'); R(g, cx0 + 1, 4, cx1 - cx0 - 2, T - 8, light);
+    R(g, cx0 + 1, 4, 2, T - 8, '#16202b'); // rear window
+    R(g, cx1 - 5, 4, 4, T - 8, '#16202b'); for (let i = 0; i < T - 10; i += 2) R(g, cx1 - 4 + (i >> 3), 5 + i, 1, 1, '#3a5068');
+    R(g, cx0 + 6, 4, 1, T - 8, shade(body, 1.6));
+    // hood: open (engine visible) until the battery is in
+    if (!has(0)) { R(g, cx1 + 1, 2, L - cx1 - 3, T - 4, '#1a1a1e'); R(g, cx1 + 3, 6, 8, T - 12, '#3a3d44'); R(g, cx1 + 13, 9, 4, 5, '#55575e'); R(g, cx1 - 3, 0, 5, T, shade(body, 1.3)); }
+    else { R(g, Math.round(L * 0.88), 4, 1, T - 8, dark); R(g, cx1 + 2, Math.round(T / 2), L - cx1 - 4, 1, dark); }
+    // fuel cap: open + red until the canister is in
+    R(g, Math.round(L * 0.25), T - 3, 4, 2, has(2) ? dark : '#ff3b3b');
+    // lights
+    R(g, L - 2, 4, 2, 5, ready ? '#fff4c8' : '#3a3a3a'); R(g, L - 2, T - 9, 2, 5, ready ? '#fff4c8' : '#3a3a3a');
+    R(g, 0, 4, 1, 4, '#8a1a1a'); R(g, 0, T - 8, 1, 4, '#8a1a1a');
+    // wear and damage
+    noise(g, rnd, 1, 1, L - 2, T - 2, ['#5a3420', '#4a2a18', '#a8582a'], 0.06 + dmg * 0.08);
+    if (dmg) for (let i = 0; i < dmg * 6; i++) R(g, 2 + rnd() * (L - 6), 2 + rnd() * (T - 6), 2 + rnd() * 3, 1 + rnd() * 2, '#2a1a10');
+    truckSprites.set(key, c);
+    return c;
+  }
+  function drawTruck(B, t) {
+    if (!truckE) return;
+    const dmg = truckE.hp < 30 ? 2 : truckE.hp < 65 ? 1 : 0;
+    const spr = truckSprite(truckE.parts, truckE.ready ? 1 : 0, truckE.stall ? 1 : 0, dmg);
+    const x = ap(truckE.x), y = ap(truckE.y), jit = truckE.ready && !truckE.stall && !truckE.parked ? (Math.floor(t * 30) % 2) * 0.5 : 0;
+    B.save(); B.translate(x + 3, y + 4); B.rotate(truckE.a); B.fillStyle = 'rgba(0,0,0,0.45)'; B.fillRect(-spr.width / 2, -spr.height / 2, spr.width, spr.height); B.restore();
+    B.save(); B.translate(x, y + jit); B.rotate(truckE.a); B.drawImage(spr, Math.round(-spr.width / 2), Math.round(-spr.height / 2)); B.restore();
+    // exhaust when it runs, black smoke when it's hurt or dead
+    const c = Math.cos(truckE.a), sn = Math.sin(truckE.a);
+    if (truckE.ready && !truckE.parked && Math.random() < 0.35) smoke.push({ x: truckE.x - c * 98, y: truckE.y - sn * 98, vx: -c * 20 + (Math.random() - 0.5) * 10, vy: -sn * 20 - 10, life: 0.8, max: 0.8, r: 1 });
+    if ((truckE.stall || truckE.hp < 30) && truckE.ready && Math.random() < 0.5) smoke.push({ x: truckE.x + c * 70, y: truckE.y + sn * 70, vx: (Math.random() - 0.5) * 20, vy: -30, life: 2, max: 2, r: 2.5 });
+  }
+  const PART_COL = ['#e8c35a', '#cfd2d8', '#ff5a3a'];
+  function drawPartIcon(g, k, x, y) {
+    x = Math.round(x); y = Math.round(y);
+    if (k === 0) { // battery
+      R(g, x - 5, y - 3, 11, 8, '#0b0b0e'); R(g, x - 4, y - 2, 9, 6, '#2a2c32'); R(g, x - 4, y - 2, 9, 1, '#55575e');
+      R(g, x - 3, y - 5, 2, 2, '#c83a2a'); R(g, x + 2, y - 5, 2, 2, '#9a9ca2'); R(g, x - 2, y, 5, 2, '#e8c35a');
+    } else if (k === 1) { // tyre
+      pcircle(g, x, y, 6, '#0b0b0e'); pcircle(g, x, y, 5, '#2a2a2e'); pcircle(g, x, y, 2, '#8a8c92'); R(g, x - 4, y - 4, 2, 1, '#45454c');
+    } else { // jerrycan
+      R(g, x - 4, y - 4, 9, 10, '#0b0b0e'); R(g, x - 3, y - 3, 7, 8, '#c8321e'); R(g, x - 3, y - 3, 7, 1, '#ff6a4a');
+      R(g, x + 2, y - 6, 2, 3, '#55575e'); R(g, x - 2, y - 1, 5, 1, '#8a1a10'); R(g, x - 2, y + 2, 5, 1, '#8a1a10');
+    }
+  }
+
   function drawProps(B, t, ft) {
     const vx0 = oxi / A - 60, vy0 = oyi / A - 60, vx1 = (oxi + BW) / A + 60, vy1 = (oyi + BH) / A + 60;
     const inView = (s) => s.x < vx1 && s.x + s.w > vx0 && s.y < vy1 && s.y + s.h > vy0;
@@ -1788,6 +2019,50 @@
         R(B, x + 2, y + h / 2 - 1, w - 4, 2, '#e8c35a');
         pcircle(B, x + w / 2 - 1, y + h / 2 - 2, 2, '#c8463a');
       }
+    }
+    for (const j of MAP.junk) {
+      if (j.gone || !inView(j)) continue;
+      const x = ap(j.x), y = ap(j.y), w = Math.round(j.w * A), h = Math.round(j.h * A), r2 = ZSim.mulberry32(j.id * 7 + 3);
+      R(B, x + 2, y + 3, w, h, 'rgba(0,0,0,0.5)');
+      R(B, x, y, w, h, '#0b0b0e'); R(B, x + 1, y + 1, w - 2, h - 2, '#3a2e24');
+      for (let i = 0; i < 9; i++) { const k = r2(); R(B, x + 1 + r2() * (w - 6), y + 1 + r2() * (h - 6), 3 + r2() * 6, 2 + r2() * 3, k < 0.3 ? '#6b4a2e' : k < 0.55 ? '#55575e' : k < 0.75 ? '#1a1a1e' : '#8a6a44'); }
+      for (let i = 0; i < 2; i++) pcircle(B, x + 3 + r2() * (w - 6), y + 3 + r2() * (h - 6), 2, '#151518');
+    }
+    for (const b of MAP.builds) {
+      if (Math.abs(b.x - cam.x) > 1400 || Math.abs(b.y - cam.y) > 1000) continue;
+      const x = ap(b.x), y = ap(b.y);
+      if (!b.built) { // ghost of what can go here, blinking
+        if (Math.floor(t * 2) % 2) continue;
+        const s2 = b.s, bw = s2 ? Math.round(s2.w * A) : 10, bh = s2 ? Math.round(s2.h * A) : 10;
+        B.fillStyle = 'rgba(155,227,58,0.55)';
+        for (let i = 0; i < bw; i += 3) { B.fillRect(x - bw / 2 + i, y - bh / 2, 1, 1); B.fillRect(x - bw / 2 + i, y + bh / 2 - 1, 1, 1); }
+        for (let i = 0; i < bh; i += 3) { B.fillRect(x - bw / 2, y - bh / 2 + i, 1, 1); B.fillRect(x + bw / 2 - 1, y - bh / 2 + i, 1, 1); }
+        R(B, x - 1, y - 3, 2, 6, '#9be33a'); R(B, x - 3, y - 1, 6, 2, '#9be33a');
+        continue;
+      }
+      if (b.kind === 'sand') {
+        const s2 = b.s, sx = ap(s2.x), sy = ap(s2.y), sw = Math.round(s2.w * A), sh = Math.round(s2.h * A), horiz = sw >= sh;
+        R(B, sx + 2, sy + 2, sw, sh, 'rgba(0,0,0,0.5)');
+        for (let i = 0; i < (horiz ? sw : sh); i += 5) for (let k = 0; k < 2; k++) {
+          const ex = horiz ? sx + i + (k ? 2 : 0) : sx + k * Math.round(sw / 2), ey = horiz ? sy + k * Math.round(sh / 2) : sy + i + (k ? 2 : 0);
+          R(B, ex, ey, horiz ? 5 : Math.ceil(sw / 2), horiz ? Math.ceil(sh / 2) : 5, '#0b0b0e'); R(B, ex + 1, ey + 1, horiz ? 3 : Math.ceil(sw / 2) - 2, horiz ? Math.ceil(sh / 2) - 2 : 3, k ? '#8a7a52' : '#a8956a');
+        }
+      } else if (b.kind === 'mg') {
+        pcircle(B, x + 2, y + 3, 9, 'rgba(0,0,0,0.5)'); pcircle(B, x, y, 9, '#0b0b0e'); pcircle(B, x, y, 8, '#4a5a3a'); pcircle(B, x, y, 4, '#2a3324');
+        let ta = b.ta || 0, bd = 560;
+        for (const z of ents.z.values()) { const dd = Math.hypot(z.x - b.x, z.y - b.y); if (dd < bd) { bd = dd; ta = Math.atan2(z.y - b.y, z.x - b.x); } }
+        b.ta = (b.ta || 0) + ZSim.angDiff(ta, b.ta || 0) * 0.3;
+        const c = Math.cos(b.ta), sn = Math.sin(b.ta);
+        for (let i = 0; i < 13; i++) { B.fillStyle = i > 10 ? '#1a1a1e' : '#3a3d44'; B.fillRect(Math.round(x + c * i), Math.round(y + sn * i), 2, 2); }
+      } else if (b.kind === 'light') {
+        R(B, x - 4, y - 4, 9, 9, '#0b0b0e'); R(B, x - 3, y - 3, 7, 7, '#55575e'); R(B, x - 2, y - 2, 5, 5, '#fff4c8');
+      }
+    }
+    drawTruck(B, t);
+    for (const [, k, ix, iy] of items) {
+      const bob = Math.round(Math.abs(Math.sin(t * 3 + ix)) * 3);
+      B.fillStyle = 'rgba(0,0,0,0.4)'; B.fillRect(ap(ix) - 5, ap(iy) + 5, 11, 2);
+      drawPartIcon(B, k, ap(ix), ap(iy) - bob);
     }
     for (const g of MAP.gens) {
       if (!inView(g)) continue;
@@ -1846,6 +2121,7 @@
   function drawHeli(B, t) {
     if (!heli) return;
     const x = ap(heli[0]), y = ap(heli[1]);
+    if (heli[4]) { B.save(); B.translate(x, y); B.scale(2.2, 2.2); B.translate(-x, -y); }
     R(B, x - 10, y - 5, 20, 10, '#0b0b0e'); R(B, x - 9, y - 4, 18, 8, '#2a3038'); R(B, x + 4, y - 3, 4, 6, '#3a5068');
     R(B, x - 24, y - 1, 14, 2, '#1a1e24'); R(B, x - 25, y - 4, 2, 8, '#1a1e24');
     const ra = t * 22;
@@ -1855,6 +2131,7 @@
     }
     B.fillStyle = Math.floor(t * 2) % 2 ? '#ff3a22' : '#401010'; B.fillRect(x - 25, y - 1, 2, 2);
     if (Math.floor(t * 1.5) % 2) { B.fillStyle = '#5dff9b'; B.fillRect(x + 9, y - 1, 1, 1); }
+    if (heli[4]) B.restore();
     // rotor thump
     heliRotor = (heliRotor || 0) - 1 / 60;
     if (heliRotor <= 0) { heliRotor = 0.11; Sfx.rotor(vol(heli[0], heli[1]) * 0.9 + 0.05); }
@@ -1905,7 +2182,7 @@
   function drawWorldOverlays(t, myId, meData, mp, dt0) {
     const B = bctx;
     // glowing eyes of hunting zombies
-    const hidden = (x, y) => { const it = MAP.interiors.length ? ZSim.interiorAt(x, y) : null; return it && it !== viewIt && (roofA.get(it.id) || 0) > 0.5; };
+    const hidden = (x, y) => { const it = MAP.interiors.length ? ZSim.interiorAt(x, y) : null; return it && it.roof && it !== viewIt && (roofA.get(it.id) || 0) > 0.5; };
     for (const z of ents.z.values()) {
       if (hidden(z.x, z.y)) continue;
       const c = Math.cos(z.a), s = Math.sin(z.a), sc = ZSprites.scaleOf(z.k);
@@ -1960,7 +2237,7 @@
     }
     // own laser sight while aiming: dotted pixels
     const meE = ents.p.get(myId);
-    if (meE && meData && !meData.d && (sticks.R.id !== null || (!usingTouch && mouse.used))) {
+    if (meE && meData && !meData.d && meData.vs !== 0 && (sticks.R.id !== null || (!usingTouch && mouse.used))) {
       const c = Math.cos(meE.a), s = Math.sin(meE.a);
       for (let i = 13; i < 150; i += 3) {
         B.fillStyle = `rgba(255,50,40,${0.7 * (1 - i / 150)})`;
@@ -2033,6 +2310,21 @@
     for (const b of booms) pool(b.x, b.y, 420 * (1 - b.t), 0.95);
     for (const sp of spits) pool(sp[0], sp[1], 50, 0.6);
     if (!session) return;
+    if (truckE) {
+      pool(truckE.x, truckE.y, 140, 0.7);
+      if (truckE.ready && !truckE.stall) { // headlights: two long cones
+        const FL = flCtx, c = Math.cos(truckE.a), sn = Math.sin(truckE.a);
+        FL.globalCompositeOperation = 'source-over';
+        FL.clearRect(0, 0, flash.width, flash.height);
+        for (const v of [-18, 18]) {
+          const [lx, ly] = toL(truckE.x + c * 96 - sn * v, truckE.y + sn * 96 + c * v), RR = 760 * fogK * A;
+          FL.fillStyle = banded(FL, lx, ly, RR, 0.8, '0,0,0');
+          FL.beginPath(); FL.moveTo(lx, ly); FL.arc(lx, ly, RR, truckE.a - 0.3, truckE.a + 0.3); FL.closePath(); FL.fill();
+        }
+        if (gfx.shadows) castShadows(FL, truckE.x + c * 96, truckE.y + sn * 96, 760 * fogK);
+        L.drawImage(flash, 0, 0);
+      }
+    }
     for (const [, e] of ents.p) {
       if (!e.data || e.data.d) continue;
       pool(e.x, e.y, 110, 0.8);
@@ -2163,6 +2455,104 @@
     xpFlash = Math.max(0, xpFlash - dt * 3);
   }
 
+  // what E does around the truck (mirrors Game.useTruck)
+  function truckPrompt(me) {
+    if (!truckE || !snap) return null;
+    const key = usingTouch ? 'E' : '[E]', st = snap.g.st || 0;
+    if (me.vs >= 0) {
+      if (truckE.stall) return ['E halten: Truck reparieren', '#ff6a3a'];
+      const drv = snap.p.find((p) => p.vs === 0);
+      if (me.vs !== 0 && (!drv || drv.dn || drv.d)) return [`${key} ans Steuer!`, '#ffb547'];
+      if (me.vs === 0) return Math.abs(truckE.v) < 20 ? [usingTouch ? 'LINKS lenken · E aussteigen' : 'WASD lenken · E aussteigen', '#e8e6df'] : null;
+      return Math.abs(truckE.v) < 20 ? [`${key} abspringen`, '#8b8f98'] : null;
+    }
+    if (st === 2 || ZSim.truckDist(truckE, session.me.x, session.me.y) > ZSim.ESC.BOARD_R) return null;
+    if (truckE.stall) return ['E halten: Truck reparieren', '#ff6a3a'];
+    if (!truckE.ready) return me.ca >= 0 ? [`E halten: ${PART_NAMES[me.ca]} einbauen`, '#9be33a'] : ['Es fehlen noch Teile – such sie in der Stadt', '#ffb547'];
+    const free = 6 - snap.p.filter((p) => p.vs >= 0).length;
+    if (!free) return ['Truck ist voll', '#8b8f98'];
+    return [snap.p.some((p) => p.vs === 0) ? `${key} aufspringen` : `${key} einsteigen – du fährst`, '#9be33a'];
+  }
+  // escape mode: what to do next, top centre
+  const PART_NAMES = ZSim.ESC.PARTS.map((q) => q.name);
+  function drawObjective(me, t, cy, small) {
+    const g = snap.g, st = g.st || 0, big = Math.round(8 * U), blink = Math.floor(t * 3) % 2;
+    const bar = (frac, col, w0) => {
+      const bw = w0 || 90 * U, bx = W / 2 - bw / 2;
+      ctx.fillStyle = '#0a0a0e'; ctx.fillRect(bx, cy, bw, 4 * U);
+      ctx.fillStyle = col; ctx.fillRect(bx + U, cy + U, Math.round((bw - 2 * U) * clamp(frac, 0, 1)), 2 * U);
+      cy += 6 * U;
+    };
+    if (st === 0) {
+      if (!truckE.ready) {
+        txt('TRUCK REPARIEREN', W / 2, cy, small, '#ffb547', 'center'); cy += small;
+        const carried = new Set(snap.p.filter((p) => p.ca >= 0).map((p) => p.ca));
+        for (let k = 0; k < 3; k++) {
+          const x = W / 2 + (k - 1) * 26 * U, done = truckE.parts[k] === '1';
+          ctx.save(); ctx.translate(x, cy + 6 * U); ctx.scale(U, U);
+          ctx.globalAlpha = done ? 1 : carried.has(k) ? (blink ? 1 : 0.5) : 0.35;
+          drawPartIcon(ctx, k, 0, 0); ctx.restore(); ctx.globalAlpha = 1;
+          if (done) bitmap(['....#', '...##', '#.##.', '###..', '.#...'], x + 5 * U, cy + 6 * U, { '#': '#9be33a' });
+        }
+        cy += 16 * U;
+      } else {
+        if (blink || truckE.parked) pixText(truckE.parked ? 'TRUCK LÄUFT – EINSTEIGEN!' : 'RAUS AUS DER STADT →', W / 2, cy, big, '#9be33a', 'center');
+        cy += 11 * U;
+      }
+    } else if (st === 1) {
+      pixText('LANDSTRASSE', W / 2, cy, big, '#e8e6df', 'center'); cy += 11 * U;
+      bar(g.pr || 0, '#9be33a');
+      txt(`Landeplatz ${Math.round((g.pr || 0) * 100)} %`, W / 2, cy, small, '#8b8f98', 'center'); cy += small;
+    } else {
+      const lines = [['BASE AUSBAUEN', `Heli in ${fmtTime((g.tl || 0) + ZSim.ESC.FINAL + ZSim.ESC.LAND_T)} · Bauplätze mit E halten`, '#9be33a'],
+        ['LETZTE WELLE', `Heli in ${fmtTime((g.tl || 0) + ZSim.ESC.LAND_T)}`, '#ff3b3b'], ['HELI IM ANFLUG', 'Haltet durch!', '#ffd27a'], ['ALLE AUFS HELIPAD!', 'Jeder, der noch steht, muss drauf', '#5dff9b']][g.ph || 0];
+      if (g.ph !== 3 || blink) pixText(lines[0], W / 2, cy, big, lines[2], 'center');
+      cy += 11 * U;
+      txt(lines[1], W / 2, cy, small, '#e8e6df', 'center'); cy += small;
+    }
+    if (truckE && !truckE.parked && st < 2) { // truck health
+      txt('TRUCK', W / 2 - 52 * U, cy - U, small, truckE.stall ? '#ff3b3b' : '#8b8f98', 'right');
+      bar(truckE.hp / 100, truckE.stall ? (blink ? '#ff3b3b' : '#5a1010') : truckE.hp < 30 ? '#ff6a3a' : '#e8c35a');
+      if (truckE.stall) { txt(`LIEGT LIEGEN – E halten: reparieren ${truckE.rep} %`, W / 2, cy, small, '#ff6a3a', 'center'); cy += small; }
+    }
+    return cy;
+  }
+  // where to go next (arrow at the screen edge, or a bouncing marker over the target)
+  function objectiveTarget(me) {
+    if (!me || me.d || !truckE || !snap) return null;
+    const st = snap.g.st || 0;
+    if (st === 0) {
+      if (me.ca >= 0) return { x: truckE.x, y: truckE.y, c: '#ffb547', l: 'TRUCK' };
+      if (!truckE.ready) {
+        let best = null, bd = 1e9;
+        for (const [, k, ix, iy] of items) { if (truckE.parts[k] === '1') continue; const d = Math.hypot(ix - session.me.x, iy - session.me.y); if (d < bd) { bd = d; best = { x: ix, y: iy, c: PART_COL[k], l: PART_NAMES[k].toUpperCase() }; } }
+        return best;
+      }
+      if (me.vs < 0) return { x: truckE.x, y: truckE.y, c: '#9be33a', l: 'EINSTEIGEN' };
+      const ex = MAP.exit; return ex ? { x: ex.x + ex.w / 2, y: ex.y + ex.h / 2, c: '#9be33a', l: 'AUSFAHRT' } : null;
+    }
+    if (st === 1 && me.vs < 0) return { x: truckE.x, y: truckE.y, c: '#ffb547', l: 'TRUCK' };
+    if (st === 2 && snap.g.ph === 3 && MAP.pad) return { x: MAP.pad.x, y: MAP.pad.y, c: '#5dff9b', l: 'HELIPAD' };
+    return null;
+  }
+  function drawObjectiveArrow(me, t) {
+    const o = objectiveTarget(me);
+    if (!o) return;
+    const s2 = worldToScreen(o.x, o.y), m = 26 * U;
+    if (s2.x > m && s2.x < W - m && s2.y > m && s2.y < H - m) {
+      const y = s2.y - 34 * U - Math.abs(Math.sin(t * 4)) * 5 * U;
+      bitmap(['#####', '.###.', '..#..'], s2.x - 2.5 * U, y, { '#': o.c });
+      return;
+    }
+    const a = Math.atan2(s2.y - H / 2, s2.x - W / 2);
+    const x = clamp(s2.x, m, W - m), y = clamp(s2.y, m + 40, H - m - 40);
+    ctx.save(); ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(a);
+    bitmap(['##...', '####.', '#####', '####.', '##...'], -2.5 * U, -2.5 * U, { '#': o.c }, Math.round(U * 1.4));
+    ctx.restore();
+    const d = Math.round(Math.hypot(o.x - session.me.x, o.y - session.me.y) / 10);
+    txt(`${o.l} ${d} m`, clamp(x - Math.cos(a) * 30 * U, 50, W - 50), clamp(y - Math.sin(a) * 18 * U, 40, H - 40), Math.max(14, Math.round(8 * U)), o.c, 'center');
+  }
+
   function drawHud(me, t) {
     const safeT = safeInsets().t;
     const x0 = snapU(12), top = snapU(10 + safeT);
@@ -2204,7 +2594,10 @@
     // round timer: countdown to the horde, then survival time
     const small = Math.max(16, Math.round(9 * U));
     let cy = top;
-    if (snap && snap.g) {
+    const st = snap && snap.g ? snap.g.st || 0 : 0;
+    if (snap && snap.g && st > 0) {
+      cy = drawObjective(me, t, cy, small);
+    } else if (snap && snap.g) {
       if (!snap.g.h) {
         const left = Math.max(0, Math.ceil(C.ROUND - snap.t));
         const urgent = left <= 30;
@@ -2217,6 +2610,7 @@
         txt(`überlebt ${fmtTime(snap.t)}`, W / 2, cy, small, '#e8e6df', 'center');
       }
       cy += small + 2;
+      if (truckE) cy = drawObjective(me, t, cy, small);
       let hunting = 0;
       for (const z of snap.z) if (z[4] === 1) hunting++;
       if (hunting && Math.floor(t * 3) % 3) pixText(`${hunting} ${hunting === 1 ? 'JAGT' : 'JAGEN'} DICH`, W / 2, cy, Math.round(6 * U), '#ff3b3b', 'center');
@@ -2234,18 +2628,27 @@
       ctx.fillStyle = C.COLORS[p.c]; ctx.fillRect(px - 2, py - 2, 4, 4);
     }
     for (const g of MAP.gens) { ctx.fillStyle = g.on ? '#e8c35a' : '#55555c'; ctx.fillRect(mx + (g.x + 22) * MM * mk - 2, my + (g.y + 16) * MM * mk - 2, 4, 4); }
+    for (const [, k, ix, iy] of items) if (Math.floor(t * 3) % 2) { ctx.fillStyle = PART_COL[k]; ctx.fillRect(mx + ix * MM * mk - 3, my + iy * MM * mk - 3, 6, 6); }
+    if (truckE) { ctx.fillStyle = '#0a0a0e'; ctx.fillRect(mx + truckE.x * MM * mk - 4, my + truckE.y * MM * mk - 4, 8, 8); ctx.fillStyle = '#ff8a3a'; ctx.fillRect(mx + truckE.x * MM * mk - 3, my + truckE.y * MM * mk - 3, 6, 6); }
+    if (MAP.exit && truckE && truckE.ready && Math.floor(t * 2) % 2) { ctx.fillStyle = '#9be33a'; ctx.fillRect(mx + (MAP.exit.x + MAP.exit.w / 2) * MM * mk - 3, my + (MAP.exit.y + MAP.exit.h / 2) * MM * mk - 3, 6, 6); }
+    if (MAP.pad) { ctx.fillStyle = '#5dff9b'; ctx.fillRect(mx + MAP.pad.x * MM * mk - 3, my + MAP.pad.y * MM * mk - 3, 6, 6); }
     if (heli && Math.floor(t * 4) % 2) { ctx.fillStyle = '#dce6ff'; ctx.fillRect(mx + heli[0] * MM * mk - 2, my + heli[1] * MM * mk - 2, 4, 4); }
     // what can I use right here?
     if (me && !me.d && !me.dn && session.me) {
       let mate = null;
       for (const p of snap.p) if (p.dn && p.id !== me.id && Math.hypot(p.x - session.me.x, p.y - session.me.y) < C.REVIVE_R) mate = p;
-      const it = mate ? null : ZSim.interactAt(session.me.x, session.me.y);
+      const tp = mate ? null : truckPrompt(me);
+      if (tp) txt(tp[0], W / 2, H - safeInsets().b - 100, Math.max(18, Math.round(10 * U)), tp[1], 'center');
+      const it = mate || tp ? null : ZSim.interactAt(session.me.x, session.me.y);
       useBtn.classList.toggle('near', !!(it || mate));
       if (mate) txt(`${usingTouch ? 'E' : '[E]'} halten: ${mate.n} wiederbeleben`, W / 2, H - safeInsets().b - 100, Math.max(18, Math.round(10 * U)), '#5dff9b', 'center');
       if (it) {
         const key = usingTouch ? 'E' : '[E]';
         const d = it.s;
-        const label = it.kind === 'gen' ? `${key} Generator ${d.on ? 'ausschalten' : 'einschalten'}`
+        const BN = { sand: 'Sandsäcke', light: 'Flutlicht', mg: 'Selbstschussanlage' };
+        const label = it.kind === 'build' ? `E halten: ${it.b ? BN[it.b.kind] : ''} bauen`
+          : it.kind === 'door' && d.st === 3 ? 'E halten: Tor reparieren (Barrikade)'
+          : it.kind === 'gen' ? `${key} Generator ${d.on ? 'ausschalten' : 'einschalten'}`
           : it.kind === 'med' ? `${key} Medizin nehmen · ${Math.max(0, MAP.medLeft == null ? 0 : MAP.medLeft)} übrig`
           : d.st === 0 ? `${key} Tür schließen`
           : d.st === 1 ? `${key} öffnen · halten: verbarrikadieren`
