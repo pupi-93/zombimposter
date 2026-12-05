@@ -23,7 +23,7 @@
   --pix: "Press Start 2P", ui-monospace, monospace;
   --txt: "VT323", ui-monospace, monospace;
 }
-* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
 html, body {
   margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
   font: 22px/1.1 var(--txt); overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none;

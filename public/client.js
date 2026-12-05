@@ -229,6 +229,13 @@
   cv.addEventListener('pointerup', release);
   cv.addEventListener('pointercancel', release);
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  // iOS: long-press opens the loupe / text selection and double-tap zooms – block the
+  // native touch handling on everything you touch during play (pointer events still fire)
+  for (const el of [cv, $('#btn-use'), $('#btn-reload'), $('#cards')]) {
+    el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+    el.addEventListener('touchend', (e) => e.preventDefault(), { passive: false });
+  }
+  document.addEventListener('selectstart', (e) => { if (!e.target.closest || !e.target.closest('input, textarea')) e.preventDefault(); });
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
     keys.add(e.code); usingTouch = false; Sfx.init();
