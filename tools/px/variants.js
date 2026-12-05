@@ -32,7 +32,13 @@ function gunner(p, fx, fy, s, col, dir, hair) {
   p.line(X(2), Y(-24), X(14), Y(-25), col, 2.4 * s); p.rect(Math.round(Math.min(X(13), X(18))), Math.round(Y(-27)), Math.round(5 * s), Math.max(1, Math.round(2 * s)), col);
 }
 function zom(p, x, y, dir, col, eye) { p.circ(x, y - 4, 2.6, col); p.poly([x - 3, y - 2, x + 3, y - 2, x + 3 + dir, y + 6, x - 3 + dir, y + 6], col); p.line(x, y - 1, x + dir * 8, y - 2, col, 1.6); p.line(x, y + 1, x + dir * 7, y + 1, col, 1.4); p.set(x + dir, y - 5, eye); }
-function hand(p, x, y, col) { p.rect(x - 1, y, 3, 12, col); p.rect(x - 2, y - 2, 5, 3, col); for (let f = -2; f <= 2; f++) p.rect(x + f, y - 5 + Math.abs(f), 1, 3, col); }
+function hand(p, x, y, col, dark) {
+  // clawing zombie hand: forearm, palm, four spread fingers, thumb out to the side
+  p.rect(x - 2, y + 2, 4, 12, col); p.rect(x - 3, y - 2, 7, 5, col);
+  for (const [fx, len] of [[-3, 4], [-1, 6], [1, 6], [3, 4]]) p.rect(x + fx, y - 2 - len, 1, len, col);
+  p.rect(x + 4, y, 2, 1, col); p.rect(x + 5, y - 2, 1, 2, col);
+  if (dark) { p.rect(x - 2, y + 2, 1, 12, dark); p.rect(x - 3, y - 2, 1, 5, dark); p.set(x, y + 6, '#7a1a14'); }
+}
 
 const variants = {
   // 1 · original
@@ -49,13 +55,16 @@ const variants = {
   // B · the squad: three silhouettes back to back in front of the sun
   squad(p) {
     bgDisc(p, { sky: [[0, '#1a0f2e'], [16, '#4a1838'], [32, '#b8323a'], [48, '#ff7a3a']], cx: 32, cy: 30, r: 22, disc: [[8, '#fff3a0'], [30, '#ffc24a'], [52, '#ff6a2a']], stripes: [[37, 1], [41, 1], [44, 2], [48, 2]], stripe: '#d03c3a', smoke: [[6, 2, 14], [9, 44, 16]], smokeCol: '#2e1430' });
-    heliSide(p, 50, 10, 0.9, K); p.set(46, 12, '#fff4b0');
+    // heli: silhouetted against the sun, searchlight + nav lights so it reads at icon size
+    heliSide(p, 43, 13, 0.95, K);
+    p.set(39, 15, '#fffbe0'); p.set(40, 15, '#fffbe0');
+    p.set(57, 9, '#ff2a2a'); p.set(43, 9, '#ff2a2a');
     ruins(p, 52, '#2a0f24', '#3f7a32', 11);
     p.rect(0, 54, N, 10, K);
     gunner(p, 17, 58, 0.9, K, -1, false);
     gunner(p, 47, 58, 0.9, K, 1, true);
     rifleman(p, 32, 58, 1.05, K, '#d8303a');
-    for (const [x, y] of [[4, 64], [60, 64]]) hand(p, x, y - 10, K);
+    for (const [x, y] of [[5, 64], [58, 64]]) hand(p, x, y - 8, '#5a8a40', '#3a5a2a');
   },
   // C · blood moon, survivor fires at a zombie, muzzle flash
   blood(p) {
