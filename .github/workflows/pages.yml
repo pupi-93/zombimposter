@@ -27,6 +27,8 @@ jobs:
           node-version: 22
       - name: Test simulation
         run: npm test
+      - name: Cache-bust scripts (phones must not mix an old config.js with a new client)
+        run: sed -i -E 's#<script src="([a-z]+\.js)"#<script src="\1?v='"${GITHUB_SHA::8}"'"#g' public/index.html && grep -n '<script' public/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
