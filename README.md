@@ -46,6 +46,8 @@ Tankstelle wandern, und alle Spieler bekommen denselben Plan, weil nur der Seed 
 - **Apotheke**: Ein Medizinschrank heilt (+60), der Vorrat ist pro Runde begrenzt.
 - **Wetter**: klar, Regen (dämpft Schüsse), Nebel (Zombies sehen schlechter, du auch) oder Gewitter mit Blitzen.
 - **Hubschrauber**: Er überfliegt ab und zu die Stadt. Sein Suchscheinwerfer zieht Zombies hinter sich her.
+- **Eingänge**: Jede Tür hat ein Vordach in den Farben des Gebäudes (Supermarkt rot, Apotheke grün, Polizei blau, Tankstelle blau-gelb) und eine Fußmatte – offene Türen sind als dunkle Öffnung erkennbar.
+- **Verwilderung**: Gras in Rissen und Bordsteinkanten, Moos und Büsche auf Gehwegen und Brachflächen, Moos und Efeu auf Dächern – die Natur holt sich die Stadt zurück.
 - **Atmosphäre**: Wände werfen Schatten in den Taschenlampen-Kegel, brennende Wracks qualmen.
 
 Alles lässt sich unter **⚙ Optionen** einzeln abschalten. Im Raum entscheidet der Host für alle.

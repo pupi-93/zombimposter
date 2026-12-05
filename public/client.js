@@ -779,6 +779,67 @@
     g.fillStyle = c; cx = Math.round(cx); cy = Math.round(cy);
     for (let y = -ry; y <= ry; y++) { const w = Math.floor(rx * Math.sqrt(Math.max(0, 1 - (y * y) / (ry * ry)))); g.fillRect(cx - w, cy + y, w * 2 + 1, 1); }
   }
+  // ---- nature taking the city back (about a fifth of it): weeds, moss, bushes, ivy
+  const GREENS = ['#1c2a14', '#24361a', '#2c401f', '#202f16', '#344a26'];
+  function tuft(g, rnd, x, y, n) { // a clump of grass blades
+    for (let i = 0; i < n; i++) { const bx = x + Math.round((rnd() - 0.5) * n * 1.6), hgt = 1 + Math.floor(rnd() * 3); R(g, bx, y - hgt + 1, 1, hgt, GREENS[(rnd() * GREENS.length) | 0]); }
+  }
+  function moss(g, rnd, cx, cy, r, cols) { // ragged green blotch
+    cols = cols || GREENS;
+    for (let i = 0; i < r * r * 1.6; i++) { const an = rnd() * 6.283, d = Math.pow(rnd(), 0.7) * r; R(g, cx + Math.cos(an) * d, cy + Math.sin(an) * d * 0.8, 1, 1, cols[(rnd() * cols.length) | 0]); }
+  }
+  function bush(g, rnd, cx, cy, r) {
+    pellipse(g, cx + 2, cy + 3, r, Math.max(2, r - 2), 'rgba(0,0,0,0.4)');
+    pcircle(g, cx, cy, r, '#101c0c'); pcircle(g, cx, cy, r - 1, '#1e3216');
+    for (let i = 0; i < r * r * 1.3; i++) { const an = rnd() * 6.283, d = Math.sqrt(rnd()) * (r - 1); R(g, cx + Math.cos(an) * d, cy + Math.sin(an) * d, 1, 1, ['#26421c', '#182c12', '#2e4e22', '#22391a'][(rnd() * 4) | 0]); }
+    R(g, cx - Math.round(r / 3), cy - Math.round(r / 3), 2, 2, '#3a5e2c');
+    if (rnd() < 0.35) for (let k = 0; k < 3; k++) R(g, cx + Math.round((rnd() - 0.5) * r * 1.4), cy + Math.round((rnd() - 0.5) * r * 1.4), 1, 1, rnd() < 0.5 ? '#8a7e34' : '#8e8a80'); // flowers
+  }
+  // ivy creeping in from a roof edge
+  function ivy(g, rnd, x, y, len, horiz, dir) {
+    for (let i = 0; i < len; i++) {
+      const reach = Math.floor(rnd() * rnd() * 9) + 1;
+      for (let k = 0; k < reach; k++) if (rnd() < 0.8) horiz ? R(g, x + i, y + dir * k, 1, 1, GREENS[(rnd() * 5) | 0]) : R(g, x + dir * k, y + i, 1, 1, GREENS[(rnd() * 5) | 0]);
+    }
+  }
+  function overgrow(g) {
+    const rnd = ZSim.mulberry32((MAP.seed || 1) ^ 0x6e7), a = (v) => Math.round(v * A);
+    const onRoof = (x, y) => MAP.solids.some((q) => q.kind === 'building' && x > q.x && x < q.x + q.w && y > q.y && y < q.y + q.h) || MAP.interiors.some((it) => x > it.x && x < it.x + it.w && y > it.y && y < it.y + it.h);
+    const SW = MAP.SW;
+    for (const r of MAP.roads) {
+      const hz = r.o === 'h', L = hz ? r.w : r.h, sw = r.sw || SW;
+      // weeds along both curbs and in the cracked middle
+      for (let t = 0; t < L; t += 14 + rnd() * 40) {
+        if (rnd() > 0.55) continue;
+        const side = rnd() < 0.5 ? 0 : 1, off = side ? (hz ? r.h : r.w) - 2 - rnd() * 6 : 2 + rnd() * 6;
+        const x = hz ? r.x + t : r.x + off, y = hz ? r.y + off : r.y + t;
+        tuft(g, rnd, a(x), a(y), 3 + Math.floor(rnd() * 5));
+      }
+      for (let t = 0; t < L; t += 80 + rnd() * 180) {
+        const off = (hz ? r.h : r.w) * (0.15 + rnd() * 0.7), x = hz ? r.x + t : r.x + off, y = hz ? r.y + off : r.y + t;
+        const n = 3 + Math.floor(rnd() * 6), ang = rnd() * 6.283;
+        for (let k = 0; k < n; k++) tuft(g, rnd, a(x + Math.cos(ang) * k * 9), a(y + Math.sin(ang) * k * 9), 2 + Math.floor(rnd() * 3)); // grass in a crack
+      }
+      // sidewalks: moss in the joints, the odd bush pushing through
+      if (MAP.rural && !r.urban) continue;
+      for (let t = 0; t < L; t += 28 + rnd() * 80) {
+        const side = rnd() < 0.5 ? -1 : 1, off = rnd() * sw;
+        const x = hz ? r.x + t : side < 0 ? r.x - off : r.x + r.w + off, y = hz ? (side < 0 ? r.y - off : r.y + r.h + off) : r.y + t;
+        if (onRoof(x, y)) continue;
+        const q = rnd();
+        if (q < 0.22) bush(g, rnd, a(x), a(y), 4 + Math.floor(rnd() * 5));
+        else if (q < 0.65) moss(g, rnd, a(x), a(y), 3 + Math.floor(rnd() * 7));
+        else tuft(g, rnd, a(x), a(y), 3 + Math.floor(rnd() * 4));
+      }
+    }
+    // back lots: patchy grass
+    const AW = C.W * A, AH = C.H * A;
+    for (let i = 0; i < (AW * AH) / 4500; i++) {
+      const x = rnd() * AW, y = rnd() * AH;
+      if (onRoof(x / A, y / A) || MAP.roads.some((r) => x / A > r.x - 50 && x / A < r.x + r.w + 50 && y / A > r.y - 50 && y / A < r.y + r.h + 50)) continue;
+      rnd() < 0.15 ? bush(g, rnd, x, y, 4 + Math.floor(rnd() * 5)) : moss(g, rnd, x, y, 3 + Math.floor(rnd() * 6), ['#18241280', '#1e2c16', '#1a2614', '#222f18']);
+    }
+  }
   function noise(g, rnd, x, y, w, h, cols, density) {
     const n = Math.floor(w * h * density);
     for (let i = 0; i < n; i++) { g.fillStyle = cols[(rnd() * cols.length) | 0]; g.fillRect(Math.floor(x + rnd() * w), Math.floor(y + rnd() * h), 1, 1); }
@@ -884,6 +945,7 @@
       for (let i = 4; i < w - 8; i += 14) { stripe(x + i, y - 26, 8, 20); stripe(x + i, y + h + 6, 8, 20); }
     }
     for (const d of MAP.decals) drawDecal(g, d, rnd);
+    overgrow(g);
     for (const it of MAP.interiors) if (it.type !== 'base') drawFloor(g, it, rnd);
     for (const s of MAP.solids) if (!NO_SHADOW[s.kind] && s.it == null) R(g, s.x * A + 5, s.y * A + 6, s.w * A, s.h * A, 'rgba(0,0,0,0.5)');
     for (const s of MAP.solids) if (s.it != null && s.kind !== 'wall' && s.kind !== 'door') R(g, s.x * A + 2, s.y * A + 2, s.w * A, s.h * A, 'rgba(0,0,0,0.45)');
@@ -963,7 +1025,7 @@
     switch (s.kind) {
       case 'building':
         if (s.house || s.barn) { drawGable(g, x, y, w, h, s, rnd); break; }
-        drawRoof(g, x, y, w, h, rnd);
+        drawRoof(g, x, y, w, h, rnd); roofGreen(g, x, y, w, h, rnd);
         if (s.store) { // supermarket: faded sign band + loading hatches
           R(g, x + 3, y + h - 12, w - 6, 9, '#0b0b0e'); R(g, x + 4, y + h - 11, w - 8, 7, '#5a1c1c');
           for (let i = x + 10; i < x + w - 10; i += 7) if (rnd() < 0.7) R(g, i, y + h - 9, 4, 3, rnd() < 0.3 ? '#3a1212' : '#b8473a');
@@ -1138,6 +1200,7 @@
         R(g, 3, h - 12, w - 6, 9, '#0b0b0e'); R(g, 4, h - 11, w - 8, 7, it.type === 'gas' ? '#1c3a5a' : '#5a1c1c');
         for (let i = 10; i < w - 10; i += 7) if (rnd() < 0.7) R(g, i, h - 9, 4, 3, it.type === 'gas' ? '#e8c35a' : '#b8473a');
       }
+      roofGreen(g, 0, 0, w, h, rnd);
       it.roof = cv2;
     }
   }
@@ -1159,6 +1222,12 @@
       const cx = x + 6 + Math.floor((s.s || 0.5) * (w - 18)), cy = vert ? y + 8 : y + 4;
       R(g, cx, cy, 6, 6, '#0b0b0e'); R(g, cx + 1, cy + 1, 4, 4, '#5a3a2e'); R(g, cx + 2, cy + 2, 2, 2, '#121214');
     }
+  }
+  function roofGreen(g, x, y, w, h, rnd) {
+    const n = Math.floor((w * h) / 1800) + 2;
+    for (let i = 0; i < n; i++) if (rnd() < 0.7) moss(g, rnd, x + 6 + rnd() * (w - 12), y + 6 + rnd() * (h - 12), 3 + Math.floor(rnd() * 7), ['#1e2c16', '#24341b', '#1a2614', '#2c3e22']);
+    const side = Math.floor(rnd() * 4), len = Math.floor((side < 2 ? w : h) * (0.15 + rnd() * 0.3)), st = Math.floor(rnd() * Math.max(1, (side < 2 ? w : h) - len));
+    for (let v = 0; v < 2; v++) if (rnd() < 0.6) side === 0 ? ivy(g, rnd, x + st, y, len, 1, 1) : side === 1 ? ivy(g, rnd, x + st, y + h - 1, len, 1, -1) : side === 2 ? ivy(g, rnd, x, y + st, len, 0, 1) : ivy(g, rnd, x + w - 1, y + st, len, 0, -1);
   }
   function drawRoof(g, x, y, w, h, rnd) {
     R(g, x, y, w, h, '#26262d');
@@ -2163,24 +2232,56 @@
     }
   }
   // doors: closed = wooden leaf, barricade = planks, open = leaf swung inwards, broken = splinters
+  // entrances: an awning in the building's colours, a mat in front, the doorway itself readable
+  const AWNING = { store: ['#6e1a16', '#9c968a'], pharmacy: ['#174e28', '#9c9c94'], police: ['#162a56', '#8e929e'], gas: ['#12305a', '#8e7a30'], house: ['#4a3220', '#5e4630'] };
   function drawDoors(B, dt) {
     for (const d of MAP.doors) {
       const x = ap(d.x), y = ap(d.y), w = Math.round(d.w * A), h = Math.round(d.h * A);
       let sh = doorShake.get(d.id) || 0;
       if (sh > 0) { doorShake.set(d.id, sh - dt); sh = Math.round((Math.random() - 0.5) * 2); } else sh = 0;
-      const hz = d.horiz;
-      if (d.st === 0) { // swung open into the building, hinged at one jamb
-        const it = MAP.interiors[d.it], L2 = (hz ? w : h) - 4;
-        const inward = hz ? Math.sign(it.y + it.h / 2 - (d.y + d.h / 2)) : Math.sign(it.x + it.w / 2 - (d.x + d.w / 2));
-        if (hz) R(B, x + 1, inward > 0 ? y + h : y - L2, 3, L2, '#5a3e26');
-        else R(B, inward > 0 ? x + w : x - L2, y + 1, L2, 3, '#5a3e26');
+      const hz = d.horiz, it = d.base ? null : MAP.interiors[d.it];
+      const inward = !it ? 1 : hz ? Math.sign(it.y + it.h / 2 - (d.y + d.h / 2)) : Math.sign(it.x + it.w / 2 - (d.x + d.w / 2));
+      const inside = it && (roofA.get(it.id) ?? 1) < 0.5;
+      if (it) { // outside: mat, awning with stripes and a scalloped edge, its shadow
+        const col = AWNING[it.type] || ['#6a5a3a', '#c8b88a'], D = 9, out = -inward;
+        if (hz) {
+          const ay = out < 0 ? y - D : y + h, my = out < 0 ? ay - 5 : ay + D + 1;
+          R(B, x + 6, my, w - 12, 4, '#3a2e22'); R(B, x + 7, my + 1, w - 14, 2, '#5a4632');
+          R(B, x - 3, ay + 3, w + 8, D, 'rgba(0,0,0,0.35)');
+          R(B, x - 4, ay, w + 8, D, '#0b0b0e');
+          for (let i = 0; i < w + 6; i++) R(B, x - 3 + i, ay + 1, 1, D - 2, Math.floor(i / 4) % 2 ? col[1] : col[0]);
+          const ey = out < 0 ? ay : ay + D - 1;
+          for (let i = 0; i < w + 6; i += 2) R(B, x - 3 + i, ey, 1, 1, '#0b0b0e');
+          R(B, x - 3, out < 0 ? ay + D - 2 : ay + 1, w + 6, 1, 'rgba(0,0,0,0.3)');
+        } else {
+          const ax = out < 0 ? x - D : x + w, mx = out < 0 ? ax - 5 : ax + D + 1;
+          R(B, mx, y + 6, 4, h - 12, '#3a2e22'); R(B, mx + 1, y + 7, 2, h - 14, '#5a4632');
+          R(B, ax + 2, y - 3, D, h + 8, 'rgba(0,0,0,0.35)');
+          R(B, ax, y - 4, D, h + 8, '#0b0b0e');
+          for (let i = 0; i < h + 6; i++) R(B, ax + 1, y - 3 + i, D - 2, 1, Math.floor(i / 4) % 2 ? col[1] : col[0]);
+          const ex = out < 0 ? ax : ax + D - 1;
+          for (let i = 0; i < h + 6; i += 2) R(B, ex, y - 3 + i, 1, 1, '#0b0b0e');
+          R(B, out < 0 ? ax + D - 2 : ax + 1, y - 3, 1, h + 6, 'rgba(0,0,0,0.3)');
+        }
+      }
+      // door frame (jambs) so the opening reads even when the roof is on
+      R(B, x, y, w, h, '#0b0b0e');
+      if (d.st === 0 || d.st === 3) { // open / smashed: a dark doorway with a worn threshold
+        R(B, x + 2, y + 2, w - 4, h - 4, '#050507');
+        hz ? R(B, x + 2, y + Math.floor(h / 2), w - 4, 1, '#2a2620') : R(B, x + Math.floor(w / 2), y + 2, 1, h - 4, '#2a2620');
+        hz ? (R(B, x, y, 2, h, '#8a8478'), R(B, x + w - 2, y, 2, h, '#8a8478')) : (R(B, x, y, w, 2, '#8a8478'), R(B, x, y + h - 2, w, 2, '#8a8478'));
+        if (d.st === 3) { for (let i = 0; i < 5; i++) R(B, x + ((i * 7) % Math.max(1, w)), y + ((i * 5) % Math.max(1, h)), 2, 1, '#5a3e26'); continue; }
+        if (inside) { const L2 = (hz ? w : h) - 4; // the swung leaf, only seen from inside
+          if (hz) R(B, x + 1, inward > 0 ? y + h : y - L2, 3, L2, '#5a3e26');
+          else R(B, inward > 0 ? x + w : x - L2, y + 1, L2, 3, '#5a3e26');
+        }
         continue;
       }
-      if (d.st === 3) { for (let i = 0; i < 5; i++) R(B, x + ((i * 7) % Math.max(1, w)), y + ((i * 5) % Math.max(1, h)), 2, 1, '#5a3e26'); continue; }
       R(B, x + sh, y + sh, w, h, '#0b0b0e');
-      R(B, x + 1 + sh, y + 1 + sh, w - 2, h - 2, '#6b4a2e');
-      if (hz) { R(B, x + 1 + sh, y + 1 + sh, w - 2, 1, '#8a6a44'); R(B, x + Math.round(w / 2) + sh, y + 1 + sh, 1, h - 2, '#4a3220'); }
-      else { R(B, x + 1 + sh, y + 1 + sh, 1, h - 2, '#8a6a44'); R(B, x + 1 + sh, y + Math.round(h / 2) + sh, w - 2, 1, '#4a3220'); }
+      R(B, x + 1 + sh, y + 1 + sh, w - 2, h - 2, '#7a5432');
+      if (hz) { R(B, x + 1 + sh, y + 1 + sh, w - 2, 1, '#a07a4c'); R(B, x + Math.round(w / 2) + sh, y + 1 + sh, 1, h - 2, '#4a3220'); R(B, x + Math.round(w / 2) + 3 + sh, y + Math.floor(h / 2) + sh, 2, 1, '#d8c070'); }
+      else { R(B, x + 1 + sh, y + 1 + sh, 1, h - 2, '#a07a4c'); R(B, x + 1 + sh, y + Math.round(h / 2) + sh, w - 2, 1, '#4a3220'); R(B, x + Math.floor(w / 2) + sh, y + Math.round(h / 2) + 3 + sh, 1, 2, '#d8c070'); }
+      hz ? (R(B, x, y, 2, h, '#8a8478'), R(B, x + w - 2, y, 2, h, '#8a8478')) : (R(B, x, y, w, 2, '#8a8478'), R(B, x, y + h - 2, w, 2, '#8a8478'));
       if (d.st === 2) { // planks nailed across
         for (let k = 0; k < 3; k++) {
           const off = Math.round(((k + 0.5) / 3) * (hz ? w : h));
@@ -2373,7 +2474,7 @@
   // (classic survival stays at night). dark = how much the darkness layer covers, shade = its colour,
   // glow = strength of lamp/fire glows, grade = colour grading over the lit scene
   const TODS = {
-    day: { dark: 0.1, shade: '22,26,38', glow: 0.12, lamps: 0, vig: 0.35 },
+    day: { dark: 0.04, shade: '22,26,38', glow: 0.1, lamps: 0, vig: 0.18 },
     dusk: { dark: 0.4, shade: '46,14,52', glow: 0.7, lamps: 1, vig: 0.75 },
     night: { dark: 0.94, shade: '4,5,12', glow: 1, lamps: 1, vig: 1 },
   };
@@ -2386,11 +2487,12 @@
     if (tod === TODS.night) return;
     B.setTransform(1, 0, 0, 1, 0, 0);
     if (tod === TODS.day) {
-      // lift the night-dark textures into daylight, then a warm, slightly washed-out sun
+      // lift the night-dark textures into daylight: a strong dodge keeps their colour (no sepia wash),
+      // then a touch of warm sun and a cool sky in the shadows
       const clear = MAP.weather === 'clear';
-      B.globalCompositeOperation = 'screen'; B.fillStyle = clear ? 'rgb(60,56,46)' : 'rgb(48,50,54)'; B.fillRect(0, 0, BW + 2, BH + 2);
-      B.globalCompositeOperation = 'color-dodge'; B.fillStyle = clear ? 'rgb(112,108,94)' : 'rgb(96,100,108)'; B.fillRect(0, 0, BW + 2, BH + 2);
-      B.globalCompositeOperation = 'multiply'; B.fillStyle = clear ? 'rgb(255,240,214)' : 'rgb(214,222,232)'; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'color-dodge'; B.fillStyle = clear ? 'rgb(158,154,146)' : 'rgb(140,142,146)'; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'screen'; B.fillStyle = clear ? 'rgb(14,18,26)' : 'rgb(30,32,36)'; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'multiply'; B.fillStyle = clear ? 'rgb(255,248,232)' : 'rgb(226,230,236)'; B.fillRect(0, 0, BW + 2, BH + 2);
     } else {
       // sunset: gold up top fading into rose and violet, a low sun glowing in from the west
       const key = `${BW}|${BH}`;
