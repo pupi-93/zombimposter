@@ -85,6 +85,7 @@
     thud(v) { this.noiseHit(0.5 * v, 300, 0.12); this.tone(0.4 * v, 80, 45, 0.12, 'sine'); },
     beep(v, hi) { this.tone(0.22 * v, hi ? 1250 : 900, hi ? 1250 : 900, 0.18, 'square'); },
     engine(v, on) { this.tone(0.35 * v, on ? 40 : 90, on ? 90 : 30, 0.8, 'sawtooth'); this.noiseHit(0.3 * v, 400, 0.6); },
+    lvl() { this.tone(0.2, 440, 660, 0.12, 'square'); setTimeout(() => this.tone(0.2, 660, 990, 0.18, 'square'), 90); },
     heal() { this.tone(0.25, 520, 1040, 0.25, 'sine'); setTimeout(() => this.tone(0.2, 780, 1560, 0.3, 'sine'), 120); },
     thunder(v) { this.noiseHit(0.9 * v, 220, 2.2); this.tone(0.5 * v, 55, 30, 1.8, 'sine'); },
     rotor(v) { this.noiseHit(0.35 * v, 260, 0.06); },
@@ -173,6 +174,7 @@
   let usingTouch = isTouch;
   let reloadReq = false;
   let useHeld = false;
+  let pickReq = 0; // level-up card chosen this tick (1–3)
 
   // safe-area insets (notch, home bar) in px – a CSS var holding env() can't be read directly
   const safeProbe = document.createElement('div');
@@ -230,6 +232,7 @@
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
     keys.add(e.code); usingTouch = false; Sfx.init();
+    if (/^Digit[123]$/.test(e.code)) pickReq = +e.code[5];
     if (e.code === 'KeyR') reloadReq = true;
     if (e.code === 'Escape' && session) togglePause();
   });
@@ -272,14 +275,14 @@
       ax = dx / d; ay = dy / d;
       fire = mouse.down || keys.has('Space');
     }
-    const inp = { mx, my, ax, ay, fire, reload: reloadReq, use: useHeld || keys.has('KeyE') };
-    reloadReq = false;
+    const inp = { mx, my, ax, ay, fire, reload: reloadReq, use: useHeld || keys.has('KeyE'), pick: pickReq };
+    reloadReq = false; pickReq = 0;
     return inp;
   }
 
   // ============================================================ client-side world state
   const ents = { p: new Map(), z: new Map() };
-  let bullets = [], bulletsAt = 0;
+  let bullets = [], bulletsAt = 0, pickups = [];
   let particles = [], flashes = [], markers = [];
   let spits = [], dying = [], rings = [], booms = [];
   let heli = null, smoke = [], lightning = 0, roofA = new Map();
@@ -320,7 +323,7 @@
       let e = ents.p.get(p.id);
       if (!e) { e = { x: p.x, y: p.y, a: p.a }; ents.p.set(p.id, e); }
       Object.assign(e, { tx: p.x, ty: p.y, ta: p.a, data: p });
-      if (p.d) { e.x = p.x; e.y = p.y; }
+      if (p.d || p.dn) { e.x = p.x; e.y = p.y; }
     }
     for (const id of ents.p.keys()) if (!seenP.has(id)) ents.p.delete(id);
     for (const [id, x, y, a100, st, k, act] of s.z) { // compact: [id, x, y, angle*100, state, kind, act]
@@ -330,7 +333,8 @@
       e.tx = x; e.ty = y; e.ta = a100 / 100; e.s = st; e.k = k; e.act = act || 0;
     }
     for (const id of ents.z.keys()) if (!seenZ.has(id)) ents.z.delete(id);
-    bullets = s.b; spits = s.s || []; bulletsAt = performance.now();
+    bullets = s.b; spits = s.s || []; pickups = s.pk || []; bulletsAt = performance.now();
+    updateCards(s.p.find((p) => p.id === myId));
     for (const ev of s.e) handleEvent(ev, myId);
   }
 
@@ -468,7 +472,7 @@
         break;
       }
       case 'horde':
-        banner = { title: 'DIE HORDE', sub: 'Alle zurück – kein Respawn mehr. Haltet durch!', t: 4.5, red: 1 };
+        banner = { title: 'DIE HORDE', sub: 'Haltet durch – und passt auf eure Leben auf!', t: 4.5, red: 1 };
         Sfx.horde(); shake = 12; vibrate([120, 60, 120, 60, 300]);
         break;
       case 'gameover':
@@ -492,14 +496,72 @@
         blood(ev.x, ev.y, Math.random() * 6.28, 18);
         const pa = ev.a != null ? ev.a : p ? p.a : 0;
         dying.push({ type: 'p', x: p ? p.x : ev.x, y: p ? p.y : ev.y, a: pa, va: pa + Math.PI, tint: p && p.data ? C.COLORS[p.data.c] : '#ffffff', t: 0, dur: 0.5, slide: 8 });
-        if (ev.id === myId) { vibrate([80, 60, 200]); shake = 14; }
-        else if (p && p.data) toast(`${p.data.n} wurde gefressen`);
+        if (ev.id === myId) { vibrate([80, 60, 200]); shake = 14; toast(ev.lv > 0 ? `Ein Leben verloren · noch ${ev.lv}` : 'Keine Leben mehr'); }
+        else if (p && p.data) toast(`${p.data.n} wurde gefressen${ev.lv > 0 ? '' : ' – keine Leben mehr'}`);
         break;
       }
+      case 'pdown': {
+        const p = ents.p.get(ev.id);
+        blood(ev.x, ev.y, Math.random() * 6.28, 12);
+        if (ev.id === myId) { vibrate([80, 60, 200]); shake = 12; Sfx.hurt(); }
+        else if (p && p.data) { toast(`${p.data.n} liegt am Boden – hilf!`, 2600); Sfx.siren(); }
+        break;
+      }
+      case 'revive': {
+        const p = ents.p.get(ev.id);
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.5, r: 46, c: '#5dff9b' });
+        if (ev.id === myId || ev.by === myId) { Sfx.heal(); vibrate(40); }
+        if (ev.id === myId) toast('Wiederbelebt!');
+        else if (ev.by === myId && p && p.data) toast(`${p.data.n} wiederbelebt`);
+        break;
+      }
+      case 'life': {
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.45, r: 36, c: '#ff6b8b' });
+        for (let i = 0; i < 12; i++) particles.push({ x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 120, vy: -60 - Math.random() * 80, life: 0.7, max: 0.7, c: '#ff6b8b', s: 2, glow: 1 });
+        if (ev.id === myId) { Sfx.heal(); vibrate(40); toast(`+1 Leben · jetzt ${ev.n}`); }
+        break;
+      }
+      case 'restock':
+        if (ev.life) toast('In der Apotheke liegt ein Extra-Leben', 2400);
+        break;
+      case 'lvl': {
+        const p = ents.p.get(ev.id);
+        if (p) rings.push({ x: p.x, y: p.y, t: 0, dur: 0.6, r: 54, c: '#ffd27a' });
+        if (ev.id === myId) { Sfx.lvl(); vibrate([30, 30, 30]); }
+        break;
+      }
+      case 'card':
+        if (ev.id === myId) { const c = ZSim.CARDS[ev.c]; if (c) toast(`${c.name}: ${c.desc}`); }
+        break;
       case 'reload': if (ev.id === myId) { reloadStart = performance.now(); Sfx.reload(); } break;
       case 'reloaded': if (ev.id === myId) Sfx.click(); break;
     }
   }
+
+  const cardN = (p, id) => +((p && p.cd) || '')[ZSim.CARDS.findIndex((c) => c.id === id)] || 0;
+  // level-up cards: three big buttons over the game (tap one; picked for you when the time runs out)
+  const cardsEl = $('#cards');
+  let cardsKey = '';
+  function updateCards(me) {
+    const key = me && me.of ? me.of.join(',') + '|' + me.l : '';
+    if (me && me.of) cardsEl.querySelector('.cards-time').style.width = `${clamp(me.ot / C.CARD_T, 0, 1) * 100}%`;
+    if (key === cardsKey) return;
+    cardsKey = key;
+    cardsEl.classList.toggle('hidden', !key);
+    if (!key) return;
+    Sfx.lvl();
+    const box = cardsEl.querySelector('.cards-row');
+    box.innerHTML = me.of.map((ci, i) => {
+      const c = ZSim.CARDS[ci], n = cardN(me, c.id);
+      return `<button class="card" data-i="${i + 1}"><b>${c.name}</b><span>${c.desc}</span><i>${'▮'.repeat(n + 1)}${'▯'.repeat(Math.max(0, c.max - n - 1))}</i></button>`;
+    }).join('');
+    cardsEl.querySelector('.cards-title').textContent = `LEVEL ${me.l} – wähle eine Karte`;
+  }
+  cardsEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); e.preventDefault();
+    const b = e.target.closest('.card');
+    if (b) { pickReq = +b.dataset.i; b.classList.add('picked'); vibrate(20); }
+  });
 
   function muzzle(x, y, a) {
     flashes.push({ x, y, a, t: 0.06 });
@@ -941,10 +1003,11 @@
       applySnapshot(s, this.myId);
       const sp = s.p.find((p) => p.id === this.myId);
       if (!sp) return;
-      if (!this.me || sp.d) { this.me = { x: sp.x, y: sp.y, px: sp.x, py: sp.y }; this.pending = []; return; }
+      if (!this.me || sp.d || sp.dn) { this.me = { x: sp.x, y: sp.y, px: sp.x, py: sp.y, spd: sp.sp }; this.pending = []; return; }
+      this.me.spd = sp.sp;
       // reconcile: server position at last acked input + replay of unacked inputs
       this.pending = this.pending.filter((i) => i.seq > sp.ack);
-      const pos = { x: sp.x, y: sp.y };
+      const pos = { x: sp.x, y: sp.y, spd: sp.sp };
       for (const i of this.pending) ZSim.movePlayer(pos, i.mx, i.my, C.TICK);
       const err = Math.hypot(pos.x - this.me.x, pos.y - this.me.y);
       if (err > 80) { this.me.x = this.me.px = pos.x; this.me.y = this.me.py = pos.y; }
@@ -956,14 +1019,14 @@
       net.send(Object.assign({ t: 'in' }, inp, { fire: inp.fire ? 1 : 0, reload: inp.reload ? 1 : 0, use: inp.use ? 1 : 0 }));
       const sp = snap && snap.p.find((p) => p.id === this.myId);
       this.me.px = this.me.x; this.me.py = this.me.y;
-      if (sp && sp.d) return;
+      if (sp && (sp.d || sp.dn)) return;
       this.pending.push({ seq: inp.seq, mx: inp.mx, my: inp.my });
       if (this.pending.length > 90) this.pending.shift();
       ZSim.movePlayer(this.me, inp.mx, inp.my, C.TICK);
       // instant feedback for own shots (server stays authoritative for hits)
       this.fireCd -= C.TICK;
       if (inp.fire && this.fireCd <= 0 && sp && sp.am > 0 && !sp.rl) {
-        this.fireCd = C.FIRE_CD;
+        this.fireCd = sp.fc || C.FIRE_CD;
         const a = Math.hypot(inp.ax, inp.ay) > 0.15 ? Math.atan2(inp.ay, inp.ax) : (ents.p.get(this.myId) || {}).a || 0;
         muzzle(this.me.x + Math.cos(a) * 22, this.me.y + Math.sin(a) * 22, a);
         const pe = ents.p.get(this.myId); if (pe) pe.recoilT = 0.07;
@@ -988,7 +1051,7 @@
     show('screen-game');
   }
   function endSession() {
-    Sfx.rain(false);
+    Sfx.rain(false); updateCards(null);
     if (session) session.leave();
     session = null;
     sticks.L.id = sticks.R.id = null;
@@ -1402,8 +1465,8 @@
       for (const z of ents.z.values()) { z.x = lerp(z.x, z.tx, k); z.y = lerp(z.y, z.ty, k); z.a += ZSim.angDiff(z.ta, z.a) * k; z.hitT -= dt; z.atkT -= dt; }
       for (const e of ents.p.values()) { e.recoilT = (e.recoilT || 0) - dt; e.hurtT = (e.hurtT || 0) - dt; e.spawnT = (e.spawnT || 0) - dt; }
       let focus = ents.p.get(myId), fx = mp.x, fy = mp.y;
-      if (meData && meData.d && snap.g && snap.g.h) { // out during the horde: spectate a survivor
-        const mate = [...ents.p.values()].find((e) => e.data && !e.data.d);
+      if (meData && meData.d) { // waiting or out of lives: watch a teammate
+        const mate = [...ents.p.values()].find((e) => e.data && !e.data.d && !e.data.dn);
         if (mate) { focus = mate; fx = mate.x; fy = mate.y; }
       }
       focusX = fx; focusY = fy;
@@ -1462,6 +1525,14 @@
     }
 
     drawProps(B, t, ft);
+    // extra lives: a bobbing pixel heart on a soft pad
+    for (const [, kx, ky] of pickups) {
+      const x = ap(kx), y = ap(ky) - Math.round(Math.abs(Math.sin(t * 3 + kx)) * 3);
+      B.fillStyle = 'rgba(0,0,0,0.35)'; B.fillRect(ap(kx) - 4, ap(ky) + 4, 9, 2);
+      for (let r = 0; r < HEART.length; r++) for (let c = 0; c < HEART[r].length; c++) if (HEART[r][c] === '#') {
+        B.fillStyle = r === 0 || (r === 1 && c < 3) ? '#ff9db0' : '#ff3b5c'; B.fillRect(x - 3 + c, y - 3 + r, 1, 1);
+      }
+    }
 
     // entities
     const SZ = ZSprites.SIZE / 2;
@@ -1501,6 +1572,15 @@
           spr = ZSprites.zombie(e.a, { frame: e.act === 3 ? Math.floor(t * 16) % 2 : fr, chase: e.s === 1, variant: e.hitT > 0.17 ? 'flash' : lying ? 'dead' : '', kind: e.k, pose, act: e.act });
           ZSprites.draw(B, spr, ap(e.x + Math.cos(e.a) * lunge + ox) - SZ, ap(e.y + Math.sin(e.a) * lunge + oy) - SZ);
         } else {
+          if (e.data.dn) { // down: lying in a pool, blinking help ring + bleed-out / revive arcs
+            const x = ap(e.x), y = ap(e.y), tint = C.COLORS[e.data.c] || '#ffffff';
+            ZSprites.draw(B, ZSprites.survivor(e.a, 8, tint, '', { fall: 3 }), x - SZ, y - SZ);
+            const left = e.data.dn / C.BLEED;
+            B.fillStyle = Math.floor(t * 3) % 2 ? '#ff3b3b' : '#7a1a1a';
+            for (let i = 0; i < 24; i++) { if (i / 24 > left) break; const a = -Math.PI / 2 + (i / 24) * Math.PI * 2; B.fillRect(Math.round(x + Math.cos(a) * 15) - 1, Math.round(y + Math.sin(a) * 15) - 1, 2, 2); }
+            if (e.data.rv) { B.fillStyle = '#5dff9b'; for (let i = 0; i < 24 * e.data.rv; i++) { const a = -Math.PI / 2 + (i / 24) * Math.PI * 2; B.fillRect(Math.round(x + Math.cos(a) * 19) - 1, Math.round(y + Math.sin(a) * 19) - 1, 2, 2); } }
+            continue;
+          }
           if (e.data.inv && Math.floor(t * 10) % 2) continue;
           const fr = walkFrame(e, e.x, e.y, ZSprites.cycleOf(kind, e.k), t);
           const reload = e.data.rl ? 1 + (Math.floor(t * 3) % 2) : 0;
@@ -1540,6 +1620,7 @@
       const r = l.r * A * 0.85 * fog;
       glow(B, ap(l.x), ap(l.y), r, l.kind === 'fire' ? 0.2 * f : 0.09 * f, l.kind === 'fire' ? '255,110,30' : l.green ? '120,255,170' : '255,190,110');
     }
+    for (const [, kx, ky] of pickups) glow(B, ap(kx), ap(ky), 26, 0.35 + 0.15 * Math.sin(t * 4), '255,80,110');
     for (const pf of pumpFires()) { const r = 120; glow(B, ap(pf.x), ap(pf.y), r, 0.22, '255,110,30'); }
     // alarm: hazard lights blink on the car
     for (const c of MAP.cars) if (c.alarmT > 0 && Math.floor(t * 4) % 2) {
@@ -1940,6 +2021,7 @@
       if (id === myId || !e.data || e.data.d) continue;
       const s = worldToScreen(e.x, e.y);
       txt(e.data.n, s.x, s.y - 20 * U, Math.max(14, Math.round(8 * U)), C.COLORS[e.data.c], 'center');
+      if (e.data.dn && Math.floor(gameTime * 3) % 3) pixText(`HILFE ${e.data.dn}`, s.x, s.y - 32 * U, Math.round(6 * U), '#ff3b3b', 'center');
     }
   }
 
@@ -1966,7 +2048,7 @@
       const bx = x0 + 9 * U, segs = 10, segW = 5 * U, segH = 4 * U;
       ctx.fillStyle = '#0a0a0e'; ctx.fillRect(bx - U, top, segs * (segW + U) + U, segH + 2 * U);
       for (let i = 0; i < segs; i++) {
-        const on = me.hp > (i * C.P_HP) / segs;
+        const on = me.hp > (i * (me.mh || C.P_HP)) / segs;
         ctx.fillStyle = on ? (me.hp > 30 ? '#9be33a' : '#ff4a4a') : '#2a2a30';
         ctx.fillRect(bx + i * (segW + U), top + U, segW, segH);
         if (on) { ctx.fillStyle = me.hp > 30 ? '#c9ff70' : '#ff8a8a'; ctx.fillRect(bx + i * (segW + U), top + U, segW, U); }
@@ -1974,16 +2056,25 @@
       // ammo
       const ay = top + 10 * U;
       if (me.rl) {
-        const p = clamp((performance.now() - reloadStart) / (C.RELOAD * 1000), 0, 1);
+        const p = clamp((performance.now() - reloadStart) / (C.RELOAD * Math.pow(0.8, cardN(me, 'reload')) * 1000), 0, 1);
         ctx.fillStyle = '#0a0a0e'; ctx.fillRect(x0, ay, 50 * U, 6 * U);
         ctx.fillStyle = '#ffb547'; ctx.fillRect(x0 + U, ay + U, Math.round(48 * p) * U, 4 * U);
         pixText('RELOAD', x0 + 54 * U, ay, Math.round(6 * U), '#ffb547');
       } else {
-        for (let i = 0; i < C.MAG; i++) bitmap(BULLET, x0 + i * 4 * U, ay, { '#': i < me.am ? '#e8c35a' : '#33333a' });
+        const mag = me.mg || C.MAG, bw = mag > 16 ? 3 : 4; // bigger drum: thinner rounds
+        for (let i = 0; i < mag; i++) bitmap(BULLET, x0 + i * bw * U, ay, { '#': i < me.am ? '#e8c35a' : '#33333a' });
       }
-      // kills
+      // kills · lives
       bitmap(SKULL, x0, ay + 10 * U, { '#': '#d9d4c3' });
       pixText(String(me.k), x0 + 10 * U, ay + 10 * U, Math.round(6 * U), '#d9d4c3');
+      const lx = x0 + 30 * U, hu = Math.max(1, Math.round(U * 0.75));
+      for (let i = 0; i < (me.lv || 0); i++) bitmap(HEART, lx + i * 9 * hu, ay + 10 * U + hu, { '#': '#ff3b5c' }, hu);
+      // level + XP bar
+      const ly = ay + 19 * U;
+      pixText(`LV ${me.l || 1}`, x0, ly, Math.round(5 * U), '#ffd27a');
+      const xbx = x0 + 22 * U, xbw = 40 * U;
+      ctx.fillStyle = '#0a0a0e'; ctx.fillRect(xbx, ly, xbw, 4 * U);
+      ctx.fillStyle = '#ffd27a'; ctx.fillRect(xbx + U, ly + U, Math.round((xbw - 2 * U) * clamp(me.xp || 0, 0, 1)), 2 * U);
     }
     // round timer: countdown to the horde, then survival time
     const small = Math.max(16, Math.round(9 * U));
@@ -2010,8 +2101,9 @@
     const mw = mini.width * mk, mh = mini.height * mk, mx = Math.round(W - 12 - mw), my = Math.round(top + 52);
     ctx.fillStyle = '#000'; ctx.fillRect(mx - 3, my - 3, mw + 6, mh + 6);
     ctx.globalAlpha = 0.85; ctx.drawImage(mini, mx, my, mw, mh); ctx.globalAlpha = 1;
+    for (const [, kx, ky] of pickups) if (Math.floor(t * 2) % 2) { ctx.fillStyle = '#ff3b5c'; ctx.fillRect(mx + kx * MM * mk - 2, my + ky * MM * mk - 2, 4, 4); }
     if (snap) for (const p of snap.p) {
-      if (p.d) continue;
+      if (p.d || (p.dn && Math.floor(t * 4) % 2)) continue;
       const px = mx + p.x * MM * mk, py = my + p.y * MM * mk, isMe = p.id === session.myId;
       if (isMe && Math.floor(t * 3) % 2) { ctx.fillStyle = '#fff'; ctx.fillRect(px - 3, py - 3, 6, 6); }
       ctx.fillStyle = C.COLORS[p.c]; ctx.fillRect(px - 2, py - 2, 4, 4);
@@ -2019,9 +2111,12 @@
     for (const g of MAP.gens) { ctx.fillStyle = g.on ? '#e8c35a' : '#55555c'; ctx.fillRect(mx + (g.x + 22) * MM * mk - 2, my + (g.y + 16) * MM * mk - 2, 4, 4); }
     if (heli && Math.floor(t * 4) % 2) { ctx.fillStyle = '#dce6ff'; ctx.fillRect(mx + heli[0] * MM * mk - 2, my + heli[1] * MM * mk - 2, 4, 4); }
     // what can I use right here?
-    if (me && !me.d && session.me) {
-      const it = ZSim.interactAt(session.me.x, session.me.y);
-      useBtn.classList.toggle('near', !!it);
+    if (me && !me.d && !me.dn && session.me) {
+      let mate = null;
+      for (const p of snap.p) if (p.dn && p.id !== me.id && Math.hypot(p.x - session.me.x, p.y - session.me.y) < C.REVIVE_R) mate = p;
+      const it = mate ? null : ZSim.interactAt(session.me.x, session.me.y);
+      useBtn.classList.toggle('near', !!(it || mate));
+      if (mate) txt(`${usingTouch ? 'E' : '[E]'} halten: ${mate.n} wiederbeleben`, W / 2, H - Math.max(70, 40 * U), Math.max(18, Math.round(10 * U)), '#5dff9b', 'center');
       if (it) {
         const key = usingTouch ? 'E' : '[E]';
         const d = it.s;
@@ -2036,7 +2131,7 @@
     if (snap && !session.local) {
       let y = my + mh + 8;
       txt(`RAUM ${room ? room.code : ''}`, W - 14, y, small, '#8b8f98', 'right'); y += small;
-      for (const p of snap.p) { txt(`${p.n} ${p.d ? '✝' : p.hp} ☠${p.k}`, W - 14, y, small, C.COLORS[p.c], 'right'); y += small; }
+      for (const p of snap.p) { txt(`${p.n} ${p.d ? '✝' : p.dn ? '⬇' + p.dn : p.hp} ❤${p.lv} ☠${p.k}`, W - 14, y, small, C.COLORS[p.c], 'right'); y += small; }
     }
     // wave banner
     if (banner) {
@@ -2056,9 +2151,12 @@
       txt('Bleib im Licht. Sie hören Schüsse.', W / 2, H * 0.24 + Math.max(20, 12 * U), Math.max(16, Math.round(9 * U)), '#8b8f98', 'center');
       ctx.globalAlpha = 1;
     }
-    if (me && me.d) {
+    if (me && me.dn) {
+      pixText('AM BODEN', W / 2, H / 2 - 14 * U, Math.round(12 * U), '#ff3b3b', 'center');
+      txt(me.rv ? `Du wirst wiederbelebt… ${Math.round(me.rv * 100)} %` : `Ein Kumpel kann dich retten · ${me.dn} s`, W / 2, H / 2 + 4 * U, Math.max(18, Math.round(11 * U)), me.rv ? '#5dff9b' : '#e8e6df', 'center');
+    } else if (me && me.d) {
       pixText('GEFRESSEN', W / 2, H / 2 - 14 * U, Math.round(12 * U), '#ff3b3b', 'center');
-      txt(me.rs < 0 ? 'Kein Respawn in der Horde – du schaust zu…' : `Respawn in ${Math.max(0, me.rs)}…`, W / 2, H / 2 + 4 * U, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
+      txt(me.rs < 0 ? 'Keine Leben mehr – du schaust zu…' : `Respawn in ${Math.max(0, me.rs)}… · noch ${me.lv} ${me.lv === 1 ? 'Leben' : 'Leben'}`, W / 2, H / 2 + 4 * U, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
     }
   }
 

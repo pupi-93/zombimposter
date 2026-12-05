@@ -116,6 +116,9 @@ Free-Plan: Der Server schläft nach ~15 Min ohne Spieler ein, der erste Aufruf b
 - **Animationen**: Lauf-/Idle-Zyklen mit Zucken, Angriff (Ausholen → Zuschlagen), Taumeln bei Treffern, Todessturz mit Wegrutschen → Leiche bleibt liegen, Gibs, Spucker-/Platzer-/Schreier-Telegraphs; Survivor mit Rückstoß, Nachladen, Treffer-Flash, Todessturz, Respawn-Ring.
 - **Pixel Art**: Szene wird in Low-Res (1 Pixel = 2 Welteinheiten) gerendert und ganzzahlig hochskaliert. Figuren sind prozedurale Pixel-Sprites (`public/sprites.js`) mit 16 Blickrichtungen, Laufanimation und automatischer Outline; Licht in harten Stufen.
 - **Atmosphäre**: Lightmap mit Taschenlampen-Kegeln, flackernden/kaputten Laternen, brennenden Fässern; rot glühende Augen = „du wurdest entdeckt“; Blut & Leichen bleiben liegen; synthetisierte Sounds (keine Assets); Haptik am Handy.
+- **Leben & Wiederbeleben**: jeder hat 3 Leben (max. 5). Bei 0 HP liegst du am Boden und blutest 20 s aus – ein Kumpel holt dich mit **E halten** (3 s) zurück, ohne dass ein Leben weg ist. Steht keiner mehr, bluten alle aus. Extra-Leben (❤) liegen in der Stadt; Runde vorbei, wenn alle keine Leben mehr haben.
+- **Apotheke als Camping-Spot**: der Medizinschrank füllt alle 30 s eine Dosis nach, alle 90 s liegt dort ein Extra-Leben.
+- **Level-up-Karten**: Kills geben Erfahrung (Brecher 4, Spucker/Platzer/Schreier 2, sonst 1). Pro Level 3 Karten zur Wahl (antippen oder 1–3), nach 6 s wird automatisch gewählt: Abzug, Sprinter, Zäh, Wucht, Trommel, Flinke Hände, Adrenalin, Schnell lernen, Sanitäter.
 - **Solo testen** funktioniert komplett offline im Browser (gleiche Simulation wie der Server).
 
 ## Architektur

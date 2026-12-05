@@ -367,7 +367,7 @@ assert.ok(dh.horde && dh.target === C.Z_MAX, 'horde');
 
 // a full solo round: waves announce, horde comes at 5:00, player gets overrun → gameover
 const gr = new Game();
-gr.addPlayer(1, 'Solo');
+gr.addPlayer(1, 'Solo').lives = 60; // plenty of lives: this run checks the round's timeline
 const seen = { wave: [], horde: 0, over: null };
 let maxZ = 0, worst = 0;
 for (let i = 0; i < 30 * 420 && !seen.over; i++) {
@@ -385,10 +385,73 @@ for (let i = 0; i < 30 * 420 && !seen.over; i++) {
 }
 assert.deepStrictEqual(seen.wave.map((w) => w[0]), [1, 2, 3, 4], 'waves 2–5 announced: ' + JSON.stringify(seen.wave));
 assert.strictEqual(seen.horde, C.ROUND, 'horde at 5:00');
-assert.ok(seen.over && seen.over.time > C.ROUND, 'overrun after the countdown: ' + (seen.over && seen.over.time));
+assert.ok(!seen.over || seen.over.time > C.ROUND, 'not over before the horde: ' + (seen.over && seen.over.time));
 assert.ok(maxZ > 60, 'horde is big: ' + maxZ);
 const json = JSON.stringify(gr.snapshot());
 assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
+
+// lives: down → bleed out → lose a life → respawn; out of lives → gameover
+{
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
+  const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B');
+  const d = Sim.difficulty(0);
+  a.inv = b.inv = 0;
+  g.hurtPlayer(a, 999, d);
+  assert.ok(a.down && !a.dead && a.lives === C.LIVES, 'goes down, not dead');
+  // b revives: hold use next to a
+  b.x = a.x + 30; b.y = a.y; b.inv = 0;
+  let revived = false;
+  for (let i = 0; i < 30 * 4 && !revived; i++) { g.pushInput(2, { use: true }); g.pushInput(1, {}); g.step(); revived = !a.down; }
+  assert.ok(revived && a.hp === C.REVIVE_HP && a.lives === C.LIVES, 'revived without losing a life');
+  // a goes down again and b walks away: bleeds out after BLEED seconds
+  a.inv = 0; g.hurtPlayer(a, 999, d); b.x += 900;
+  for (let i = 0; i < 30 * (C.BLEED + 1); i++) { g.pushInput(1, {}); g.pushInput(2, {}); g.step(); }
+  assert.ok(a.lives === C.LIVES - 1, 'bled out: one life less (' + a.lives + ')');
+  for (let i = 0; i < 30 * 12; i++) { g.pushInput(1, {}); g.pushInput(2, {}); g.step(); }
+  assert.ok(!a.dead && !a.down, 'respawned');
+  // nobody standing: everyone on the ground bleeds out at once
+  a.inv = b.inv = 0; g.hurtPlayer(a, 999, d); g.hurtPlayer(b, 999, d); g.step();
+  assert.ok(a.dead && b.dead && a.lives === C.LIVES - 2 && b.lives === C.LIVES - 1, 'all down → all lose a life ' + JSON.stringify([a.dead, a.down, a.lives, b.dead, b.down, b.lives, a.hp, b.hp]));
+  // last lives gone → overrun
+  a.lives = 0; b.lives = 0; let over = false; g.step();
+  for (const e of g.snapshot().e) if (e.t === 'gameover') over = true;
+  assert.ok(over && g.over, 'out of lives → gameover');
+}
+// extra lives on the map and from the pharmacy; medicine restocks
+{
+  const g = new Game();
+  assert.ok(g.pickups.length === Sim.WORLD.LIFE_START, 'lives lying around: ' + g.pickups.length);
+  const p = g.addPlayer(1, 'A'); p.lives = 2;
+  const k = g.pickups[0]; p.x = k.x; p.y = k.y; g.pushInput(1, {}); g.step();
+  assert.ok(p.lives === 3 && !g.pickups.includes(k), 'picked up a life');
+  p.lives = C.LIVES_MAX; const k2 = g.pickups[0]; p.x = k2.x; p.y = k2.y; g.pushInput(1, {}); g.step();
+  assert.ok(g.pickups.includes(k2), 'no pickup at max lives');
+  if (g.map.pharmacy) {
+    g.medLeft = 0; p.x = 50; p.y = 50;
+    for (let i = 0; i < 30 * (Sim.WORLD.PHARM_LIFE + 2); i++) { g.pushInput(1, {}); g.stepPickups(C.TICK); }
+    assert.ok(g.medLeft >= 2, 'pharmacy restocks medicine: ' + g.medLeft);
+    assert.ok(g.pickups.some((q) => q.ph), 'pharmacy puts out a life');
+  }
+}
+// XP → level → 3 cards → pick (or auto-pick) → stats
+{
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
+  const p = g.addPlayer(1, 'A');
+  g.gainXp(p, Sim.xpNeed(1));
+  assert.ok(p.lvl === 2 && p.offer && p.offer.length === 3, 'level-up offers 3 cards');
+  const fire = Sim.CARDS.findIndex((c) => c.id === 'fire');
+  p.offer = [fire, 1, 2];
+  g.pushInput(1, { pick: 1 }); g.step();
+  assert.ok(!p.offer && p.cards[fire] === 1 && p.fireMul < 1, 'picked Abzug');
+  g.gainXp(p, Sim.xpNeed(2));
+  for (let i = 0; i < 30 * (C.CARD_T + 1); i++) { g.pushInput(1, {}); g.step(); }
+  assert.ok(!p.offer && p.cards.reduce((a, b) => a + b, 0) === 2, 'auto-pick after the timer');
+  const hpC = Sim.CARDS.findIndex((c) => c.id === 'hp'), mh0 = p.maxHp; p.hp = 50; g.takeCard(p, hpC);
+  assert.ok(p.maxHp === mh0 + 20 && p.hp === 70, 'Zäh raises max HP and heals');
+  const z = g.spawnZombie(p.x + 100, p.y, 2); const xp0 = p.xp + p.lvl * 1000;
+  g.damageZombie(z, 99, 0, p.id);
+  assert.ok(p.xp + p.lvl * 1000 > xp0, 'kills give XP');
+}
 
 // multi-player soak: no NaN
 const g5 = new Game();
@@ -400,4 +463,4 @@ for (let i = 0; i < 30 * 120; i++) {
 }
 for (const e of [...g5.players.values(), ...g5.zombies]) assert.ok(isFinite(e.x) && isFinite(e.y), 'finite positions');
 
-console.log(`sim ok – round: overrun at ${seen.over.time}s, max zombies ${maxZ}, slowest tick ${worst.toFixed(1)}ms, snapshot ${json.length}B, ${Date.now() - t0}ms total`);
+console.log(`sim ok – round: ${seen.over ? 'overrun at ' + seen.over.time + 's' : 'survived'}, max zombies ${maxZ}, slowest tick ${worst.toFixed(1)}ms, snapshot ${json.length}B, ${Date.now() - t0}ms total`);

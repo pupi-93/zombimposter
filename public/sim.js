@@ -38,6 +38,10 @@
     Z_LIGHT: 470, // notices a flashlight pointed at it
     Z_SHOT_HEAR: 620, // walks towards gunshots
     Z_FORGET: 5,
+    LIVES: 3, LIVES_MAX: 5, // lives per player; extra ones lie around the city
+    BLEED: 20, // seconds a downed player can wait for a teammate
+    REVIVE_T: 3, REVIVE_R: 60, REVIVE_HP: 40,
+    CARD_T: 6, // seconds to pick a level-up card before one is chosen
     COLORS: ['#4fd1ff', '#ffb547', '#c77dff', '#5dff9b', '#ff6b8b', '#f4f1de'],
   };
 
@@ -47,13 +51,13 @@
   // bursts next to you – or when shot, taking its friends with it) · 6 screamer (wave 2+: shrieks and
   // calls every zombie around, then keeps its distance)
   const KINDS = [
-    { name: 'Walker', r: 15, hp: 3, speed: 1, dmg: 14, push: 9 },
-    { name: 'Renner', r: 13, hp: 2, speed: 1.7, dmg: 9, push: 12 },
-    { name: 'Brecher', r: 21, hp: 12, speed: 0.72, dmg: 30, push: 2 },
-    { name: 'Kriecher', r: 12, hp: 2, speed: 0.6, dmg: 12, push: 6, sight: 0.35, still: true },
-    { name: 'Spucker', r: 14, hp: 3, speed: 0.85, dmg: 8, push: 8 },
-    { name: 'Platzer', r: 19, hp: 4, speed: 0.7, dmg: 0, push: 3 },
-    { name: 'Schreier', r: 13, hp: 2, speed: 1.15, dmg: 6, push: 11 },
+    { name: 'Walker', r: 15, hp: 3, speed: 1, dmg: 14, push: 9, xp: 1 },
+    { name: 'Renner', r: 13, hp: 2, speed: 1.7, dmg: 9, push: 12, xp: 1 },
+    { name: 'Brecher', r: 21, hp: 12, speed: 0.72, dmg: 30, push: 2, xp: 4 },
+    { name: 'Kriecher', r: 12, hp: 2, speed: 0.6, dmg: 12, push: 6, sight: 0.35, still: true, xp: 1 },
+    { name: 'Spucker', r: 14, hp: 3, speed: 0.85, dmg: 8, push: 8, xp: 2 },
+    { name: 'Platzer', r: 19, hp: 4, speed: 0.7, dmg: 0, push: 3, xp: 2 },
+    { name: 'Schreier', r: 13, hp: 2, speed: 1.15, dmg: 6, push: 11, xp: 2 },
   ];
   const Z = {
     SPIT_RANGE: 330, SPIT_WIND: 0.55, SPIT_CD: 2.6, SPIT_SPEED: 360, SPIT_LIFE: 1.3, SPIT_DMG: 16,
@@ -65,10 +69,40 @@
     BARRICADE_T: 1.6, DOOR_HP: 30, BARRICADE_HP: 110, TAP: 0.35,
     BASH: [10, 8, 45, 6, 6, 10, 5], // door damage per second by zombie kind
     MED: 4, MED_HEAL: 60,
+    MED_REFILL: 30, // the pharmacy restocks one dose every N seconds …
+    PHARM_LIFE: 90, // … and puts out an extra life every N seconds: worth holding
+    LIFE_START: 2, LIFE_EVERY: 75, LIFE_ON_MAP: 3, PICK_R: 30,
     BARREL: { r: 150, p: 50, z: 8 }, PUMP: { r: 240, p: 70, z: 12 },
     ALARM_T: 12, ALARM_R: 950, GEN_NOISE: 700, FIRE_R: 46,
     HELI_FIRST: [60, 100], HELI_EVERY: [80, 130], HELI_SPEED: 260, HELI_NOISE: 600,
   };
+  // level-up cards: kills give XP, each level offers 3 of these (max stacks each)
+  const CARDS = [
+    { id: 'fire', name: 'Abzug', desc: '+15 % Feuerrate', max: 5 },
+    { id: 'speed', name: 'Sprinter', desc: '+8 % Tempo', max: 4 },
+    { id: 'hp', name: 'Zäh', desc: '+20 Max-HP, heilt 20', max: 5 },
+    { id: 'dmg', name: 'Wucht', desc: '+50 % Schaden', max: 4 },
+    { id: 'mag', name: 'Trommel', desc: '+4 Schuss im Magazin', max: 4 },
+    { id: 'reload', name: 'Flinke Hände', desc: '−20 % Nachladezeit', max: 3 },
+    { id: 'regen', name: 'Adrenalin', desc: '+1 HP pro Sekunde', max: 3 },
+    { id: 'xp', name: 'Schnell lernen', desc: '+25 % Erfahrung', max: 3 },
+    { id: 'medic', name: 'Sanitäter', desc: 'Wiederbeleben 40 % schneller, +30 HP für den Kumpel', max: 2 },
+  ];
+  const xpNeed = (lvl) => 5 + 4 * (lvl - 1); // XP for the next level
+  // stats of a player from their cards
+  function applyCards(p) {
+    const n = (id) => p.cards[CARDS.findIndex((c) => c.id === id)] || 0;
+    p.fireMul = Math.pow(0.87, n('fire'));
+    p.spd = 1 + 0.08 * n('speed');
+    p.maxHp = C.P_HP + 20 * n('hp');
+    p.dmg = 1 + 0.5 * n('dmg');
+    p.mag = C.MAG + 4 * n('mag');
+    p.reloadMul = Math.pow(0.8, n('reload'));
+    p.regen = n('regen');
+    p.xpMul = 1 + 0.25 * n('xp');
+    p.medic = n('medic');
+  }
+
   // what a zombie is doing right now (sent to clients so they can animate the telegraph)
   const ACT = { NONE: 0, SPIT: 1, FUSE: 2, SCREAM: 3 };
 
@@ -679,8 +713,9 @@
   function movePlayer(p, mx, my, dt) {
     const m = Math.hypot(mx, my);
     if (m > 1) { mx /= m; my /= m; }
-    p.x += mx * C.P_SPEED * dt;
-    p.y += my * C.P_SPEED * dt;
+    const sp = C.P_SPEED * (p.spd || 1);
+    p.x += mx * sp * dt;
+    p.y += my * sp * dt;
     collideCircle(p, C.PR);
   }
 
@@ -693,10 +728,11 @@
 
   function sanitizeInput(i) {
     const n = (v) => (typeof v === 'number' && isFinite(v) ? clamp(v, -1, 1) : 0);
-    return { mx: n(i && i.mx), my: n(i && i.my), ax: n(i && i.ax), ay: n(i && i.ay), fire: !!(i && i.fire), reload: !!(i && i.reload), use: !!(i && i.use), seq: (i && i.seq) | 0 };
+    return { mx: n(i && i.mx), my: n(i && i.my), ax: n(i && i.ax), ay: n(i && i.ay), fire: !!(i && i.fire), reload: !!(i && i.reload), use: !!(i && i.use), pick: clamp((i && i.pick) | 0, 0, 3), seq: (i && i.seq) | 0 };
   }
 
   // ---------------------------------------------------------------- game
+  const standing = (p) => !p.dead && !p.down;
   class Game {
     constructor(opts) {
       opts = opts || {};
@@ -722,6 +758,11 @@
       this.heliT = WORLD.HELI_FIRST[0] + this.rnd() * (WORLD.HELI_FIRST[1] - WORLD.HELI_FIRST[0]);
       this.lightningT = 8 + this.rnd() * 10;
       this.medLeft = this.map.pharmacy ? WORLD.MED : -1;
+      this.medT = WORLD.MED_REFILL;
+      this.pharmLifeT = WORLD.PHARM_LIFE * 0.5;
+      this.lifeT = WORLD.LIFE_EVERY;
+      this.pickups = [];
+      for (let i = 0; i < WORLD.LIFE_START; i++) this.dropLife();
       const spawns = MAP.zombieSpawns.filter((s) => MAP.playerSpawns.every((p) => Math.hypot(p.x - s.x, p.y - s.y) > 700));
       for (let i = 0; i < C.Z_START && spawns.length; i++) {
         const sp = spawns.splice(Math.floor(this.rnd() * spawns.length), 1)[0];
@@ -765,10 +806,13 @@
       const sp = MAP.playerSpawns[this.players.size % MAP.playerSpawns.length];
       const p = {
         id, name: String(name || 'Survivor').slice(0, 14), ci, x: sp.x, y: sp.y, a: 0,
-        hp: C.P_HP, ammo: C.MAG, reloadT: 0, fireCd: 0, dead: this.horde, respawnT: this.horde ? 1e9 : 0,
+        hp: C.P_HP, ammo: C.MAG, reloadT: 0, fireCd: 0, dead: false, respawnT: 0,
         inv: C.SPAWN_INVULN, kills: 0, deaths: 0, inputs: [], last: sanitizeInput(null), ack: 0,
         useOn: false, useT: 0, useTgt: null, useDone: false, useP: 0,
+        lives: C.LIVES, down: false, bleedT: 0, revP: 0,
+        xp: 0, lvl: 1, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
       };
+      applyCards(p);
       this.players.set(id, p);
       return p;
     }
@@ -793,12 +837,6 @@
       if (!this.over) {
         if (d.horde && !this.horde) {
           this.horde = true; this.wave = 5; this.emit({ t: 'horde' });
-          // last stand: everybody who is down comes back once more
-          for (const p of this.players.values()) if (p.dead) {
-            const sp = this.safeSpawn();
-            Object.assign(p, { dead: false, hp: C.P_HP, ammo: C.MAG, reloadT: 0, x: sp.x, y: sp.y, inv: C.SPAWN_INVULN });
-            this.emit({ t: 'spawn', id: p.id, x: p.x, y: p.y });
-          }
         }
         else if (d.wave > this.wave) { this.wave = d.wave; this.emit({ t: 'wave', n: d.wave }); }
       }
@@ -808,8 +846,12 @@
       this.stepZombies(dt, d);
       this.stepWorld(dt, d);
       if (!this.over) this.spawnWaves(dt, d);
-      // overrun: during the horde nobody respawns – when everyone is down, the round ends
-      if (this.horde && !this.over && this.players.size && [...this.players.values()].every((p) => p.dead)) {
+      if (!this.over) this.stepPickups(dt);
+      // nobody left standing to help: everyone on the ground bleeds out at once
+      const all = [...this.players.values()];
+      if (all.some((p) => p.down) && !all.some(standing)) for (const p of all) if (p.down) this.bleedOut(p, d);
+      // overrun: everyone is out of lives
+      if (!this.over && all.length && all.every((p) => p.dead && p.lives <= 0)) {
         this.over = true;
         this.emit({ t: 'gameover', time: Math.round(this.time), stats: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci, k: p.kills, d: p.deaths })) });
       }
@@ -819,7 +861,7 @@
       this.spawnT -= dt;
       if (this.spawnT > 0 || this.zombies.length >= d.target) return;
       this.spawnT = d.spawnEvery;
-      const alive = [...this.players.values()].filter((p) => !p.dead);
+      const alive = [...this.players.values()].filter(standing);
       if (!alive.length) return;
       // spawn out of sight but not too far away, so pressure finds the players on a big map
       const near = d.horde ? [500, 1100] : [700, 1800];
@@ -845,17 +887,40 @@
       const inp = batch[batch.length - 1];
       p.last = inp;
       p.ack = inp.seq;
+      // level-up cards: a tap picks (1–3); after CARD_T one is picked for you
+      if (p.offer) {
+        const pick = batch.reduce((v, b) => b.pick || v, 0);
+        p.offerT -= dt;
+        if (pick && pick <= p.offer.length) this.takeCard(p, p.offer[pick - 1]);
+        else if (p.offerT <= 0) this.takeCard(p, p.offer[0]);
+      }
       if (p.dead) {
-        if (this.horde) return; // no respawn during the horde
+        if (p.lives <= 0) return; // out of lives: spectating
         p.respawnT -= dt;
         if (p.respawnT <= 0) {
           const sp = this.safeSpawn();
-          Object.assign(p, { dead: false, hp: C.P_HP, ammo: C.MAG, reloadT: 0, x: sp.x, y: sp.y, inv: C.SPAWN_INVULN });
+          Object.assign(p, { dead: false, hp: p.maxHp, ammo: p.mag, reloadT: 0, x: sp.x, y: sp.y, inv: C.SPAWN_INVULN });
           this.emit({ t: 'spawn', id: p.id, x: p.x, y: p.y });
         }
         return;
       }
+      if (p.down) {
+        p.bleedT -= dt;
+        if (p.bleedT <= 0) this.bleedOut(p, d);
+        return;
+      }
       if (p.inv > 0) p.inv -= dt;
+      if (p.regen && p.hp < p.maxHp) {
+        p.regenAcc += p.regen * dt;
+        if (p.regenAcc >= 1) { const h = Math.floor(p.regenAcc); p.regenAcc -= h; p.hp = Math.min(p.maxHp, p.hp + h); }
+      }
+      for (let i = this.pickups.length - 1; i >= 0; i--) {
+        const k = this.pickups[i];
+        if (Math.hypot(k.x - p.x, k.y - p.y) > WORLD.PICK_R || p.lives >= C.LIVES_MAX) continue;
+        this.pickups.splice(i, 1);
+        p.lives++;
+        this.emit({ t: 'life', id: p.id, x: k.x, y: k.y, n: p.lives });
+      }
       for (const b of batch) movePlayer(p, b.mx, b.my, dt);
       this.usePlayer(p, inp.use, dt);
       const am = Math.hypot(inp.ax, inp.ay);
@@ -865,9 +930,9 @@
       p.fireCd -= dt;
       if (p.reloadT > 0) {
         p.reloadT -= dt;
-        if (p.reloadT <= 0) { p.reloadT = 0; p.ammo = C.MAG; this.emit({ t: 'reloaded', id: p.id }); }
+        if (p.reloadT <= 0) { p.reloadT = 0; p.ammo = p.mag; this.emit({ t: 'reloaded', id: p.id }); }
       }
-      if (inp.reload && p.reloadT <= 0 && p.ammo < C.MAG) this.startReload(p);
+      if (inp.reload && p.reloadT <= 0 && p.ammo < p.mag) this.startReload(p);
       if (inp.fire && p.fireCd <= 0 && p.reloadT <= 0) {
         if (p.ammo > 0) this.shoot(p);
         else this.startReload(p);
@@ -879,12 +944,23 @@
     usePlayer(p, use, dt) {
       p.useP = 0;
       if (use && !p.useOn) {
-        const it = interactAt(p.x, p.y);
+        const mate = this.downedNear(p);
+        const it = mate ? { kind: 'revive', id: mate.id } : interactAt(p.x, p.y);
         p.useTgt = it; p.useT = 0; p.useDone = false;
-        if (it) {
+        if (it && it.kind !== 'revive') {
           if (it.kind === 'door' && it.s.st === 0) { this.setDoor(it.s, 1); p.useDone = true; }
           else if (it.kind === 'gen') { this.toggleGen(it.s); p.useDone = true; }
           else if (it.kind === 'med') { this.takeMedicine(p); p.useDone = true; }
+        }
+      } else if (use && p.useTgt && !p.useDone && p.useTgt.kind === 'revive') {
+        // hold E next to a downed teammate
+        const m = this.players.get(p.useTgt.id);
+        if (!m || !m.down || Math.hypot(m.x - p.x, m.y - p.y) > C.REVIVE_R + 20) { p.useDone = true; if (m) m.revP = 0; }
+        else {
+          p.useT += dt;
+          const need = C.REVIVE_T * (1 - 0.4 * Math.min(1, p.medic * 0.5 + (p.medic ? 0.5 : 0)));
+          p.useP = Math.min(1, p.useT / need); m.revP = p.useP;
+          if (p.useT >= need) { this.revive(m, p); p.useDone = true; }
         }
       } else if (use && p.useTgt && !p.useDone) {
         const it = p.useTgt, door = it.s;
@@ -894,6 +970,9 @@
           p.useP = Math.min(1, p.useT / WORLD.BARRICADE_T);
           if (p.useT >= WORLD.BARRICADE_T) { this.setDoor(door, door.st === 1 ? 2 : 1); p.useDone = true; }
         }
+      } else if (!use && p.useOn && p.useTgt && p.useTgt.kind === 'revive') {
+        const m = this.players.get(p.useTgt.id); if (m) m.revP = 0;
+        p.useDone = true;
       } else if (!use && p.useOn && p.useTgt && !p.useDone) {
         const door = p.useTgt.s;
         if (p.useTgt.kind === 'door' && door.st === 1 && p.useT < WORLD.TAP) this.setDoor(door, 0);
@@ -922,10 +1001,84 @@
     }
 
     takeMedicine(p) {
-      if (this.medLeft <= 0 || p.hp >= C.P_HP) { this.emit({ t: 'med', id: p.id, fail: 1, left: this.medLeft }); return; }
+      if (this.medLeft <= 0 || p.hp >= p.maxHp) { this.emit({ t: 'med', id: p.id, fail: 1, left: this.medLeft }); return; }
       this.medLeft--;
-      p.hp = Math.min(C.P_HP, p.hp + WORLD.MED_HEAL);
+      p.hp = Math.min(p.maxHp, p.hp + WORLD.MED_HEAL);
       this.emit({ t: 'med', id: p.id, x: p.x, y: p.y, left: this.medLeft });
+    }
+
+    // ---- lives, going down, reviving
+    downedNear(p) {
+      let best = null, bd = C.REVIVE_R;
+      for (const m of this.players.values()) {
+        if (m === p || !m.down) continue;
+        const dd = Math.hypot(m.x - p.x, m.y - p.y);
+        if (dd < bd) { bd = dd; best = m; }
+      }
+      return best;
+    }
+    revive(m, by) {
+      m.down = false; m.revP = 0; m.inv = 1.5;
+      m.hp = Math.min(m.maxHp, C.REVIVE_HP + (by && by.medic ? 30 : 0));
+      this.emit({ t: 'revive', id: m.id, by: by ? by.id : 0, x: m.x, y: m.y });
+    }
+    bleedOut(p, d) {
+      if (!p.down) return;
+      p.down = false; p.dead = true; p.revP = 0; p.lives--; p.deaths++;
+      p.respawnT = p.lives > 0 ? d.respawn : 1e9;
+      p.useTgt = null; p.useP = 0;
+      this.emit({ t: 'pdie', id: p.id, x: p.x, y: p.y, a: Math.round(p.a * 100) / 100, lv: p.lives });
+    }
+
+    // ---- level-up cards
+    gainXp(p, n) {
+      p.xp += n * p.xpMul;
+      while (p.xp >= xpNeed(p.lvl)) { p.xp -= xpNeed(p.lvl); p.lvl++; p.pendLv++; this.emit({ t: 'lvl', id: p.id, l: p.lvl }); }
+      if (!p.offer && p.pendLv > 0) this.offerCards(p);
+    }
+    offerCards(p) {
+      const pool = CARDS.map((c, i) => i).filter((i) => p.cards[i] < CARDS[i].max);
+      if (!pool.length) { p.pendLv = 0; return; }
+      const offer = [];
+      while (offer.length < 3 && pool.length) offer.push(pool.splice(Math.floor(this.rnd() * pool.length), 1)[0]);
+      p.pendLv--; p.offer = offer; p.offerT = C.CARD_T;
+    }
+    takeCard(p, ci) {
+      p.offer = null;
+      p.cards[ci]++;
+      const hp0 = p.maxHp;
+      applyCards(p);
+      if (p.maxHp > hp0 && !p.dead && !p.down) p.hp = Math.min(p.maxHp, p.hp + (p.maxHp - hp0));
+      this.emit({ t: 'card', id: p.id, c: ci });
+      if (p.pendLv > 0) this.offerCards(p);
+    }
+
+    // ---- extra lives around the city; the pharmacy restocks
+    dropLife(at) {
+      let pt = at;
+      for (let i = 0; !pt && i < 30; i++) {
+        const s = MAP.zombieSpawns[Math.floor(this.rnd() * MAP.zombieSpawns.length)];
+        if (!s) break;
+        const x = s.x + (this.rnd() - 0.5) * 60, y = s.y + (this.rnd() - 0.5) * 60;
+        if (pointBlocked(x, y, 18) || [...this.players.values()].some((p) => Math.hypot(p.x - x, p.y - y) < 500)) continue;
+        pt = { x, y };
+      }
+      if (!pt) return;
+      this.pickups.push({ id: this.nextId++, x: Math.round(pt.x), y: Math.round(pt.y), ph: at ? 1 : 0 });
+    }
+    stepPickups(dt) {
+      this.lifeT -= dt;
+      if (this.lifeT <= 0) { this.lifeT = WORLD.LIFE_EVERY; if (this.pickups.filter((k) => !k.ph).length < WORLD.LIFE_ON_MAP) this.dropLife(); }
+      const ph = this.map.pharmacy;
+      if (!ph) return;
+      if (this.medLeft < WORLD.MED && (this.medT -= dt) <= 0) { this.medT = WORLD.MED_REFILL; this.medLeft++; this.emit({ t: 'restock', x: ph.cab.x + ph.cab.w / 2, y: ph.cab.y + ph.cab.h / 2 }); }
+      if (!this.pickups.some((k) => k.ph) && (this.pharmLifeT -= dt) <= 0) {
+        this.pharmLifeT = WORLD.PHARM_LIFE;
+        const it = ph.it, pts = it.spawns.filter((q) => !pointBlocked(q.x, q.y, 18));
+        const q = pts.length ? pts[Math.floor(this.rnd() * pts.length)] : { x: it.x + it.w / 2, y: it.y + it.h / 2 };
+        this.dropLife({ x: q.x, y: q.y });
+        this.emit({ t: 'restock', life: 1, x: q.x, y: q.y });
+      }
     }
 
     // zombies in range that aren't busy chasing someone walk over to have a look
@@ -938,7 +1091,7 @@
 
     // respawn next to a living teammate if possible, else at the start
     safeSpawn() {
-      const mates = [...this.players.values()].filter((p) => !p.dead);
+      const mates = [...this.players.values()].filter(standing);
       if (mates.length) {
         const m = mates[Math.floor(this.rnd() * mates.length)];
         for (let i = 0; i < 12; i++) {
@@ -950,16 +1103,16 @@
     }
 
     startReload(p) {
-      p.reloadT = C.RELOAD;
+      p.reloadT = C.RELOAD * p.reloadMul;
       this.emit({ t: 'reload', id: p.id });
     }
 
     shoot(p) {
       p.ammo--;
-      p.fireCd = C.FIRE_CD;
+      p.fireCd = C.FIRE_CD * p.fireMul;
       const a = p.a + (this.rnd() - 0.5) * 2 * C.SPREAD;
       const mx = p.x + Math.cos(p.a) * 22, my = p.y + Math.sin(p.a) * 22;
-      this.bullets.push({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * C.BULLET_SPEED, vy: Math.sin(a) * C.BULLET_SPEED, life: C.BULLET_LIFE, owner: p.id });
+      this.bullets.push({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * C.BULLET_SPEED, vy: Math.sin(a) * C.BULLET_SPEED, life: C.BULLET_LIFE, owner: p.id, dmg: p.dmg });
       this.emit({ t: 'shot', id: p.id, x: mx, y: my, a });
       // noise attracts the undead
       const hear = C.Z_SHOT_HEAR * (this.map.weather === 'rain' || this.map.weather === 'storm' ? 0.7 : 1); // rain muffles shots
@@ -1009,7 +1162,7 @@
       const shooter = this.players.get(b.owner);
       if (z.state !== 1 && shooter && !shooter.dead) { z.state = 1; z.target = shooter.id; z.lx = shooter.x; z.ly = shooter.y; this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y, k: z.kind }); }
       this.emit({ t: 'hit', id: z.id, x: hx, y: hy, a });
-      this.damageZombie(z, 1, a, b.owner);
+      this.damageZombie(z, b.dmg || 1, a, b.owner);
     }
 
     damageZombie(z, dmg, a, by) {
@@ -1023,7 +1176,7 @@
       const i = this.zombies.indexOf(z);
       if (i >= 0) this.zombies.splice(i, 1);
       const shooter = this.players.get(by);
-      if (shooter) shooter.kills++;
+      if (shooter) { shooter.kills++; this.gainXp(shooter, KINDS[z.kind].xp || 1); }
       this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by, k: z.kind });
       if (z.kind === 5) this.explode(z, by);
     }
@@ -1072,7 +1225,7 @@
       if (this.fireT <= 0 && this.fires.length) {
         this.fireT = 0.5;
         for (const f of this.fires) {
-          for (const p of this.players.values()) if (!p.dead && Math.hypot(p.x - f.x, p.y - f.y) < WORLD.FIRE_R + C.PR) this.hurtPlayer(p, 8, d);
+          for (const p of this.players.values()) if (standing(p) && Math.hypot(p.x - f.x, p.y - f.y) < WORLD.FIRE_R + C.PR) this.hurtPlayer(p, 8, d);
           for (const z of this.zombies.filter((o) => Math.hypot(o.x - f.x, o.y - f.y) < WORLD.FIRE_R + o.r)) this.damageZombie(z, 1, 0, 0);
         }
       }
@@ -1089,7 +1242,7 @@
         this.heliT -= dt;
         if (this.heliT > 0) return;
         this.heliT = WORLD.HELI_EVERY[0] + this.rnd() * (WORLD.HELI_EVERY[1] - WORLD.HELI_EVERY[0]);
-        const alive = [...this.players.values()].filter((p) => !p.dead);
+        const alive = [...this.players.values()].filter(standing);
         const t = alive.length ? alive[Math.floor(this.rnd() * alive.length)] : { x: C.W / 2, y: C.H / 2 };
         const a = this.rnd() * Math.PI * 2, off = (this.rnd() - 0.5) * 600;
         const ca = Math.cos(a), sa = Math.sin(a);
@@ -1105,13 +1258,13 @@
     }
 
     hurtPlayer(p, dmg, d) {
-      if (p.dead || p.inv > 0 || dmg <= 0) return;
+      if (!standing(p) || p.inv > 0 || dmg <= 0) return;
       p.hp -= dmg;
       this.emit({ t: 'phurt', id: p.id, x: p.x, y: p.y });
-      if (p.hp <= 0) {
-        p.hp = 0; p.dead = true; p.respawnT = d.respawn; p.deaths++;
+      if (p.hp <= 0) { // down, not out: a teammate can still pull you back up
+        p.hp = 0; p.down = true; p.bleedT = C.BLEED; p.revP = 0; p.reloadT = 0;
         p.useTgt = null; p.useP = 0;
-        this.emit({ t: 'pdie', id: p.id, x: p.x, y: p.y, a: Math.round(p.a * 100) / 100 });
+        this.emit({ t: 'pdown', id: p.id, x: p.x, y: p.y });
       }
     }
 
@@ -1122,7 +1275,7 @@
         s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
         let hit = null;
         for (const p of this.players.values()) {
-          if (!p.dead && Math.hypot(p.x - s.x, p.y - s.y) < C.PR + 7) { hit = p; break; }
+          if (standing(p) && Math.hypot(p.x - s.x, p.y - s.y) < C.PR + 7) { hit = p; break; }
         }
         if (hit) { this.hurtPlayer(hit, Math.round(Z.SPIT_DMG * d.dmg), d); this.emit({ t: 'acid', x: Math.round(s.x), y: Math.round(s.y), p: 1 }); continue; }
         if (s.life <= 0 || pointBlocked(s.x, s.y, 3)) { this.emit({ t: 'acid', x: Math.round(s.x), y: Math.round(s.y) }); continue; }
@@ -1132,7 +1285,7 @@
     }
 
     stepZombies(dt, d) {
-      const players = [...this.players.values()].filter((p) => !p.dead);
+      const players = [...this.players.values()].filter(standing);
       const sight = C.Z_SIGHT * d.sight * (this.map.weather === 'fog' ? 0.75 : 1); // fog hides you
       for (const z of [...this.zombies]) {
         if (z.hp <= 0) continue; // burst by a chain explosion this tick
@@ -1194,7 +1347,7 @@
             if (act === ACT.SPIT) {
               z.abilityCd = Z.SPIT_CD * (0.8 + this.rnd() * 0.4);
               const tgt = best || this.players.get(z.target);
-              if (tgt && !tgt.dead) {
+              if (tgt && standing(tgt)) {
                 // lead the target a little, but keep it dodgeable
                 const ta = Math.atan2(tgt.y - z.y, tgt.x - z.x) + (this.rnd() - 0.5) * 0.12;
                 const sx = z.x + Math.cos(ta) * (z.r + 4), sy = z.y + Math.sin(ta) * (z.r + 4);
@@ -1314,8 +1467,11 @@
         g: { w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags },
         p: [...this.players.values()].map((p) => ({
           id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp,
-          am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: this.horde ? -1 : Math.ceil(p.respawnT), k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack,
+          am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: p.lives > 0 ? Math.ceil(p.respawnT) : -1, k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack,
           u: p.useP ? Math.round(p.useP * 20) / 20 : 0,
+          lv: p.lives, dn: p.down ? Math.ceil(p.bleedT) : 0, rv: p.revP ? Math.round(p.revP * 20) / 20 : 0,
+          l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, of: p.offer || 0, ot: p.offer ? Math.ceil(p.offerT) : 0,
+          cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: p.spd, fc: Math.round(C.FIRE_CD * p.fireMul * 1000) / 1000,
         })),
         // compact: [id, x, y, angle*100, state, kind, act]
         z: this.zombies.map((z) => [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind, z.act]),
@@ -1325,6 +1481,7 @@
           d: MAP.doors.map((s) => s.st).join(''), b: MAP.barrels.map((s) => (s.gone ? 1 : 0)).join(''),
           g: MAP.gens.map((s) => s.on).join(''), a: MAP.cars.filter((c) => c.alarmT > 0).map((c) => c.id), ph: this.medLeft,
         },
+        pk: this.pickups.map((k) => [k.id, k.x, k.y]),
         h: this.heli ? [Math.round(this.heli.x), Math.round(this.heli.y), Math.round(this.heli.bx), Math.round(this.heli.by)] : 0,
         b: this.bullets.map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) })),
         e: this.events,
@@ -1348,7 +1505,7 @@
   const lampOn = (m, l) => !l.broken && (l.gen == null || !m.gens.length || !!m.gens[l.gen].on);
 
   return {
-    C, Z, ACT, KINDS, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, WEATHERS, WORLD, USE_R,
+    C, Z, ACT, KINDS, CARDS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, WEATHERS, WORLD, USE_R,
     get MAP() { return MAP; }, buildMap, useMap, applyMapState, lampOn, interiorAt, interactAt, rectDist,
     difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp,
   };
