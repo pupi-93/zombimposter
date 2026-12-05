@@ -17,36 +17,66 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="titled">
   <canvas id="game"></canvas>
+  <canvas id="title-art" class="title-art"></canvas>
 
-  <!-- ===== Title / main menu ===== -->
-  <section id="screen-menu" class="screen active">
-    <div class="panel">
+  <!-- ===== Intro: pixel panorama, press start ===== -->
+  <section id="screen-title" class="screen title active">
+    <div class="title-logo">
+      <h1 class="logo big">ZOMB<span>IMPOSTER</span></h1>
+      <div class="drip" aria-hidden="true"></div>
+      <p class="title-sub">Die Stadt gehört jetzt ihnen.</p>
+    </div>
+    <button id="btn-press" class="press">DRÜCKE START</button>
+    <p class="title-foot">Tippen oder beliebige Taste</p>
+  </section>
+
+  <!-- ===== Main menu: two clear ways in ===== -->
+  <section id="screen-menu" class="screen menu">
+    <div class="menu-wrap">
       <h1 class="logo">ZOMB<span>IMPOSTER</span></h1>
       <div class="drip" aria-hidden="true"></div>
-      <p class="tag">Ash Street · Nacht 1</p>
+      <div class="tiles">
+        <button id="btn-go-solo" class="tile"><canvas class="tile-ic" data-n="1"></canvas><b>SOLO</b><small>Allein raus aus der Stadt</small></button>
+        <button id="btn-go-online" class="tile online"><canvas class="tile-ic" data-n="3"></canvas><b>ONLINE</b><small id="online-sub">Mit Freunden · Räume ansehen</small></button>
+      </div>
+      <div class="menu-foot">
+        <button id="btn-menu-name" class="chip">👤 <span id="menu-name">Survivor</span></button>
+        <button id="btn-opts" class="chip">⚙ Optionen</button>
+      </div>
+    </div>
+  </section>
 
+  <!-- ===== Solo ===== -->
+  <section id="screen-solo" class="screen">
+    <div class="panel">
+      <div class="sub-head"><button class="back" data-back aria-label="Zurück">‹</button><h2>SOLO</h2></div>
+      <p class="hint">Du allein gegen die Stadt: Teile für den Truck suchen, raus aufs Land, bis zum Heli durchhalten.</p>
+      <p class="opts-sum" id="solo-opts"></p>
+      <button id="btn-solo" class="btn primary big">▶ SPIEL STARTEN</button>
+      <button id="btn-solo-opts" class="btn">⚙ Optionen</button>
+    </div>
+  </section>
+
+  <!-- ===== Online: rooms, create, join, name ===== -->
+  <section id="screen-online" class="screen">
+    <div class="panel wide">
+      <div class="sub-head"><button class="back" data-back aria-label="Zurück">‹</button><h2>ONLINE</h2><span id="net-status" class="dot">verbinde…</span></div>
       <label class="field">
         <span>Dein Name</span>
         <input id="in-name" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Survivor">
       </label>
-
-      <div class="row">
-        <button id="btn-create" class="btn primary">Raum erstellen</button>
-        <button id="btn-solo" class="btn">Solo testen</button>
+      <div class="rooms">
+        <div class="rooms-head"><span>Offene Räume</span><span id="room-count"></span></div>
+        <ul id="room-list"><li class="empty">Noch keine Räume – erstell einen.</li></ul>
       </div>
-      <button id="btn-opts" class="btn ghost">⚙ Optionen</button>
-
+      <button id="btn-create" class="btn primary">+ Neuen Raum erstellen</button>
       <div class="join">
         <input id="in-code" maxlength="4" autocomplete="off" spellcheck="false" placeholder="CODE">
         <button id="btn-join" class="btn">Beitreten</button>
       </div>
-
-      <div class="rooms">
-        <div class="rooms-head"><span>Offene Räume</span><span id="net-status" class="dot">verbinde…</span></div>
-        <ul id="room-list"><li class="empty">Noch keine Räume – erstell einen.</li></ul>
-      </div>
+      <button id="btn-online-opts" class="btn ghost">⚙ Optionen</button>
     </div>
   </section>
 
@@ -122,6 +152,7 @@
   <script src="sim.js"></script>
   <script src="lobby.js"></script>
   <script src="sprites.js"></script>
+  <script src="title.js"></script>
   <script src="client.js"></script>
 </body>
 </html>

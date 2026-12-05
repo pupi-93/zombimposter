@@ -13,10 +13,21 @@
   const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
   // ============================================================ UI helpers
+  // menu flow: title (intro) → main menu → solo / online → options; quitting a game returns to where it started
+  let menuScreen = 'screen-menu', curScreen = 'screen-title';
+  const MENU_HOME = { 'screen-solo': 1, 'screen-online': 1, 'screen-menu': 1 };
   function show(id) {
+    if (id === 'screen-menu' && curScreen === 'screen-title') { /* keep */ }
+    if (MENU_HOME[id]) menuScreen = id;
+    curScreen = id;
     document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
     document.body.classList.toggle('playing', id === 'screen-game');
+    document.body.classList.toggle('titled', id === 'screen-title');
+    if (window.ZTitle) ZTitle.run(id !== 'screen-game');
+    if (id === 'screen-solo') $('#solo-opts').textContent = optsSummary(myFlags());
+    if (id === 'screen-menu') $('#menu-name').textContent = playerName();
   }
+  const backToMenu = () => show(menuScreen);
   let toastT;
   function toast(msg, ms = 2200) {
     const t = $('#toast');
@@ -272,6 +283,13 @@
   document.addEventListener('selectstart', (e) => { if (!e.target.closest || !e.target.closest('input, textarea')) e.preventDefault(); });
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
+    if (curScreen === 'screen-title') { if (!e.repeat) pressStart(); e.preventDefault(); return; }
+    if (e.code === 'Escape' && !session && curScreen !== 'screen-menu') {
+      if (curScreen === 'screen-opts') $('#btn-opts-back').click();
+      else if (curScreen === 'screen-room') $('#btn-leave').click();
+      else show('screen-menu');
+      return;
+    }
     keys.add(e.code); usingTouch = false; Sfx.init();
     if (/^Digit[123]$/.test(e.code)) { pickReq = +e.code[5]; const b = cardsEl.querySelector(`.card[data-i="${pickReq}"]`); if (b) { b.classList.add('picked'); cardsEl.classList.add('chosen'); } }
     if (e.code === 'KeyQ') wpnReq = true;
@@ -1554,7 +1572,7 @@
     const wasLocal = session && session.local;
     endSession();
     room = null;
-    show('screen-menu');
+    backToMenu();
     if (!wasLocal) net.send({ t: 'leave' });
   });
   $('#btn-end').addEventListener('click', () => net.send({ t: 'end' }));
@@ -1593,8 +1611,22 @@
     renderOpts();
   });
   $('#btn-opts').addEventListener('click', () => openOpts('menu'));
+  $('#btn-solo-opts').addEventListener('click', () => openOpts('solo'));
+  $('#btn-online-opts').addEventListener('click', () => openOpts('online'));
   $('#btn-room-opts').addEventListener('click', () => openOpts('room'));
-  $('#btn-opts-back').addEventListener('click', () => show(optsMode === 'room' && room ? 'screen-room' : 'screen-menu'));
+  $('#btn-opts-back').addEventListener('click', () => show(optsMode === 'room' ? (room ? 'screen-room' : 'screen-online') : 'screen-' + optsMode));
+
+  // ---------------------------------------------------------- title + main menu
+  function pressStart() {
+    if (curScreen !== 'screen-title') return;
+    Sfx.init(); Sfx.record();
+    show('screen-menu');
+  }
+  $('#screen-title').addEventListener('pointerdown', (e) => { e.preventDefault(); pressStart(); });
+  $('#btn-go-solo').addEventListener('click', () => { Sfx.init(); show('screen-solo'); });
+  $('#btn-go-online').addEventListener('click', () => { Sfx.init(); show('screen-online'); });
+  $('#btn-menu-name').addEventListener('click', () => { show('screen-online'); nameInput.focus(); nameInput.select(); });
+  document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => show('screen-menu')));
   function optsSummary(f) {
     const off = ZSim.FLAG_LIST.filter((o) => !(f & o.bit)).map((o) => o.label);
     return off.length ? `Aus: ${off.join(', ')}` : 'Alle Features an';
@@ -1627,7 +1659,7 @@
       ws.onclose = () => {
         this.ok = false;
         this.status('off', 'offline – nur Solo');
-        if (session && !session.local) { endSession(); show('screen-menu'); toast('Verbindung verloren'); }
+        if (session && !session.local) { endSession(); show('screen-online'); toast('Verbindung verloren'); }
         room = null;
         clearTimeout(this.wakeT);
         if (this.mode !== 'ws') return;
@@ -1641,6 +1673,7 @@
       if (!window.Peer || !window.ZLobby) { this.mode = 'off'; return this.status('off', 'nur Solo'); }
       this.mode = 'p2p'; this.ok = true;
       this.status('ok', 'P2P · ohne Server');
+      $('#online-sub').textContent = 'Mit Freunden · per Code';
       $('#room-list').innerHTML = '<li class="empty">Ohne Server keine Raumliste – erstell einen Raum oder nutz Code/Link vom Host.</li>';
       autoJoin();
     },
@@ -1681,7 +1714,7 @@
       toast(msgs[e && e.type] || 'Verbindung fehlgeschlagen');
       this.reset();
       room = null;
-      if (!session) show('screen-menu');
+      if (!session) show('screen-online');
       net.status('ok', 'P2P · ohne Server');
     },
     host(attempt = 0) {
@@ -1733,7 +1766,7 @@
           this.reset();
           if (session && !session.local) endSession();
           room = null;
-          show('screen-menu');
+          show('screen-online');
           toast('Host hat den Raum geschlossen');
           net.status('ok', 'P2P · ohne Server');
         });
@@ -1756,6 +1789,9 @@
 
   function renderRooms(list) {
     const ul = $('#room-list');
+    const open = list.filter((r) => r.state !== 'game' && r.n < r.max).length;
+    $('#online-sub').textContent = list.length ? `${list.length} Raum${list.length > 1 ? 'e' : ''} online · ${open} offen` : 'Mit Freunden · Raum erstellen';
+    $('#room-count').textContent = list.length ? String(list.length) : '';
     if (!list.length) { ul.innerHTML = '<li class="empty">Noch keine Räume – erstell einen.</li>'; return; }
     ul.innerHTML = list.map((r) => `<li data-code="${esc(r.code)}"><b>${esc(r.code)}</b><span>${esc(r.host)}</span><span class="meta">${r.n}/${r.max} · ${r.state === 'game' ? 'läuft' : 'Lobby'}</span></li>`).join('');
   }
@@ -1767,6 +1803,7 @@
   const optsSent = new Set();
   function onRoom(m) {
     room = m;
+    if (curScreen === 'screen-title') menuScreen = 'screen-online';
     const me = m.players.find((p) => p.id === net.id);
     if (m.state === 'game') {
       if (!session || session.local) startSession(new NetSession(net.id));
@@ -1825,7 +1862,7 @@
   $('#btn-solo').addEventListener('click', () => { Sfx.init(); localStorage.setItem('zi-name', nameInput.value.trim()); startSession(new LocalSession(playerName())); });
   $('#btn-ready').addEventListener('click', () => { const me = room && room.players.find((p) => p.id === net.id); net.send({ t: 'ready', v: !(me && me.ready) }); });
   $('#btn-start').addEventListener('click', () => { Sfx.init(); net.send({ t: 'start' }); });
-  $('#btn-leave').addEventListener('click', () => { net.send({ t: 'leave' }); room = null; show('screen-menu'); });
+  $('#btn-leave').addEventListener('click', () => { net.send({ t: 'leave' }); room = null; show('screen-online'); });
   $('#btn-code').addEventListener('click', async () => {
     if (!room) return;
     const url = `${location.origin}${location.pathname}?r=${room.code}`;
@@ -3130,12 +3167,32 @@
       // waiting for first snapshot
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.fillStyle = '#050608'; ctx.fillRect(0, 0, W, H);
     } else {
-      if (!world.built) { buildStatic(); buildRoofs(); }
-      render(dt, 0);
+      // menus sit on the title panorama (own canvas, own loop): nothing to draw here
     }
     requestAnimationFrame(frame);
   }
 
+  // tile figures: tiny pixel survivors (one for solo, a squad for online)
+  (function tileArt() {
+    const FIG = ['..hhh..', '.hhhhh.', '..sss..', '..sss..', '.ccccc.', 'cccccccg', 'c.ccc.gg', 's.ccc...', '..ppp..', '..p.p..', '..p.p..', '.bb.bb.'];
+    const PAL = [{ h: '#3a2a1e', s: '#e0a880', c: '#6a8a3a', p: '#3e4a5a', b: '#2a2220', g: '#20222a' }, { h: '#c8a040', s: '#c89070', c: '#b05a3a', p: '#4a3e36', b: '#2a2220', g: '#20222a' }, { h: '#1e1a18', s: '#a87050', c: '#3a6a8a', p: '#3a3a42', b: '#2a2220', g: '#20222a' }];
+    document.querySelectorAll('canvas.tile-ic').forEach((cv) => {
+      const n = +cv.dataset.n, k = 4, w = 9;
+      cv.width = (n === 1 ? w : w * 3 - 2) * k; cv.height = 13 * k;
+      const g = cv.getContext('2d');
+      const order = n === 1 ? [[0, 0, 0]] : [[2, 0, 1], [1, w * 2 - 2, 1], [0, w - 1, 0]];
+      for (const [pi, ox, oy] of order) FIG.forEach((row, y) => [...row].forEach((ch, x) => {
+        if (ch === '.') return;
+        g.fillStyle = '#000'; g.fillRect((ox + x + 1) * k, (oy + y + 1) * k, k, k);
+      }));
+      for (const [pi, ox, oy] of order) FIG.forEach((row, y) => [...row].forEach((ch, x) => {
+        if (ch === '.') return;
+        g.fillStyle = PAL[pi][ch]; g.fillRect((ox + x) * k, (oy + y) * k, k, k);
+      }));
+    });
+  })();
+  ZTitle.mount($('#title-art'));
+  ZTitle.run(true);
   resize();
   net.connect();
   requestAnimationFrame(frame);

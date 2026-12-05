@@ -55,6 +55,13 @@ Tankstelle wandern, und alle Spieler bekommen denselben Plan, weil nur der Seed 
 Alles lässt sich unter **⚙ Optionen** einzeln abschalten. Im Raum entscheidet der Host für alle.
 Gebäudeschatten sind eine Grafik-Option pro Gerät.
 
+## Titelbild & Menü
+
+- **Intro** (`public/title.js`): Pixel-Panorama über eine verlassene, zugewachsene Kleinstadt kurz vor Sonnenuntergang – Wolken, Krähen, Rauch, schlurfende Zombies. Beliebige Taste / Tippen → Hauptmenü.
+- **Hauptmenü:** zwei Kacheln **SOLO** und **ONLINE**, darunter Name und ⚙ Optionen.
+- **Solo:** Spiel starten oder Optionen. **Online:** Name, Live-Raumliste, Raum erstellen, per Code beitreten, Optionen.
+- Optionen kehren dorthin zurück, wo man sie geöffnet hat; Esc geht eine Ebene zurück. Nach einem Spiel landet man wieder im Solo- bzw. Online-Menü.
+
 ## Starten
 
 ```bash
