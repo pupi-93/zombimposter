@@ -334,8 +334,8 @@
     }
     for (const id of ents.z.keys()) if (!seenZ.has(id)) ents.z.delete(id);
     bullets = s.b; spits = s.s || []; pickups = s.pk || []; bulletsAt = performance.now();
-    updateCards(s.p.find((p) => p.id === myId), s);
     for (const ev of s.e) handleEvent(ev, myId);
+    updateCards(s.p.find((p) => p.id === myId), s);
   }
 
   function vol(x, y) {
@@ -533,7 +533,7 @@
         break;
       }
       case 'card':
-        if (ev.id === myId) { const c = ZSim.CARDS[ev.c]; if (c) toast(`${c.name}: ${c.desc}`); }
+        if (ev.id === myId) { const c = ZSim.CARDS[ev.c]; lastCard = c ? c.name : ''; if (c && !(snap && snap.g.pz)) toast(`${c.name}: ${c.desc}`); }
         break;
       case 'reload': if (ev.id === myId) { reloadStart = performance.now(); Sfx.reload(); } break;
       case 'reloaded': if (ev.id === myId) Sfx.click(); break;
@@ -544,6 +544,7 @@
   // level-up cards: three big buttons over the game (tap one; picked for you when the time runs out)
   const cardsEl = $('#cards');
   let cardsKey = '';
+  let lastCard = '';
   function updateCards(me, s) {
     const paused = !!(s && s.g.pz);
     const wait = paused && me && !me.of ? s.p.filter((p) => p.of).map((p) => p.n) : null;
@@ -562,7 +563,7 @@
     if (wait) {
       bar.style.visibility = 'hidden';
       box.innerHTML = '';
-      cardsEl.querySelector('.cards-title').textContent = `Pause · warte auf ${wait.join(', ')}`;
+      cardsEl.querySelector('.cards-title').textContent = `${lastCard ? lastCard + ' gewählt · ' : ''}Pause · warte auf ${wait.join(', ')}`;
       return;
     }
     if (!wasCards) Sfx.lvl();
