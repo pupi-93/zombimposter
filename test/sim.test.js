@@ -458,11 +458,13 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   assert.ok(p.xp + p.lvl * 1000 > xp0, 'kills give XP');
 }
 
+const difficulty1 = (g) => { const solo = new Game({ flags: 0, seed: g.seed }); solo.addPlayer(1, 'S'); solo.time = g.time; return solo.diff().target; };
 // team XP: one pool, everyone gets cards, round waits for all; 30 s fallback in multiplayer
 {
   const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
   const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B');
-  g.gainXp(a, Sim.xpNeed(1));
+  assert.ok(Math.abs(g.crowd() - (1 + C.CROWD)) < 1e-9 && g.diff().target > difficulty1(g), 'two players: more zombies');
+  g.gainXp(a, Sim.xpNeed(1) * g.crowd());
   assert.ok(g.lvl === 2 && a.lvl === 2 && b.lvl === 2 && a.offer && b.offer, 'shared level, both choose');
   g.pushInput(1, { pick: 1 }); g.step();
   assert.ok(!a.offer && b.offer && g.paused(), 'waits for B');
@@ -494,9 +496,9 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   const tr = g.truck;
   assert.ok(tr && !tr.ready && g.items.length === 3, 'broken truck + 3 parts');
   // level-up cards pause the round: always pick the first one
-  const step = () => { if (g.paused()) { g.pushInput(1, { pick: 1 }); g.pushInput(2, { pick: 1 }); g.step(); } g.step(); };
-  const idle = () => { g.pushInput(1, {}); g.pushInput(2, {}); step(); };
-  const press = (id, n) => { for (let i = 0; i < n; i++) { g.pushInput(id, { use: true }); g.pushInput(id === 1 ? 2 : 1, {}); step(); } idle(); };
+  const unpause = () => { while (g.paused()) { g.pushInput(1, { pick: 1 }); g.pushInput(2, { pick: 1 }); g.step(); } };
+  const idle = () => { unpause(); g.pushInput(1, {}); g.pushInput(2, {}); g.step(); };
+  const press = (id, n) => { for (let i = 0; i < n; i++) { unpause(); g.pushInput(id, { use: true }); g.pushInput(id === 1 ? 2 : 1, {}); g.step(); } idle(); };
   for (const it of g.items.slice()) {
     a.x = it.x; a.y = it.y; idle();
     assert.ok(a.carry === it.k && a.slow < 1, 'picked up part ' + it.k);

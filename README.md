@@ -29,6 +29,8 @@ Drei Teile, ein Ziel: raus hier.
 
 Die Tageszeit wandert mit: Tag in der Stadt (kaum Taschenlampen nötig, Vögel), goldrot-violetter Sonnenuntergang auf der Landstraße (Grillen, Scheinwerfer), Nacht an der Base (Flutlichter zählen).
 
+**Balancing:** Referenz ist **Solo** (von Hand getestet, fühlt sich richtig an). Jeder weitere Spieler bringt **+75 % Zombies und Spawnrate** (Landstraßen-Rudel ebenso), und der gemeinsame XP-Topf füllt sich im Solo-Tempo – zu zweit ist es also nicht halb so schwer. Stellschraube: `C.CROWD` in `public/sim.js`.
+
 Ausschalten unter **⚙ Optionen → Flucht-Modus**: dann klassisch „Überleben bis zur Horde“.
 
 ## Die Stadt

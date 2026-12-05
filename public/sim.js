@@ -29,6 +29,7 @@
     ROUND: 300, // seconds until the horde
     Z_START: 24,
     Z_MAX: 110,
+    CROWD: 0.75, // per extra player: more zombies, faster spawns, XP split (solo is the reference)
     Z_WANDER: 32,
     Z_SEARCH: 80,
     Z_CHASE: 108,
@@ -1134,7 +1135,19 @@
     emit(e) { this.events.push(e); }
 
     // difficulty: the city ramps up over the round; the highway and the landing zone have their own curves
+    // balance reference is solo (tuned by hand, felt right); every extra player still in the game
+    // adds 75 % more zombies and spawn rate, and the shared XP pool fills at solo pace
+    crowd() {
+      let n = 0;
+      for (const p of this.players.values()) if (p.lives > 0 || !p.dead) n++;
+      return 1 + C.CROWD * Math.max(0, Math.min(5, n - 1));
+    }
     diff() {
+      const d = this.baseDiff(), k = this.crowd();
+      if (k > 1) { d.target = Math.min(Math.round(C.Z_MAX * 1.6), Math.round(d.target * k)); d.spawnEvery /= k; }
+      return d;
+    }
+    baseDiff() {
       if (this.stage === 1) {
         const pr = this.truck ? pathProgress(this.map, this.truck.x, this.truck.y) : 0;
         return Object.assign(difficulty(C.ROUND * (0.5 + 0.45 * pr)), { horde: false, target: 50 + Math.round(30 * pr), spawnEvery: 1.4 - 0.7 * pr, hunt: 0.9 });
@@ -1380,7 +1393,7 @@
 
     // ---- level-up cards (the team shares one XP pool and level)
     gainXp(p, n) {
-      this.xp += n * p.xpMul;
+      this.xp += (n * p.xpMul) / this.crowd();
       while (this.xp >= xpNeed(this.lvl)) {
         this.xp -= xpNeed(this.lvl); this.lvl++;
         for (const q of this.players.values()) q.pendLv++;
@@ -2042,7 +2055,7 @@
           const pk = this.packs[i];
           if (Math.hypot(pk.x - tr.x, pk.y - tr.y) > 1400) continue;
           this.packs.splice(i, 1);
-          for (let k = 0; k < pk.n; k++) {
+          for (let k = 0, n = Math.round(pk.n * this.crowd()); k < n; k++) {
             const a = this.rnd() * Math.PI * 2, r = 40 + this.rnd() * 170, x = pk.x + Math.cos(a) * r, y = pk.y + Math.sin(a) * r;
             if (pointBlocked(x, y, 16)) continue;
             const q = this.rnd(), P = pk.p;

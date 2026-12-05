@@ -324,7 +324,7 @@
   let shake = 0, hurtFx = 0, gameTime = 0, hintT = 0, reloadStart = 0;
   let lastGrowl = 0, banner = null;
   // reward feedback ("juice"): floating numbers, XP orbs, combo counter, streak call-outs, hit-stop
-  let floats = [], orbs = [], announce = null, hitStop = 0, xpFlash = 0, orbN = 0, ambT = 3;
+  let xpBar = { x: 40, y: 40 }, floats = [], orbs = [], announce = null, hitStop = 0, xpFlash = 0, orbN = 0, ambT = 3;
   const combo = { n: 0, t: 0, punch: 0, best: 0 };
   const STREAKS = [[2, 'DOPPEL!', '#ffe08a'], [3, 'TRIPLE!', '#ffd27a'], [5, 'MASSAKER!', '#ffb347'], [8, 'BLUTRAUSCH!', '#ff7a3a'],
     [12, 'UNAUFHALTSAM!', '#ff3b5c'], [17, 'ZOMBIEFRESSER!', '#ff4adf'], [25, 'GOTTMODUS!', '#7af0ff'], [35, 'LEGENDE!', '#ffffff']];
@@ -690,8 +690,9 @@
     const n = ev.cb || 1;
     combo.n = n; combo.t = C.COMBO_T; combo.punch = 1; combo.best = Math.max(combo.best, n);
     if (ev.xp) floatText(ev.x, ev.y - 10, `+${ev.xp % 1 ? ev.xp.toFixed(1) : ev.xp} XP`, n >= 3 ? comboCol(n) : '#ffd27a', n >= 5 ? 7 : 6);
-    const cnt = Math.min(10, 2 + Math.round((ev.xp || 1) * 1.5));
-    for (let i = 0; i < cnt; i++) { const aa = Math.random() * 6.28, sp = 90 + Math.random() * 160; orbs.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, t: 0, delay: 0.18 + Math.random() * 0.12 }); }
+    // a few sparks pop out of the kill and fly up into the XP bar (screen space, so they never hide zombies)
+    const cnt = Math.min(5, 1 + Math.round((ev.xp || 1) * 0.8)), s0 = worldToScreen(ev.x, ev.y);
+    for (let i = 0; i < cnt; i++) { const aa = Math.random() * 6.28, sp = (60 + Math.random() * 90) * U; orbs.push({ x: s0.x, y: s0.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, t: 0, delay: 0.06 + Math.random() * 0.08 }); }
     Sfx.ding(n);
     if (ev.k === 2) { hitStop = Math.max(hitStop, 0.09); floatText(ev.x, ev.y - 34, 'BRECHER ERLEDIGT', '#ff9a4a', 6, 1.2); }
     for (let i = STREAKS.length - 1; i >= 0; i--) {
@@ -2625,21 +2626,21 @@
   }
 
   function drawJuice(dt, mp, me) {
-    // XP orbs: burst out of the kill, then home in on me; each one landing ticks up in pitch
-    const k = A * U;
+    // XP sparks: short burst at the kill, then a quick, see-through streak up to the XP bar
     for (const o of orbs) {
       o.t += dt;
-      if (o.t < o.delay || !mp) { o.vx *= Math.exp(-dt * 6); o.vy *= Math.exp(-dt * 6); }
+      if (o.t < o.delay) { o.vx *= Math.exp(-dt * 8); o.vy *= Math.exp(-dt * 8); }
       else {
-        const dx = mp.x - o.x, dy = mp.y - o.y, d = Math.hypot(dx, dy) || 1, sp = 500 + 900 * (o.t - o.delay);
-        o.vx = lerp(o.vx, (dx / d) * sp, 1 - Math.exp(-dt * 10)); o.vy = lerp(o.vy, (dy / d) * sp, 1 - Math.exp(-dt * 10));
-        if (d < 14) { o.done = 1; xpFlash = Math.max(xpFlash, 0.6); if (orbN++ % 2 === 0) Sfx.orb(orbN >> 1); }
+        const dx = xpBar.x - o.x, dy = xpBar.y - o.y, d = Math.hypot(dx, dy) || 1, sp = (700 + 2400 * (o.t - o.delay)) * U;
+        o.vx = lerp(o.vx, (dx / d) * sp, 1 - Math.exp(-dt * 14)); o.vy = lerp(o.vy, (dy / d) * sp, 1 - Math.exp(-dt * 14));
+        if (d < 6 * U) { o.done = 1; xpFlash = Math.max(xpFlash, 0.6); if (orbN++ % 2 === 0) Sfx.orb(orbN >> 1); }
       }
       o.x += o.vx * dt; o.y += o.vy * dt;
-      if (o.t > 2.5) o.done = 1;
-      const s = worldToScreen(o.x, o.y), r = Math.max(2, Math.round(1.5 * U));
-      ctx.fillStyle = 'rgba(255,210,122,0.35)'; ctx.fillRect(Math.round(s.x - r * 1.5), Math.round(s.y - r * 1.5), r * 3, r * 3);
-      ctx.fillStyle = Math.floor((o.t + o.delay) * 20) % 2 ? '#fff4b0' : '#ffd27a'; ctx.fillRect(Math.round(s.x - r / 2), Math.round(s.y - r / 2), r, r);
+      if (o.t > 1.5) o.done = 1;
+      const r = Math.max(2, Math.round(U));
+      ctx.globalAlpha = 0.7;
+      ctx.fillStyle = Math.floor((o.t + o.delay) * 20) % 2 ? '#fff4b0' : '#ffd27a'; ctx.fillRect(Math.round(o.x - r / 2), Math.round(o.y - r / 2), r, r);
+      ctx.globalAlpha = 1;
     }
     orbs = orbs.filter((o) => !o.done);
     if (!orbs.length) orbN = 0;
@@ -2818,6 +2819,7 @@
       const ly = ay + 19 * U;
       pixText(`LV ${me.l || 1}`, x0, ly, Math.round(5 * U), '#ffd27a');
       const xbx = x0 + 22 * U, xbw = 40 * U;
+      xpBar.x = xbx + Math.round((xbw - 2 * U) * clamp(me.xp || 0, 0, 1)); xpBar.y = ly + 2 * U;
       ctx.fillStyle = '#0a0a0e'; ctx.fillRect(xbx, ly, xbw, 4 * U);
       ctx.fillStyle = xpFlash > 0.3 && Math.floor(t * 20) % 2 ? '#fff4b0' : '#ffd27a'; ctx.fillRect(xbx + U, ly + U, Math.round((xbw - 2 * U) * clamp(me.xp || 0, 0, 1)), 2 * U);
       if (xpFlash > 0) { ctx.globalAlpha = xpFlash * 0.6; ctx.fillStyle = '#ffd27a'; ctx.fillRect(xbx - U, ly - U, xbw + 2 * U, 6 * U); ctx.globalAlpha = 1; }
