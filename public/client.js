@@ -174,10 +174,19 @@
   let reloadReq = false;
   let useHeld = false;
 
+  // safe-area insets (notch, home bar) in px – a CSS var holding env() can't be read directly
+  const safeProbe = document.createElement('div');
+  safeProbe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)';
+  document.body.appendChild(safeProbe);
+  function safeInsets() {
+    const cs = getComputedStyle(safeProbe);
+    return { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+  }
+  // sticks sit well inside the screen so every direction (also down-left) has room for the thumb
   function stickHome(side) {
-    const sb = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-b')) || 0;
-    const m = Math.min(110, Math.max(80, Math.min(W, H) * 0.2));
-    return side === 'L' ? { x: m + 10, y: H - m - sb } : { x: W - m - 10, y: H - m - sb };
+    const si = safeInsets();
+    const mx = STICK_R + 48, my = STICK_R + 44;
+    return side === 'L' ? { x: si.l + mx, y: H - si.b - my } : { x: W - si.r - mx, y: H - si.b - my };
   }
   function updateStick(s, x, y) {
     let dx = x - s.bx, dy = y - s.by;
@@ -1949,7 +1958,7 @@
   }
 
   function drawHud(me, t) {
-    const safeT = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-t')) || 0;
+    const safeT = safeInsets().t;
     const x0 = snapU(12), top = snapU(10 + safeT);
     if (me) {
       // health: heart + 10 segments
