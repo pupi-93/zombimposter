@@ -283,3 +283,7 @@ body:not(.titled) .title-art { filter: brightness(0.72) saturate(0.9); }
   #screen-online .field, #screen-online #btn-create, #screen-online .join, #screen-online #btn-online-opts { grid-column: 1; }
   #screen-solo .panel { gap: 10px; padding: 14px 16px; }
 }
+@media (orientation: portrait) {
+  .screen.title > .press { margin-top: 16vh; }
+  .title-foot { margin-top: 0; margin-bottom: auto; }
+}

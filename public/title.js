@@ -1,6 +1,6 @@
 // Title art: a hand-made-looking pixel panorama, generated once per screen size.
 // Looking out over a mid-sized town just before sunset: empty streets, ivy on the walls,
-// trees on the roofs, smoke from a fire nobody puts out – and a few of them shambling about.
+// trees on the roofs – and a few of them shambling about.
 (function () {
   'use strict';
   function rng(seed) {
@@ -30,7 +30,7 @@
   function disc(g, cx, cy, r, c) { g.fillStyle = c; for (let y = -r; y <= r; y++) { const w = Math.floor(Math.sqrt(r * r - y * y + r * 0.5)); g.fillRect(Math.round(cx - w), Math.round(cy + y), w * 2 + 1, 1); } }
 
   function bake() {
-    const W = T.W, H = T.H, HY = Math.round(H * 0.6), rnd = rng(1337);
+    const W = T.W, H = T.H, HY = H - 80, rnd = rng(1337);
     T.HY = HY;
     // ---------- sky + sun (ImageData, ordered dithering into bands)
     const sky = document.createElement('canvas'); sky.width = W; sky.height = H;
@@ -79,7 +79,6 @@
     const rows = [{ base: HY + 22, hMin: 16, hMax: 40, wMin: 14, wMax: 30, shade: 1.0 }, { base: HY + 40, hMin: 12, hMax: 30, wMin: 16, wMax: 34, shade: 0.9 }];
     const WALLS = ['#b07a5e', '#c8b090', '#9a8a80', '#8a96a0', '#c09a6c', '#a87a68', '#a49a88', '#d0c0a0'].map(hex);
     const shadeC = (c, k) => mix(c.map((v) => v * k), hex('#6a5a70'), 0.12);
-    const smokeSpots = [];
     for (const row of rows) {
       for (let x = -6; x < W;) {
         const w = row.wMin + Math.floor(rnd() * (row.wMax - row.wMin)), h = row.hMin + Math.floor(rnd() * (row.hMax - row.hMin));
@@ -107,7 +106,7 @@
           R(g, x - 1, top - 2, w + 2, 2, css(mix(wall, hex('#4a3a50'), 0.3)));
           R(g, x - 1, top - 2, w + 2, 1, css(mix(wall, hex('#ffc890'), 0.5)));
           if (rnd() < 0.4) R(g, x + 2 + Math.floor(rnd() * (w - 6)), top - 6, 3, 4, css(mix(wall, hex('#20182a'), 0.3))); // chimney / vent
-          if (rnd() < 0.18) smokeSpots.push({ x: x + w / 2, y: top - 2 });
+          rnd();
         }
         // nature taking it back: ivy from the ground, moss on the roof, a tree on top now and then
         if (rnd() < 0.55) {
@@ -126,7 +125,6 @@
         R(g, x + 1, ty - r * 2, Math.max(1, r - 1), 1, '#e8d080'); // sunlit crown edge
       }
     }
-    T.smokeSpots = smokeSpots.slice(0, 3);
     // the street in front, cracked and overgrown – the dead walk here
     const st = HY + 46; T.street = st;
     R(g, 0, st, W, 9, '#6e6a70'); R(g, 0, st, W, 1, '#9a948e');
@@ -155,7 +153,7 @@
     T.clouds = Array.from({ length: 6 }, (_, i) => ({ x: rnd() * W, y: 8 + i * (T.HY * 0.11) + rnd() * 6, w: 30 + rnd() * 60, v: 0.6 + rnd() * 1.2 }));
     T.birds = Array.from({ length: 6 }, (_, i) => ({ x: -20 - i * 9 - rnd() * 10, y: T.HY * 0.35 + rnd() * 14, v: 9 + rnd() * 2, ph: rnd() * 6 }));
     T.zeds = Array.from({ length: 7 }, () => ({ x: rnd() * W, dir: rnd() < 0.5 ? -1 : 1, v: 1.2 + rnd() * 1.4, ph: rnd() * 6, lane: Math.floor(rnd() * 3) }));
-    T.smoke = []; T.motes = Array.from({ length: 24 }, () => ({ x: rnd() * W, y: rnd() * T.H, v: 1 + rnd() * 3, ph: rnd() * 6 }));
+    T.motes = Array.from({ length: 24 }, () => ({ x: rnd() * W, y: rnd() * T.H, v: 1 + rnd() * 3, ph: rnd() * 6 }));
   }
 
   function drawCloud(g, c) {
@@ -177,10 +175,6 @@
       R(g, x, y, 1, 1, '#2a1e2e'); R(g, x - 1, y - up, 1, 1, '#2a1e2e'); R(g, x + 1, y - up, 1, 1, '#2a1e2e'); R(g, x - 2, y - up * 2 + 1 - up, 1, 1, '#2a1e2e'); R(g, x + 2, y - up * 2 + 1 - up, 1, 1, '#2a1e2e');
     }
     g.drawImage(T.town, 0, 0);
-    // smoke from a fire nobody puts out
-    for (const s of T.smokeSpots) if (Math.random() < dt * 6) T.smoke.push({ x: s.x, y: s.y, vx: 1.5 + Math.random(), vy: -4 - Math.random() * 2, r: 1, life: 6 });
-    T.smoke = T.smoke.filter((p) => (p.life -= dt) > 0);
-    for (const p of T.smoke) { p.x += p.vx * dt; p.y += p.vy * dt; p.r += dt * 0.7; const a = Math.min(0.5, p.life / 8); g.fillStyle = `rgba(96,88,96,${a})`; const r = Math.round(p.r); g.fillRect(Math.round(p.x) - r, Math.round(p.y) - r, r * 2 + 1, r * 2 + 1); }
     // the dead, shambling down the street
     for (const z of T.zeds) {
       z.x += z.dir * z.v * dt; if (z.x < -6) z.x = W + 4; if (z.x > W + 6) z.x = -4;
@@ -195,7 +189,9 @@
   }
 
   function fit() {
-    const vw = innerWidth, vh = innerHeight, H = 200, W = Math.max(260, Math.min(520, Math.round(H * vw / vh)));
+    // landscape: 200 px tall; portrait: 160 px wide and taller – keeps pixels square, the town sits low, sky above
+    const vw = innerWidth, vh = innerHeight, asp = vw / vh;
+    const W = asp >= 1.1 ? Math.min(520, Math.round(200 * asp)) : 160, H = asp >= 1.1 ? 200 : Math.min(420, Math.round(160 / asp));
     if (W === T.W && H === T.H) return;
     T.W = W; T.H = H; T.cv.width = W; T.cv.height = H;
     bake(); setupActors();

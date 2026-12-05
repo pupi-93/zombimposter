@@ -238,7 +238,7 @@
   function updateStick(s, x, y) {
     let dx = x - s.bx, dy = y - s.by;
     const d = Math.hypot(dx, dy);
-    if (d > STICK_R && s.side === 'R') { // aim stick: base follows the thumb – no "dead" stick when you overshoot
+    if (d > STICK_R) { // base follows the thumb – no "dead" stick when you overshoot
       const over = d - STICK_R;
       s.bx += (dx / d) * over; s.by += (dy / d) * over;
       dx = x - s.bx; dy = y - s.by;
@@ -257,8 +257,7 @@
     const s = e.clientX < W / 2 ? sticks.L : sticks.R;
     if (s.id !== null) return;
     s.id = e.pointerId;
-    if (s.side === 'L') { const h = stickHome('L'); s.bx = h.x; s.by = h.y; } // move pad stays fixed
-    else { s.bx = e.clientX; s.by = e.clientY; }
+    s.bx = e.clientX; s.by = e.clientY; // both sticks centre under the thumb where it lands – no jump, no offset
     updateStick(s, e.clientX, e.clientY);
     cv.setPointerCapture(e.pointerId);
     e.preventDefault();
