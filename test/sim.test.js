@@ -453,6 +453,18 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   assert.ok(p.xp + p.lvl * 1000 > xp0, 'kills give XP');
 }
 
+// combo: quick kills stack, pay bonus XP, expire after COMBO_T
+{
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
+  const p = g.addPlayer(1, 'A');
+  for (let i = 0; i < 3; i++) g.damageZombie(g.spawnZombie(p.x + 300, p.y, 0), 99, 0, p.id);
+  assert.ok(p.combo === 3 && p.bestCombo === 3, 'three quick kills → combo 3');
+  const ev = g.snapshot().e.filter((e) => e.t === 'zdie');
+  assert.ok(ev[2].cb === 3 && ev[2].xp > ev[0].xp, 'combo kill pays more XP');
+  for (let i = 0; i < 30 * (C.COMBO_T + 0.5); i++) { g.pushInput(1, {}); g.step(); }
+  assert.ok(p.combo === 0 && p.bestCombo === 3, 'combo expires, best stays');
+}
+
 // multi-player soak: no NaN
 const g5 = new Game();
 for (let id = 1; id <= 4; id++) g5.addPlayer(id, 'P' + id);

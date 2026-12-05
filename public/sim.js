@@ -42,6 +42,8 @@
     BLEED: 20, // seconds a downed player can wait for a teammate
     REVIVE_T: 3, REVIVE_R: 60, REVIVE_HP: 40,
     CARD_T: 6, // seconds to pick a level-up card before one is chosen
+    COMBO_T: 2.6, // seconds between kills to keep a combo alive
+    CRIT: 0.12, // chance a bullet crits (double damage)
     COLORS: ['#4fd1ff', '#ffb547', '#c77dff', '#5dff9b', '#ff6b8b', '#f4f1de'],
   };
 
@@ -810,7 +812,7 @@
         inv: C.SPAWN_INVULN, kills: 0, deaths: 0, inputs: [], last: sanitizeInput(null), ack: 0,
         useOn: false, useT: 0, useTgt: null, useDone: false, useP: 0,
         lives: C.LIVES, down: false, bleedT: 0, revP: 0,
-        xp: 0, lvl: 1, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
+        xp: 0, lvl: 1, combo: 0, comboT: 0, bestCombo: 0, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
       };
       applyCards(p);
       this.players.set(id, p);
@@ -853,7 +855,7 @@
       // overrun: everyone is out of lives
       if (!this.over && all.length && all.every((p) => p.dead && p.lives <= 0)) {
         this.over = true;
-        this.emit({ t: 'gameover', time: Math.round(this.time), stats: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci, k: p.kills, d: p.deaths })) });
+        this.emit({ t: 'gameover', time: Math.round(this.time), stats: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci, k: p.kills, d: p.deaths, b: p.bestCombo, l: p.lvl })) });
       }
     }
 
@@ -910,6 +912,7 @@
         return;
       }
       if (p.inv > 0) p.inv -= dt;
+      if (p.comboT > 0 && (p.comboT -= dt) <= 0) p.combo = 0;
       if (p.regen && p.hp < p.maxHp) {
         p.regenAcc += p.regen * dt;
         if (p.regenAcc >= 1) { const h = Math.floor(p.regenAcc); p.regenAcc -= h; p.hp = Math.min(p.maxHp, p.hp + h); }
@@ -1161,8 +1164,9 @@
       const a = Math.atan2(b.vy, b.vx);
       const shooter = this.players.get(b.owner);
       if (z.state !== 1 && shooter && !shooter.dead) { z.state = 1; z.target = shooter.id; z.lx = shooter.x; z.ly = shooter.y; this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y, k: z.kind }); }
-      this.emit({ t: 'hit', id: z.id, x: hx, y: hy, a });
-      this.damageZombie(z, b.dmg || 1, a, b.owner);
+      const crit = this.rnd() < C.CRIT;
+      this.emit(crit ? { t: 'hit', id: z.id, x: hx, y: hy, a, cr: 1, by: b.owner } : { t: 'hit', id: z.id, x: hx, y: hy, a, by: b.owner });
+      this.damageZombie(z, (b.dmg || 1) * (crit ? 2 : 1), a, b.owner);
     }
 
     damageZombie(z, dmg, a, by) {
@@ -1176,8 +1180,17 @@
       const i = this.zombies.indexOf(z);
       if (i >= 0) this.zombies.splice(i, 1);
       const shooter = this.players.get(by);
-      if (shooter) { shooter.kills++; this.gainXp(shooter, KINDS[z.kind].xp || 1); }
-      this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by, k: z.kind });
+      let cb = 0, xp = 0;
+      if (shooter) {
+        // combo: kills in quick succession stack up and pay bonus XP (+10 % per step, max +100 %)
+        shooter.kills++;
+        cb = shooter.comboT > 0 ? shooter.combo + 1 : 1;
+        shooter.combo = cb; shooter.comboT = C.COMBO_T;
+        if (cb > shooter.bestCombo) shooter.bestCombo = cb;
+        xp = (KINDS[z.kind].xp || 1) * (1 + 0.1 * Math.min(10, cb - 1));
+        this.gainXp(shooter, xp);
+      }
+      this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by, k: z.kind, cb, xp: Math.round(xp * (shooter ? shooter.xpMul : 1) * 10) / 10 });
       if (z.kind === 5) this.explode(z, by);
     }
 
@@ -1264,6 +1277,7 @@
       if (p.hp <= 0) { // down, not out: a teammate can still pull you back up
         p.hp = 0; p.down = true; p.bleedT = C.BLEED; p.revP = 0; p.reloadT = 0;
         p.useTgt = null; p.useP = 0;
+        p.combo = 0; p.comboT = 0;
         this.emit({ t: 'pdown', id: p.id, x: p.x, y: p.y });
       }
     }
@@ -1467,7 +1481,7 @@
         g: { w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags },
         p: [...this.players.values()].map((p) => ({
           id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp,
-          am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: p.lives > 0 ? Math.ceil(p.respawnT) : -1, k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack,
+          am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: p.lives > 0 ? Math.ceil(p.respawnT) : -1, k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack, cb: p.combo,
           u: p.useP ? Math.round(p.useP * 20) / 20 : 0,
           lv: p.lives, dn: p.down ? Math.ceil(p.bleedT) : 0, rv: p.revP ? Math.round(p.revP * 20) / 20 : 0,
           l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, of: p.offer || 0, ot: p.offer ? Math.ceil(p.offerT) : 0,

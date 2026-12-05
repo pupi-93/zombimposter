@@ -119,6 +119,7 @@ Free-Plan: Der Server schläft nach ~15 Min ohne Spieler ein, der erste Aufruf b
 - **Leben & Wiederbeleben**: jeder hat 3 Leben (max. 5). Bei 0 HP liegst du am Boden und blutest 20 s aus – ein Kumpel holt dich mit **E halten** (3 s) zurück, ohne dass ein Leben weg ist. Steht keiner mehr, bluten alle aus. Extra-Leben (❤) liegen in der Stadt; Runde vorbei, wenn alle keine Leben mehr haben.
 - **Apotheke als Camping-Spot**: der Medizinschrank füllt alle 30 s eine Dosis nach, alle 90 s liegt dort ein Extra-Leben.
 - **Level-up-Karten**: Kills geben Erfahrung (Brecher 4, Spucker/Platzer/Schreier 2, sonst 1). Pro Level 3 Karten zur Wahl (antippen oder 1–3), nach 6 s wird automatisch gewählt: Abzug, Sprinter, Zäh, Wucht, Trommel, Flinke Hände, Adrenalin, Schnell lernen, Sanitäter.
+- **Belohnungs-Feedback**: Combo-Zähler (Kills innerhalb 2,6 s stapeln, +10 % XP pro Stufe bis +100 %), Ansagen (DOPPEL! → MASSAKER! → LEGENDE!), Kill-Töne steigen mit der Combo in der Tonhöhe, kritische Treffer (12 %, doppelter Schaden, „KRIT!“), XP-Orbs fliegen in die Figur, schwebende +XP-Zahlen, Hit-Stop bei großen Momenten, Level-up-Fanfare. Ergebnis-Screen mit persönlichen Rekorden (Kills, Combo, Zeit, Level) pro Gerät.
 - **Solo testen** funktioniert komplett offline im Browser (gleiche Simulation wie der Server).
 
 ## Architektur

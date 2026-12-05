@@ -86,6 +86,14 @@
     beep(v, hi) { this.tone(0.22 * v, hi ? 1250 : 900, hi ? 1250 : 900, 0.18, 'square'); },
     engine(v, on) { this.tone(0.35 * v, on ? 40 : 90, on ? 90 : 30, 0.8, 'sawtooth'); this.noiseHit(0.3 * v, 400, 0.6); },
     lvl() { this.tone(0.2, 440, 660, 0.12, 'square'); setTimeout(() => this.tone(0.2, 660, 990, 0.18, 'square'), 90); },
+    // reward sounds: pitch climbs with the combo (pentatonic, so a kill streak plays a little run)
+    note(n) { return 523.25 * Math.pow(2, ([0, 2, 4, 7, 9][n % 5] + 12 * Math.floor(n / 5)) / 12); },
+    ding(combo) { const f = this.note(Math.min(14, combo - 1)); this.tone(0.16, f, f, 0.09, 'square'); this.tone(0.1, f * 2, f * 2, 0.14, 'sine'); },
+    orb(i) { const f = this.note(5 + (i % 10)); this.tone(0.07, f, f * 1.5, 0.05, 'sine'); },
+    crit() { this.tone(0.22, 1800, 2600, 0.05, 'square'); this.noiseHit(0.3, 6000, 0.05, 'highpass'); },
+    streak(tier) { for (let i = 0; i < 3 + tier; i++) setTimeout(() => this.tone(0.17, this.note(i * 2 + tier), this.note(i * 2 + tier), 0.11, 'square'), i * 65); this.tone(0.35, 70, 40, 0.35, 'sine'); },
+    levelUp() { [0, 2, 4, 7].forEach((n, i) => setTimeout(() => { const f = this.note(n + 5); this.tone(0.2, f, f, 0.16, 'square'); this.tone(0.1, f / 2, f / 2, 0.2, 'triangle'); }, i * 80)); },
+    record() { [0, 4, 7, 9, 12].forEach((n, i) => setTimeout(() => this.tone(0.2, this.note(n), this.note(n), 0.22, 'square'), i * 110)); },
     heal() { this.tone(0.25, 520, 1040, 0.25, 'sine'); setTimeout(() => this.tone(0.2, 780, 1560, 0.3, 'sine'), 120); },
     thunder(v) { this.noiseHit(0.9 * v, 220, 2.2); this.tone(0.5 * v, 55, 30, 1.8, 'sine'); },
     rotor(v) { this.noiseHit(0.35 * v, 260, 0.06); },
@@ -289,6 +297,14 @@
   let snap = null;
   let shake = 0, hurtFx = 0, gameTime = 0, hintT = 0, reloadStart = 0;
   let lastGrowl = 0, banner = null;
+  // reward feedback ("juice"): floating numbers, XP orbs, combo counter, streak call-outs, hit-stop
+  let floats = [], orbs = [], announce = null, hitStop = 0, xpFlash = 0, orbN = 0;
+  const combo = { n: 0, t: 0, punch: 0, best: 0 };
+  const STREAKS = [[2, 'DOPPEL!', '#ffe08a'], [3, 'TRIPLE!', '#ffd27a'], [5, 'MASSAKER!', '#ffb347'], [8, 'BLUTRAUSCH!', '#ff7a3a'],
+    [12, 'UNAUFHALTSAM!', '#ff3b5c'], [17, 'ZOMBIEFRESSER!', '#ff4adf'], [25, 'GOTTMODUS!', '#7af0ff'], [35, 'LEGENDE!', '#ffffff']];
+  const comboCol = (n) => { let c = '#e8e6df'; for (const [k, , col] of STREAKS) if (n >= k) c = col; return c; };
+  function floatText(x, y, str, col, size, dur) { floats.push({ x, y, str, col, size: size || 6, t: 0, dur: dur || 0.9, vx: (Math.random() - 0.5) * 30 }); }
+  function callout(str, col, tier) { announce = { str, col, t: 0, dur: 1.3, tier }; }
   const cam = { x: 0, y: 0 };
 
   function resetWorldState() {
@@ -296,6 +312,7 @@
     bullets = []; particles = []; flashes = []; markers = [];
     spits = []; dying = []; rings = []; booms = []; smoke = []; heli = null; lightning = 0; roofA = new Map();
     snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0; banner = null;
+    floats = []; orbs = []; announce = null; hitStop = 0; xpFlash = 0; combo.n = combo.t = combo.punch = combo.best = 0;
     if (!worldClean.width || worldClean.width !== world.width) buildStatic();
     else { wctx.globalCompositeOperation = 'copy'; wctx.drawImage(worldClean, 0, 0); wctx.globalCompositeOperation = 'source-over'; }
   }
@@ -356,12 +373,16 @@
       case 'hit': {
         const z = ents.z.get(ev.id); if (z) z.hitT = 0.24;
         blood(ev.x, ev.y, ev.a, 8);
+        if (ev.cr) {
+          for (let i = 0; i < 10; i++) { const aa = ev.a + (Math.random() - 0.5) * 1.6, sp = 160 + Math.random() * 260; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.22, max: 0.22, c: Math.random() < 0.5 ? '#fff4b0' : '#ffd27a', s: 2, glow: 1 }); }
+          if (ev.by === myId) { floatText(ev.x, ev.y - 18, 'KRIT!', '#ffe14a', 7, 0.7); Sfx.crit(); }
+        }
         stampBlood(ev.x + Math.cos(ev.a) * 14, ev.y + Math.sin(ev.a) * 14, 6 + Math.random() * 8);
         Sfx.hit(vol(ev.x, ev.y));
         break;
       }
       case 'zdie': {
-        if (ev.k === 5) break; // bloaters burst – handled by 'boom'
+        if (ev.k === 5) { if (ev.by === myId) myKill(ev); break; } // bloaters burst – handled by 'boom'
         const ze = ents.z.get(ev.id);
         blood(ev.x, ev.y, ev.a, ev.k === 2 ? 34 : 22);
         // falls over backwards (away from the shot), slides a little, then stays as a corpse
@@ -369,6 +390,7 @@
         if (ev.k === 2 || Math.random() < 0.3) gibs(ev.x, ev.y, ev.a, ev.k === 2 ? 9 : 5);
         Sfx.zdie(vol(ev.x, ev.y));
         if (ev.by === myId) { shake = Math.max(shake, ev.k === 2 ? 7 : 4); vibrate(15); }
+        if (ev.by === myId) myKill(ev);
         break;
       }
       case 'spit': {
@@ -527,7 +549,13 @@
       case 'lvl': {
         const p = ents.p.get(ev.id);
         if (p) rings.push({ x: p.x, y: p.y, t: 0, dur: 0.6, r: 54, c: '#ffd27a' });
-        if (ev.id === myId) { Sfx.lvl(); vibrate([30, 30, 30]); }
+        if (ev.id === myId && p) {
+          Sfx.levelUp(); vibrate([30, 30, 30, 30, 60]);
+          rings.push({ x: p.x, y: p.y, t: 0.15, dur: 0.8, r: 110, c: '#fff4b0' });
+          for (let i = 0; i < 40; i++) { const aa = Math.random() * 6.28, sp = 80 + Math.random() * 260; particles.push({ x: p.x, y: p.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.6 + Math.random() * 0.5, max: 1.1, c: Math.random() < 0.6 ? '#ffd27a' : '#fff4b0', s: 2, glow: 1 }); }
+          floatText(p.x, p.y - 30, `LEVEL ${ev.l}`, '#ffd27a', 9, 1.4);
+          xpFlash = 1; hitStop = Math.max(hitStop, 0.06);
+        }
         break;
       }
       case 'card':
@@ -536,6 +564,27 @@
       case 'reload': if (ev.id === myId) { reloadStart = performance.now(); Sfx.reload(); } break;
       case 'reloaded': if (ev.id === myId) Sfx.click(); break;
     }
+  }
+
+  // my kill: XP number, orbs flying into me, combo counter, streak call-outs, a short hit-stop on big moments
+  function myKill(ev) {
+    const n = ev.cb || 1;
+    combo.n = n; combo.t = C.COMBO_T; combo.punch = 1; combo.best = Math.max(combo.best, n);
+    if (ev.xp) floatText(ev.x, ev.y - 10, `+${ev.xp % 1 ? ev.xp.toFixed(1) : ev.xp} XP`, n >= 3 ? comboCol(n) : '#ffd27a', n >= 5 ? 7 : 6);
+    const cnt = Math.min(10, 2 + Math.round((ev.xp || 1) * 1.5));
+    for (let i = 0; i < cnt; i++) { const aa = Math.random() * 6.28, sp = 90 + Math.random() * 160; orbs.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, t: 0, delay: 0.18 + Math.random() * 0.12 }); }
+    Sfx.ding(n);
+    if (ev.k === 2) { hitStop = Math.max(hitStop, 0.09); floatText(ev.x, ev.y - 34, 'BRECHER ERLEDIGT', '#ff9a4a', 6, 1.2); }
+    for (let i = STREAKS.length - 1; i >= 0; i--) {
+      const [k, str, col] = STREAKS[i];
+      if (n === k) {
+        callout(str, col, i);
+        Sfx.streak(Math.min(5, i)); vibrate(i < 2 ? 25 : [30, 20, 60]);
+        if (i >= 2) { hitStop = Math.max(hitStop, 0.05 + 0.01 * i); shake = Math.max(shake, 4 + i); }
+        break;
+      }
+    }
+    if (n > 35 && n % 10 === 0) { callout(`${n}ER COMBO!`, '#ffffff', 7); Sfx.streak(5); }
   }
 
   const cardN = (p, id) => +((p && p.cd) || '')[ZSim.CARDS.findIndex((c) => c.id === id)] || 0;
@@ -1067,7 +1116,18 @@
     $('#res-time').textContent = `Überlebt ${fmtTime(ev.time)}`;
     $('#res-sub').textContent = extra ? `davon ${fmtTime(extra)} gegen die Horde` : 'Die Horde hat euch sofort erwischt.';
     const stats = ev.stats.slice().sort((a, b) => b.k - a.k);
-    $('#res-list').innerHTML = stats.map((p) => `<li><span class="swatch" style="color:${C.COLORS[p.c]}"></span>${esc(p.n)}${p.id === myId ? ' <span class="crown" style="color:var(--mute)">(du)</span>' : ''}<span class="state ready">☠ ${p.k}</span><span class="state">✝ ${p.d}</span></li>`).join('');
+    $('#res-list').innerHTML = stats.map((p) => `<li><span class="swatch" style="color:${C.COLORS[p.c]}"></span>${esc(p.n)}${p.id === myId ? ' <span class="crown" style="color:var(--mute)">(du)</span>' : ''}<span class="state ready">☠ ${p.k}</span><span class="state combo">x${p.b || 0}</span><span class="state">✝ ${p.d}</span></li>`).join('');
+    // personal records (per device): beat one and the screen celebrates it
+    const mine = ev.stats.find((p) => p.id === myId);
+    let best = {}; try { best = JSON.parse(localStorage.getItem('zi-best') || '{}'); } catch (e) { /* fresh */ }
+    const rows = mine ? [['k', 'Kills', mine.k, String], ['b', 'Beste Combo', mine.b || 0, (v) => 'x' + v], ['t', 'Überlebt', ev.time, fmtTime], ['l', 'Level', mine.l || 1, String]] : [];
+    let newRec = 0;
+    $('#res-best').innerHTML = rows.map(([key, label, v, f]) => {
+      const old = best[key] || 0, rec = v > old && v > 0;
+      if (rec) { best[key] = v; newRec++; }
+      return `<li class="${rec ? 'rec' : ''}"><span>${label}</span><b>${f(v)}</b><i>${rec ? (old ? 'NEUER REKORD!' : 'ERSTER REKORD') : 'Rekord ' + f(old)}</i></li>`;
+    }).join('');
+    localStorage.setItem('zi-best', JSON.stringify(best));
     const again = $('#btn-again'), hint = $('#res-hint');
     if (session.local) {
       again.textContent = 'Nochmal'; again.style.display = ''; hint.textContent = '';
@@ -1078,8 +1138,8 @@
       const tick = () => { hint.textContent = `Zurück zur Lobby in ${left--} s…`; if (left < 0) clearInterval(resultsTimer); };
       clearInterval(resultsTimer); tick(); resultsTimer = setInterval(tick, 1000);
     }
-    $('#pause').classList.add('hidden');
-    setTimeout(() => $('#results').classList.remove('hidden'), 1200); // let the last bite land
+    $('#pause').classList.add('hidden'); cardsEl.classList.add('hidden');
+    setTimeout(() => { $('#results').classList.remove('hidden'); if (newRec) setTimeout(() => Sfx.record(), 350); }, 1200); // let the last bite land
     vibrate([200, 100, 400]);
   }
   $('#btn-again').addEventListener('click', () => {
@@ -1449,6 +1509,7 @@
 
   function render(dt, alpha) {
     ZSprites.tick(2.5); // sprite build budget for this frame (ms)
+    if (hitStop > 0) { hitStop -= dt; dt *= 0.12; } // big moments: the world holds its breath for a few frames
     gameTime += dt;
     const t = gameTime;
     const live = !!(session && session.me);
@@ -1694,6 +1755,7 @@
     ctx.imageSmoothingEnabled = false;
     drawNames(myId);
     drawOffscreenMates(myId);
+    drawJuice(dt, mp, meData);
     drawHud(meData, t);
     if (usingTouch) drawSticks();
   }
@@ -2039,6 +2101,68 @@
     }
   }
 
+  function drawJuice(dt, mp, me) {
+    // XP orbs: burst out of the kill, then home in on me; each one landing ticks up in pitch
+    const k = A * U;
+    for (const o of orbs) {
+      o.t += dt;
+      if (o.t < o.delay || !mp) { o.vx *= Math.exp(-dt * 6); o.vy *= Math.exp(-dt * 6); }
+      else {
+        const dx = mp.x - o.x, dy = mp.y - o.y, d = Math.hypot(dx, dy) || 1, sp = 500 + 900 * (o.t - o.delay);
+        o.vx = lerp(o.vx, (dx / d) * sp, 1 - Math.exp(-dt * 10)); o.vy = lerp(o.vy, (dy / d) * sp, 1 - Math.exp(-dt * 10));
+        if (d < 14) { o.done = 1; xpFlash = Math.max(xpFlash, 0.6); if (orbN++ % 2 === 0) Sfx.orb(orbN >> 1); }
+      }
+      o.x += o.vx * dt; o.y += o.vy * dt;
+      if (o.t > 2.5) o.done = 1;
+      const s = worldToScreen(o.x, o.y), r = Math.max(2, Math.round(1.5 * U));
+      ctx.fillStyle = 'rgba(255,210,122,0.35)'; ctx.fillRect(Math.round(s.x - r * 1.5), Math.round(s.y - r * 1.5), r * 3, r * 3);
+      ctx.fillStyle = Math.floor((o.t + o.delay) * 20) % 2 ? '#fff4b0' : '#ffd27a'; ctx.fillRect(Math.round(s.x - r / 2), Math.round(s.y - r / 2), r, r);
+    }
+    orbs = orbs.filter((o) => !o.done);
+    if (!orbs.length) orbN = 0;
+    // floating numbers: pop in big, drift up, fade
+    for (const f of floats) {
+      f.t += dt;
+      const p = f.t / f.dur, pop = p < 0.12 ? 1.6 - 5 * p : 1;
+      const s = worldToScreen(f.x + f.vx * f.t, f.y - 40 * f.t);
+      ctx.globalAlpha = clamp(2 - 2 * p, 0, 1);
+      pixText(f.str, s.x, s.y, Math.round(f.size * U * pop * 0.5) * 2, f.col, 'center');
+    }
+    ctx.globalAlpha = 1;
+    floats = floats.filter((f) => f.t < f.dur);
+    if (floats.length > 40) floats.splice(0, floats.length - 40);
+    // combo counter (right of the XP bar) with a draining fuse
+    const snapCb = me ? me.cb || 0 : 0;
+    if (combo.t > 0) combo.t -= dt;
+    if (combo.t <= 0 || (snapCb === 0 && combo.t < C.COMBO_T - 0.4)) combo.n = 0;
+    combo.punch = Math.max(0, combo.punch - dt * 5);
+    if (combo.n >= 2) {
+      const x = snapU(12), y = snapU(10 + safeInsets().t) + 50 * U;
+      const col = comboCol(combo.n), sz = Math.round((8 + Math.min(6, combo.n / 4) + 5 * combo.punch) * U * 0.5) * 2;
+      const wob = combo.n >= 8 ? Math.sin(gameTime * 30) * U * 0.8 : 0;
+      pixText(`x${combo.n}`, x + wob, y, sz, col);
+      txt('COMBO', x, y + sz + 2, Math.max(14, Math.round(8 * U)), col);
+      const bw = 40 * U, fill = clamp(combo.t / C.COMBO_T, 0, 1);
+      ctx.fillStyle = '#0a0a0e'; ctx.fillRect(x, y + sz + 2 + Math.max(14, 8 * U) + 2, bw, 3 * U);
+      ctx.fillStyle = fill < 0.3 && Math.floor(gameTime * 10) % 2 ? '#ff3b3b' : col;
+      ctx.fillRect(x + U, y + sz + 3 + Math.max(14, 8 * U) + 2, Math.round((bw - 2 * U) * fill), U);
+    }
+    // streak call-out: slams in, shakes, fades
+    if (announce) {
+      announce.t += dt;
+      const p = announce.t / announce.dur;
+      if (p >= 1) announce = null;
+      else {
+        const sc = p < 0.1 ? 2.2 - 12 * p : 1 + 0.05 * Math.sin(announce.t * 25) * (1 - p);
+        const sz = Math.round((10 + announce.tier) * U * sc * 0.5) * 2;
+        ctx.globalAlpha = clamp(3 - 3 * p, 0, 1);
+        pixText(announce.str, W / 2 + (Math.random() - 0.5) * announce.tier * (1 - p) * 2, H * 0.4, sz, announce.col, 'center');
+        ctx.globalAlpha = 1;
+      }
+    }
+    xpFlash = Math.max(0, xpFlash - dt * 3);
+  }
+
   function drawHud(me, t) {
     const safeT = safeInsets().t;
     const x0 = snapU(12), top = snapU(10 + safeT);
@@ -2074,7 +2198,8 @@
       pixText(`LV ${me.l || 1}`, x0, ly, Math.round(5 * U), '#ffd27a');
       const xbx = x0 + 22 * U, xbw = 40 * U;
       ctx.fillStyle = '#0a0a0e'; ctx.fillRect(xbx, ly, xbw, 4 * U);
-      ctx.fillStyle = '#ffd27a'; ctx.fillRect(xbx + U, ly + U, Math.round((xbw - 2 * U) * clamp(me.xp || 0, 0, 1)), 2 * U);
+      ctx.fillStyle = xpFlash > 0.3 && Math.floor(t * 20) % 2 ? '#fff4b0' : '#ffd27a'; ctx.fillRect(xbx + U, ly + U, Math.round((xbw - 2 * U) * clamp(me.xp || 0, 0, 1)), 2 * U);
+      if (xpFlash > 0) { ctx.globalAlpha = xpFlash * 0.6; ctx.fillStyle = '#ffd27a'; ctx.fillRect(xbx - U, ly - U, xbw + 2 * U, 6 * U); ctx.globalAlpha = 1; }
     }
     // round timer: countdown to the horde, then survival time
     const small = Math.max(16, Math.round(9 * U));
