@@ -2116,7 +2116,7 @@
       for (const p of snap.p) if (p.dn && p.id !== me.id && Math.hypot(p.x - session.me.x, p.y - session.me.y) < C.REVIVE_R) mate = p;
       const it = mate ? null : ZSim.interactAt(session.me.x, session.me.y);
       useBtn.classList.toggle('near', !!(it || mate));
-      if (mate) txt(`${usingTouch ? 'E' : '[E]'} halten: ${mate.n} wiederbeleben`, W / 2, H - Math.max(70, 40 * U), Math.max(18, Math.round(10 * U)), '#5dff9b', 'center');
+      if (mate) txt(`${usingTouch ? 'E' : '[E]'} halten: ${mate.n} wiederbeleben`, W / 2, H - safeInsets().b - 100, Math.max(18, Math.round(10 * U)), '#5dff9b', 'center');
       if (it) {
         const key = usingTouch ? 'E' : '[E]';
         const d = it.s;
@@ -2125,7 +2125,7 @@
           : d.st === 0 ? `${key} Tür schließen`
           : d.st === 1 ? `${key} öffnen · halten: verbarrikadieren`
           : `${key} halten: Barrikade abreißen`;
-        txt(label, W / 2, H - Math.max(70, 40 * U), Math.max(18, Math.round(10 * U)), '#9be33a', 'center');
+        txt(label, W / 2, H - safeInsets().b - 100, Math.max(18, Math.round(10 * U)), '#9be33a', 'center');
       }
     }
     if (snap && !session.local) {

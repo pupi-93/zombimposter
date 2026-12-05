@@ -112,9 +112,9 @@ input:focus { box-shadow: inset var(--px) var(--px) 0 #000, inset 0 0 0 calc(var
 }
 .icon-btn:active { transform: translateY(2px); }
 #btn-pause { top: calc(10px + var(--safe-t)); right: 12px; }
-#btn-reload { right: 168px; bottom: calc(18px + var(--safe-b)); width: 52px; height: 52px; color: var(--amber); font-size: 16px; }
+#btn-reload { left: calc(50% + 8px); bottom: calc(16px + var(--safe-b)); width: 52px; height: 52px; color: var(--amber); font-size: 16px; }
 #btn-reload.hidden { display: none; }
-#btn-use { right: 168px; bottom: calc(82px + var(--safe-b)); width: 52px; height: 52px; color: var(--acid); font-size: 16px; opacity: 0.45; }
+#btn-use { left: calc(50% - 60px); bottom: calc(16px + var(--safe-b)); width: 52px; height: 52px; color: var(--acid); font-size: 16px; opacity: 0.45; }
 #btn-use.near { opacity: 1; box-shadow: inset var(--px) var(--px) 0 var(--hi), 0 3px 0 #000, 0 0 0 var(--px) var(--acid-d); }
 #btn-use.hidden { display: none; }
 
