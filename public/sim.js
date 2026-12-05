@@ -646,8 +646,10 @@
     const S = (x, y, w, h, kind, extra) => { const s2 = Object.assign({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), kind }, extra || {}); solids.push(s2); return s2; };
     S(-200, -200, W + 400, 200, 'border'); S(-200, H, W + 400, 200, 'border'); S(-200, 0, 200, H, 'border'); S(W, 0, 200, H, 'border');
     const path = [[0, 650], [5650, 650], [5650, 2150], [450, 2150], [450, 3350], [W, 3350]];
+    const TOWN = 2700, FARM = 11500; // along the road: town outskirts → farmland → forest
     const roads = [
-      { x: 0, y: 500, w: 5800, h: RW, o: 'h', lanes: 2 },
+      { x: 0, y: 500, w: TOWN, h: RW, o: 'h', lanes: 2, urban: 1, sw: 80 },
+      { x: TOWN, y: 500, w: 5800 - TOWN, h: RW, o: 'h', lanes: 2 },
       { x: 5500, y: 500, w: RW, h: 1800, o: 'v', lanes: 2 },
       { x: 300, y: 2000, w: 5500, h: RW, o: 'h', lanes: 2 },
       { x: 300, y: 2000, w: RW, h: 1500, o: 'v', lanes: 2 },
@@ -692,11 +694,70 @@
         }
       }
     }
-    // forest on both sides
+    // ---- the landscape changes along the way: outskirts, then farms, then deep forest
+    const zones = [{ kind: 'field', x: 0, y: 0, w: W, h: H }];
+    const lrnd = mulberry32((seed ^ 0x7a11) >>> 0);
+    const alongOf = (x, y) => pathNear(path, x, y).at;
+    const region = (x, y) => { const a = alongOf(x, y); return a < TOWN ? 0 : a < FARM ? 1 : 2; };
+    const roofs = ['#3a2320', '#2c3440', '#3e3a30', '#40262a', '#2e3a2c'];
+    // outskirts: rows of houses behind sidewalks, driveways with cars, street lamps
+    for (const north of [true, false]) {
+      for (let x = 30; x < TOWN - 260;) {
+        const w = 200 + lrnd() * 150, h = 170 + lrnd() * 90, y = north ? 500 - 80 - 34 - h : 800 + 80 + 34;
+        S(x, y, w, h, 'building', { house: 1, roof: Math.floor(lrnd() * roofs.length), s: lrnd() });
+        const gap = 90 + lrnd() * 90;
+        if (gap > 120 && lrnd() < 0.55) S(x + w + gap / 2 - 41, north ? y + h - 176 : y, 82, 176, 'car', { color: ['#5b3a2e', '#38455c', '#6b6b63', '#3e5a43', '#702b2b'][Math.floor(lrnd() * 5)], parked: 1 });
+        if (lrnd() < 0.5) S(x + w * (0.2 + lrnd() * 0.6) - 18, north ? y - 90 : y + h + 54, 36, 36, 'tree', { s: lrnd() });
+        x += w + gap;
+      }
+    }
+    for (let x = 200; x < TOWN; x += 400 + lrnd() * 80) for (const [y, dy] of [[500 - 15, -1], [800 + 15, 1]]) lights.push({ x, y, r: 240, kind: 'lamp', dx: 0, dy, broken: lrnd() < 0.25, flicker: lrnd() < 0.2 });
+    S(TOWN + 60, 500 - 72, 64, 16, 'sign', { end: 1 }); // town limits: name crossed out
+    // farmland: patchwork fields, wooden fences along the road, farmsteads with barn, silo and hay
+    for (let gy = 0; gy < H; gy += 330) for (let gx = 0; gx < W; gx += 430) {
+      const w = 300 + lrnd() * 110, h = 220 + lrnd() * 90, x = gx + lrnd() * (430 - w), y = gy + lrnd() * (330 - h);
+      if (region(x + w / 2, y + h / 2) !== 1 || lrnd() < 0.2) continue;
+      const box = { x: x - SW - 70, y: y - SW - 70, w: w + 2 * SW + 140, h: h + 2 * SW + 140 };
+      if (roads.some((r) => r.x < box.x + box.w && r.x + r.w > box.x && r.y < box.y + box.h && r.y + r.h > box.y)) continue;
+      zones.push({ kind: 'farm', x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), s: lrnd(), v: lrnd() < 0.5 ? 1 : 0 });
+    }
+    for (const r of roads) {
+      if (r.urban) continue;
+      const len = r.o === 'h' ? r.w : r.h;
+      for (const side of [-1, 1]) {
+        for (let a = 0; a < len;) {
+          const seg = 200 + lrnd() * 400, gap = 60 + lrnd() * 260;
+          const cx = r.o === 'h' ? r.x + a + seg / 2 : side < 0 ? r.x - SW - 34 : r.x + r.w + SW + 34;
+          const cy = r.o === 'h' ? (side < 0 ? r.y - SW - 34 : r.y + r.h + SW + 34) : r.y + a + seg / 2;
+          const hx = r.o === 'h' ? seg / 2 : 4, hy = r.o === 'h' ? 4 : seg / 2; // whole rail clear of every other road
+          if (region(cx, cy) === 1 && lrnd() < 0.7 && !roads.some((o) => o !== r && cx + hx > o.x - SW - 60 && cx - hx < o.x + o.w + SW + 60 && cy + hy > o.y - SW - 60 && cy - hy < o.y + o.h + SW + 60)) {
+            r.o === 'h' ? S(cx - seg / 2, cy - 4, seg, 8, 'wfence') : S(cx - 4, cy - seg / 2, 8, seg, 'wfence');
+          }
+          a += seg + gap;
+        }
+      }
+    }
+    for (let k = 0, made = 0; k < 300 && made < 4; k++) {
+      const r = roads[1 + Math.floor(lrnd() * (roads.length - 1))], side = lrnd() < 0.5 ? -1 : 1;
+      const along = 300 + lrnd() * ((r.o === 'h' ? r.w : r.h) - 600);
+      const cx = r.o === 'h' ? r.x + along : side < 0 ? r.x - SW - 260 : r.x + r.w + SW + 260;
+      const cy = r.o === 'h' ? (side < 0 ? r.y - SW - 230 : r.y + r.h + SW + 230) : r.y + along;
+      if (region(cx, cy) !== 1 || !free(cx, cy, 200) || onRoad(cx, cy, SW + 200) || cx < 250 || cy < 250 || cx > W - 250 || cy > H - 250) continue;
+      S(cx - 130, cy - 90, 260, 180, 'building', { barn: 1, s: lrnd() });
+      S(cx + 150, cy - 70, 70, 70, 'silo');
+      for (let i = 0; i < 5; i++) { const hx = cx - 160 + lrnd() * 320, hy = cy + 110 + lrnd() * 60; if (free(hx, hy, 24)) S(hx - 17, hy - 17, 34, 34, 'hay', { s: lrnd() }); }
+      lights.push({ x: cx, y: cy + 104, r: 200, kind: 'lamp', post: 1, flicker: lrnd() < 0.4 });
+      made++;
+    }
+    const inFarm = (x, y) => zones.some((z) => z.kind === 'farm' && x > z.x - 20 && x < z.x + z.w + 20 && y > z.y - 20 && y < z.y + z.h + 20);
+    // trees: a few in town, tree lines on the farms, dense forest at the end
     const trees = [];
-    for (let i = 0; i < 9000 && trees.length < 900; i++) {
+    for (let i = 0; i < 12000 && trees.length < 900; i++) {
       const x = 40 + rnd() * (W - 80), y = 40 + rnd() * (H - 80);
       if (onRoad(x, y, SW + 50)) continue;
+      const rg = region(x, y);
+      if (rg === 0 || (rg === 1 && (lrnd() > 0.16 || inFarm(x, y)))) continue;
+      if (!free(x, y, 30)) continue;
       if (trees.some((t) => Math.abs(t.x - x) < 95 && Math.abs(t.y - y) < 95)) continue;
       trees.push({ x, y });
       S(x - 18, y - 18, 36, 36, 'tree', { s: rnd() });
@@ -716,7 +777,7 @@
     }
     const weather = flags & FLAGS.WEATHER ? WEATHERS[Math.floor(rnd() * 4)] : 'clear';
     return finishMap({
-      seed, flags, weather, stage: 1, rural: 1, solids, lights, decals, roads, zones: [{ kind: 'field', x: 0, y: 0, w: W, h: H }], SW,
+      seed, flags, weather, stage: 1, rural: 1, solids, lights, decals, roads, zones, SW,
       playerSpawns: [{ x: 250, y: 650 }], zombieSpawns, spawn: { x: 250, y: 650 }, barrels: solids.filter((q) => q.kind === 'xbarrel'),
       path, packs, start: { x: 260, y: 650, a: 0 }, exit: { x: W - 260, y: 3200, w: 260, h: 300 },
     });
@@ -794,18 +855,23 @@
       barrels: [],
     });
   }
-  // how far along the highway (0..1) a point is
-  function pathProgress(m, x, y) {
-    if (!m.path) return 0;
+  // nearest point on a polyline: distance along it and the total length
+  function pathNear(path, x, y) {
     let total = 0, best = 1e18, at = 0;
-    for (let i = 0; i < m.path.length - 1; i++) {
-      const [ax, ay] = m.path[i], [bx, by] = m.path[i + 1], len = Math.hypot(bx - ax, by - ay);
-      const t = clamp(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / (len * len), 0, 1);
+    for (let i = 0; i < path.length - 1; i++) {
+      const [ax, ay] = path[i], [bx, by] = path[i + 1], len = Math.hypot(bx - ax, by - ay);
+      const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / (len * len)));
       const d = Math.hypot(ax + (bx - ax) * t - x, ay + (by - ay) * t - y);
       if (d < best) { best = d; at = total + t * len; }
       total += len;
     }
-    return at / total;
+    return { at, total, d: best };
+  }
+  // how far along the highway (0..1) a point is
+  function pathProgress(m, x, y) {
+    if (!m.path) return 0;
+    const n = pathNear(m.path, x, y);
+    return n.at / n.total;
   }
 
   // ---------------------------------------------------------------- spatial grid
@@ -846,7 +912,7 @@
   };
   // what blocks what: open/broken doors and blown-up barrels block nothing; low furniture lets bullets
   // pass; only walls, buildings, shelves and closed doors block sight
-  const LOW = { bench: 1, furn: 1, counter: 1, bars: 1, medcab: 1, fence: 1, sandbag: 1, turret: 1 };
+  const LOW = { bench: 1, furn: 1, counter: 1, bars: 1, medcab: 1, fence: 1, sandbag: 1, turret: 1, wfence: 1, hay: 1, sign: 1 };
   const SIGHT = { building: 1, wall: 1, shelf: 1, door: 1 };
   const blocksMove = (s) => !(s.gone || s.st === 0 || s.st === 3);
   const blocksShot = (s) => blocksMove(s) && !LOW[s.kind];

@@ -108,6 +108,8 @@
       this.mot.o.frequency.setTargetAtTime(38 + speed * 0.16, t, 0.08);
       this.mot.g.gain.setTargetAtTime(level, t, 0.1);
     },
+    bird() { const f = 2400 + Math.random() * 1400; for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i++) setTimeout(() => this.tone(0.035, f, f * 1.25, 0.06, 'sine'), i * 90); },
+    cricket() { const f = 4200 + Math.random() * 600; for (let i = 0; i < 3; i++) setTimeout(() => this.tone(0.02, f, f, 0.025, 'square'), i * 45); },
     record() { [0, 4, 7, 9, 12].forEach((n, i) => setTimeout(() => this.tone(0.2, this.note(n), this.note(n), 0.22, 'square'), i * 110)); },
     heal() { this.tone(0.25, 520, 1040, 0.25, 'sine'); setTimeout(() => this.tone(0.2, 780, 1560, 0.3, 'sine'), 120); },
     thunder(v) { this.noiseHit(0.9 * v, 220, 2.2); this.tone(0.5 * v, 55, 30, 1.8, 'sine'); },
@@ -315,7 +317,7 @@
   let shake = 0, hurtFx = 0, gameTime = 0, hintT = 0, reloadStart = 0;
   let lastGrowl = 0, banner = null;
   // reward feedback ("juice"): floating numbers, XP orbs, combo counter, streak call-outs, hit-stop
-  let floats = [], orbs = [], announce = null, hitStop = 0, xpFlash = 0, orbN = 0;
+  let floats = [], orbs = [], announce = null, hitStop = 0, xpFlash = 0, orbN = 0, ambT = 3;
   const combo = { n: 0, t: 0, punch: 0, best: 0 };
   const STREAKS = [[2, 'DOPPEL!', '#ffe08a'], [3, 'TRIPLE!', '#ffd27a'], [5, 'MASSAKER!', '#ffb347'], [8, 'BLUTRAUSCH!', '#ff7a3a'],
     [12, 'UNAUFHALTSAM!', '#ff3b5c'], [17, 'ZOMBIEFRESSER!', '#ff4adf'], [25, 'GOTTMODUS!', '#7af0ff'], [35, 'LEGENDE!', '#ffffff']];
@@ -790,6 +792,12 @@
         R(g, x, y, w, h, '#121a0e');
         noise(g, rnd, x, y, w, h, ['#16220f', '#0e160b', '#1b2a14', '#101a0c', '#1f2f16'], 0.3);
         for (let i = 0; i < (w * h) / 2500; i++) pellipse(g, x + rnd() * w, y + rnd() * h, 3 + Math.floor(rnd() * 8), 2 + Math.floor(rnd() * 4), rnd() < 0.5 ? '#0c1309' : '#1a2814');
+      } else if (z.kind === 'farm') { // ploughed rows, crop colour per field
+        const crop = [['#3a4a1c', '#4a5c22'], ['#6a5a22', '#8a7430'], ['#24361a', '#2f4520'], ['#2a2116', '#3a2e1e']][Math.floor(z.s * 4)];
+        R(g, x, y, w, h, '#2a2116');
+        noise(g, rnd, x, y, w, h, ['#30261a', '#231c12'], 0.25);
+        if (z.v) { for (let i = x + 2; i < x + w - 2; i += 5) for (let k = y + 2; k < y + h - 2; k++) if (rnd() < 0.9) R(g, i, k, 2, 1, rnd() < 0.5 ? crop[0] : crop[1]); }
+        else { for (let k = y + 2; k < y + h - 2; k += 5) for (let i = x + 2; i < x + w - 2; i++) if (rnd() < 0.9) R(g, i, k, 1, 2, rnd() < 0.5 ? crop[0] : crop[1]); }
       } else if (z.kind === 'yard') {
         R(g, x, y, w, h, '#24252a');
         noise(g, rnd, x, y, w, h, ['#2a2b31', '#1e1f24', '#2d2c2a'], 0.25);
@@ -814,6 +822,12 @@
     const SW = MAP.SW;
     for (const r of MAP.roads) {
       const x = a(r.o === 'h' ? r.x : r.x - SW), y = a(r.o === 'h' ? r.y - SW : r.y), w = a(r.o === 'h' ? r.w : r.w + SW * 2), h = a(r.o === 'h' ? r.h + SW * 2 : r.h);
+      if (r.urban) { // town street: narrower kerb-side pavement
+        const S2 = r.sw || SW, ux = a(r.o === 'h' ? r.x : r.x - S2), uy = a(r.o === 'h' ? r.y - S2 : r.y), uw = a(r.o === 'h' ? r.w : r.w + S2 * 2), uh = a(r.o === 'h' ? r.h + S2 * 2 : r.h);
+        R(g, ux, uy, uw, uh, '#34333a'); noise(g, rnd, ux, uy, uw, uh, ['#3a3940', '#2c2c32'], 0.18);
+        for (let i = ux; i < ux + uw; i += 14) R(g, i, uy, 1, uh, '#28282e');
+        continue;
+      }
       if (MAP.rural) { R(g, x, y, w, h, '#2a2620'); noise(g, rnd, x, y, w, h, ['#332e27', '#221f1a', '#3a342b'], 0.35); continue; }
       R(g, x, y, w, h, '#2a2a31');
       noise(g, rnd, x, y, w, h, ['#303038', '#24242a', '#2e2d33'], 0.18);
@@ -880,7 +894,7 @@
     const g = mini.getContext('2d');
     const m = (v) => Math.round(v * MM);
     R(g, 0, 0, mini.width, mini.height, '#0d0d12');
-    for (const z of MAP.zones) R(g, m(z.x), m(z.y), m(z.w), m(z.h), z.kind === 'park' || z.kind === 'field' ? (z.kind === 'field' ? '#101c10' : '#16301a') : z.kind === 'helipad' ? '#c8b24a' : z.kind === 'yard' ? '#2a2b31' : '#1d1d24');
+    for (const z of MAP.zones) R(g, m(z.x), m(z.y), m(z.w), m(z.h), z.kind === 'park' || z.kind === 'field' ? (z.kind === 'field' ? '#101c10' : '#16301a') : z.kind === 'helipad' ? '#c8b24a' : z.kind === 'farm' ? '#2e2a16' : z.kind === 'yard' ? '#2a2b31' : '#1d1d24');
     for (const r of MAP.roads) R(g, m(r.x), m(r.y), Math.max(2, m(r.w)), Math.max(2, m(r.h)), '#3a3a44');
     for (const s of MAP.solids) if (s.kind === 'building') R(g, m(s.x), m(s.y), Math.max(1, m(s.w)), Math.max(1, m(s.h)), '#22222b');
     for (const it of MAP.interiors) R(g, m(it.x), m(it.y), Math.max(1, m(it.w)), Math.max(1, m(it.h)), it.type === 'pharmacy' ? '#1d3a26' : it.type === 'police' ? '#1f2638' : '#2a2a34');
@@ -925,6 +939,7 @@
     const x = Math.round(s.x * A), y = Math.round(s.y * A), w = Math.round(s.w * A), h = Math.round(s.h * A);
     switch (s.kind) {
       case 'building':
+        if (s.house || s.barn) { drawGable(g, x, y, w, h, s, rnd); break; }
         drawRoof(g, x, y, w, h, rnd);
         if (s.store) { // supermarket: faded sign band + loading hatches
           R(g, x + 3, y + h - 12, w - 6, 9, '#0b0b0e'); R(g, x + 4, y + h - 11, w - 8, 7, '#5a1c1c');
@@ -1011,6 +1026,35 @@
         for (let i = 0; i < (horiz ? w : h); i += 18) horiz ? R(g, x + i, y + 1, 2, h - 2, '#4a4c52') : R(g, x + 1, y + i, w - 2, 2, '#4a4c52');
         break;
       }
+      case 'wfence': { // wooden pasture fence: posts + two rails
+        const horiz = w >= h, L = horiz ? w : h, c = horiz ? y + Math.floor(h / 2) : x + Math.floor(w / 2);
+        for (const o of [-2, 1]) horiz ? R(g, x, c + o, w, 1, rnd() < 0.5 ? '#5a4128' : '#4c3720') : R(g, c + o, y, 1, h, rnd() < 0.5 ? '#5a4128' : '#4c3720');
+        for (let i = 0; i < L; i += 22) horiz ? (R(g, x + i, c - 3, 3, 6, '#2a1d12'), R(g, x + i, c - 3, 3, 1, '#6e5233')) : (R(g, c - 3, y + i, 6, 3, '#2a1d12'), R(g, c - 3, y + i, 6, 1, '#6e5233'));
+        break;
+      }
+      case 'hay': {
+        const cx = x + w / 2, cy = y + h / 2, r = Math.round(w / 2);
+        pcircle(g, cx + 3, cy + 4, r, 'rgba(0,0,0,0.45)');
+        pcircle(g, cx, cy, r, '#3a2e12'); pcircle(g, cx, cy, r - 1, '#a88a3a');
+        for (let k = r - 3; k > 1; k -= 3) { pcircle(g, cx, cy, k, '#8a6e2a'); pcircle(g, cx, cy, k - 1, k % 2 ? '#b8983f' : '#9c7f32'); }
+        R(g, cx - 2, cy - r + 2, 3, 2, '#d0b55a');
+        break;
+      }
+      case 'silo': {
+        const cx = x + w / 2, cy = y + h / 2, r = Math.round(w / 2);
+        pcircle(g, cx + 6, cy + 7, r, 'rgba(0,0,0,0.5)');
+        pcircle(g, cx, cy, r, '#0b0b0e'); pcircle(g, cx, cy, r - 1, '#6a6e72');
+        for (let k = r - 4; k > 3; k -= 4) pcircle(g, cx, cy, k, k % 8 < 4 ? '#5a5e62' : '#727679');
+        pcircle(g, cx - 4, cy - 4, 4, '#9a9ea2'); pcircle(g, cx, cy, 3, '#3a3d40');
+        break;
+      }
+      case 'sign': { // yellow town sign, name crossed out red
+        R(g, x + w / 2 - 1, y + h, 2, 8, '#3a3d44');
+        R(g, x, y, w, h, '#0b0b0e'); R(g, x + 1, y + 1, w - 2, h - 2, '#c8a82a'); R(g, x + 2, y + 2, w - 4, h - 4, '#d8bc3a');
+        for (let i = x + 5; i < x + w - 5; i += 3) R(g, i, y + 3 + (i % 2), 2, 1, '#2a2410');
+        for (let i = 0; i < w - 4; i++) R(g, x + 2 + i, y + h - 3 - Math.round((i / (w - 4)) * (h - 5)), 1, 2, '#b02a22');
+        break;
+      }
       case 'container': {
         R(g, x, y, w, h, '#0b0b0e'); R(g, x + 1, y + 1, w - 2, h - 2, s.color || '#3a4a5a');
         const horiz = w >= h;
@@ -1027,7 +1071,7 @@
     }
   }
 
-  const NO_SHADOW = { border: 1, tree: 1, door: 1, xbarrel: 1, pump: 1, wall: 1, fence: 1, truck: 1, junk: 1, sandbag: 1, turret: 1 };
+  const NO_SHADOW = { wfence: 1, sign: 1, hay: 1, silo: 1, border: 1, tree: 1, door: 1, xbarrel: 1, pump: 1, wall: 1, fence: 1, truck: 1, junk: 1, sandbag: 1, turret: 1 };
   // interior floors, by building type
   function drawFloor(g, it, rnd) {
     const x = Math.round(it.x * A), y = Math.round(it.y * A), w = Math.round(it.w * A), h = Math.round(it.h * A);
@@ -1072,6 +1116,25 @@
         for (let i = 10; i < w - 10; i += 7) if (rnd() < 0.7) R(g, i, h - 9, 4, 3, it.type === 'gas' ? '#e8c35a' : '#b8473a');
       }
       it.roof = cv2;
+    }
+  }
+  // pitched roof: houses (shingles, colour by s.roof) and barns (red planks, white trim)
+  function drawGable(g, x, y, w, h, s, rnd) {
+    const vert = h > w, base = s.barn ? '#6a1e18' : ['#3a2320', '#2c3440', '#3e3a30', '#40262a', '#2e3a2c'][s.roof || 0];
+    const lit = shade(base, 1.35), dark = shade(base, 0.7);
+    R(g, x, y, w, h, '#0b0b0e');
+    if (!vert) { const m = y + Math.floor(h / 2); R(g, x + 1, y + 1, w - 2, m - y - 1, lit); R(g, x + 1, m, w - 2, y + h - 1 - m, dark); }
+    else { const m = x + Math.floor(w / 2); R(g, x + 1, y + 1, m - x - 1, h - 2, lit); R(g, m, y + 1, x + w - 1 - m, h - 2, dark); }
+    const step = s.barn ? 4 : 3;
+    if (!vert) for (let i = y + 2; i < y + h - 1; i += step) for (let k = x + 1 + ((i / step) % 2) * 3; k < x + w - 1; k += s.barn ? w : 6) s.barn ? R(g, x + 1, i, w - 2, 1, shade(base, 0.85)) : R(g, k, i, 1, step - 1, shade(base, 0.8));
+    else for (let i = x + 2; i < x + w - 1; i += step) for (let k = y + 1 + ((i / step) % 2) * 3; k < y + h - 1; k += s.barn ? h : 6) s.barn ? R(g, i, y + 1, 1, h - 2, shade(base, 0.85)) : R(g, i, k, step - 1, 1, shade(base, 0.8));
+    noise(g, rnd, x + 1, y + 1, w - 2, h - 2, [shade(base, 0.6), shade(base, 1.2), '#2a2a22'], 0.08);
+    // ridge
+    vert ? R(g, x + Math.floor(w / 2) - 1, y + 1, 2, h - 2, s.barn ? '#d8d2c0' : shade(base, 0.5)) : R(g, x + 1, y + Math.floor(h / 2) - 1, w - 2, 2, s.barn ? '#d8d2c0' : shade(base, 0.5));
+    if (s.barn) { R(g, x + 1, y + 1, w - 2, 1, '#d8d2c0'); R(g, x + 1, y + h - 2, w - 2, 1, '#d8d2c0'); R(g, x + 1, y + 1, 1, h - 2, '#d8d2c0'); R(g, x + w - 2, y + 1, 1, h - 2, '#d8d2c0'); }
+    else { // chimney
+      const cx = x + 6 + Math.floor((s.s || 0.5) * (w - 18)), cy = vert ? y + 8 : y + 4;
+      R(g, cx, cy, 6, 6, '#0b0b0e'); R(g, cx + 1, cy + 1, 4, 4, '#5a3a2e'); R(g, cx + 2, cy + 2, 2, 2, '#121214');
     }
   }
   function drawRoof(g, x, y, w, h, rnd) {
@@ -1659,6 +1722,7 @@
   function render(dt, alpha) {
     ZSprites.tick(2.5); // sprite build budget for this frame (ms)
     if (hitStop > 0) { hitStop -= dt; dt *= 0.12; } // big moments: the world holds its breath for a few frames
+    if (session) { const tod = curTod(); ambT -= dt; if (ambT <= 0) { ambT = tod === TODS.day ? 2 + Math.random() * 5 : 0.6 + Math.random() * 1.5; if (tod === TODS.day && MAP.weather === 'clear') Sfx.bird(); else if (tod === TODS.dusk && MAP.weather !== 'storm') Sfx.cricket(); } }
     Sfx.motor(truckE && truckE.ready && !truckE.stall && session ? 0.05 + 0.07 * Math.min(1, Math.abs(truckE.v) / 400) * Math.max(0.3, vol(truckE.x, truckE.y)) : 0, truckE ? Math.abs(truckE.v) : 0);
     gameTime += dt;
     const t = gameTime;
@@ -1832,12 +1896,12 @@
     // ---- additive layer (warm glow, flashes, tracers)
     B.setTransform(1, 0, 0, 1, -oxi, -oyi);
     B.globalCompositeOperation = 'lighter';
-    const fog = MAP.weather === 'fog' ? 0.8 : 1;
+    const fog = MAP.weather === 'fog' ? 0.8 : 1, tod = curTod();
     for (const l of MAP.lights) {
-      if (l.kind !== 'fire' && !ZSim.lampOn(MAP, l)) continue;
+      if (l.kind !== 'fire' && (!tod.lamps || !ZSim.lampOn(MAP, l))) continue;
       const f = l.kind === 'fire' ? 0.85 + (ft % 3) * 0.06 : l.flicker ? flicker(t, l.x) : 1;
       const r = l.r * A * 0.85 * fog;
-      glow(B, ap(l.x), ap(l.y), r, l.kind === 'fire' ? 0.2 * f : 0.09 * f, l.kind === 'fire' ? '255,110,30' : l.green ? '120,255,170' : '255,190,110');
+      glow(B, ap(l.x), ap(l.y), r, (l.kind === 'fire' ? 0.2 * f : 0.09 * f) * tod.glow, l.kind === 'fire' ? '255,110,30' : l.green ? '120,255,170' : '255,190,110');
     }
     for (const [, kx, ky] of pickups) glow(B, ap(kx), ap(ky), 26, 0.35 + 0.15 * Math.sin(t * 4), '255,80,110');
     for (const [, k, ix, iy] of items) glow(B, ap(ix), ap(iy), 30, 0.4 + 0.2 * Math.sin(t * 5), k === 0 ? '255,210,90' : k === 1 ? '200,210,230' : '255,90,60');
@@ -1888,12 +1952,13 @@
     drawWeather(B, dt, t);
     if (live) drawWorldOverlays(t, myId, meData, mp, dt);
 
+    colorGrade(B, curTod());
     // vignette + damage, stepped
     B.setTransform(1, 0, 0, 1, 0, 0);
-    const cx = BW / 2, cy = BH / 2, rr = Math.hypot(BW, BH) / 2;
+    const cx = BW / 2, cy = BH / 2, rr = Math.hypot(BW, BH) / 2, vk = curTod().vig;
     const vg = B.createRadialGradient(cx, cy, rr * 0.55, cx, cy, rr);
-    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(0.5, 'rgba(0,0,0,0)'); vg.addColorStop(0.5001, 'rgba(0,0,0,0.25)');
-    vg.addColorStop(0.8, 'rgba(0,0,0,0.25)'); vg.addColorStop(0.8001, 'rgba(0,0,0,0.5)'); vg.addColorStop(1, 'rgba(0,0,0,0.55)');
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(0.5, 'rgba(0,0,0,0)'); vg.addColorStop(0.5001, `rgba(0,0,0,${0.25 * vk})`);
+    vg.addColorStop(0.8, `rgba(0,0,0,${0.25 * vk})`); vg.addColorStop(0.8001, `rgba(0,0,0,${0.5 * vk})`); vg.addColorStop(1, `rgba(0,0,0,${0.55 * vk})`);
     B.fillStyle = vg; B.fillRect(0, 0, BW + 2, BH + 2);
     hurtFx = Math.max(0, hurtFx - dt * 1.8);
     const lowHp = meData && !meData.d && meData.hp <= 30 ? 0.22 + (Math.floor(t * 4) % 2) * 0.1 : 0;
@@ -2281,6 +2346,44 @@
     g.fill('nonzero');
     g.globalCompositeOperation = 'source-over';
   }
+  // time of day: escape mode starts in daylight, drives into the sunset, ends at night
+  // (classic survival stays at night). dark = how much the darkness layer covers, shade = its colour,
+  // glow = strength of lamp/fire glows, grade = colour grading over the lit scene
+  const TODS = {
+    day: { dark: 0.1, shade: '22,26,38', glow: 0.12, lamps: 0, vig: 0.35 },
+    dusk: { dark: 0.4, shade: '46,14,52', glow: 0.7, lamps: 1, vig: 0.75 },
+    night: { dark: 0.94, shade: '4,5,12', glow: 1, lamps: 1, vig: 1 },
+  };
+  function curTod() {
+    if (!session || !(MAP.flags & ZSim.FLAGS.ESCAPE)) return TODS.night; // the menu stays at night
+    return [TODS.day, TODS.dusk, TODS.night][MAP.stage || 0] || TODS.night;
+  }
+  let gradeKey = '', gradeFill = null;
+  function colorGrade(B, tod) {
+    if (tod === TODS.night) return;
+    B.setTransform(1, 0, 0, 1, 0, 0);
+    if (tod === TODS.day) {
+      // lift the night-dark textures into daylight, then a warm, slightly washed-out sun
+      const clear = MAP.weather === 'clear';
+      B.globalCompositeOperation = 'screen'; B.fillStyle = clear ? 'rgb(60,56,46)' : 'rgb(48,50,54)'; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'color-dodge'; B.fillStyle = clear ? 'rgb(112,108,94)' : 'rgb(96,100,108)'; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'multiply'; B.fillStyle = clear ? 'rgb(255,240,214)' : 'rgb(214,222,232)'; B.fillRect(0, 0, BW + 2, BH + 2);
+    } else {
+      // sunset: gold up top fading into rose and violet, a low sun glowing in from the west
+      const key = `${BW}|${BH}`;
+      if (key !== gradeKey) {
+        gradeKey = key;
+        gradeFill = B.createLinearGradient(0, 0, BW * 0.35, BH);
+        gradeFill.addColorStop(0, 'rgb(255,214,150)'); gradeFill.addColorStop(0.5, 'rgb(240,170,160)'); gradeFill.addColorStop(1, 'rgb(150,128,200)');
+      }
+      B.globalCompositeOperation = 'screen'; B.fillStyle = 'rgb(50,32,34)'; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'multiply'; B.fillStyle = gradeFill; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'lighter';
+      glow(B, Math.round(BW * 0.02), Math.round(BH * 0.05), Math.round(Math.max(BW, BH) * 0.6), MAP.weather === 'clear' ? 0.14 : 0.06, '255,150,70');
+    }
+    B.globalCompositeOperation = 'source-over';
+  }
+
   function buildLight(t) {
     if (flash.width !== light.width || flash.height !== light.height) { flash.width = light.width; flash.height = light.height; }
     const L = lctx;
@@ -2289,9 +2392,12 @@
     L.globalCompositeOperation = 'source-over';
     L.clearRect(0, 0, light.width, light.height);
     const wx = MAP.weather;
-    const dark = (wx === 'rain' || wx === 'storm' ? 0.96 : wx === 'fog' ? 0.9 : 0.94) * (1 - Math.min(0.75, lightning * 2.4));
-    L.fillStyle = wx === 'fog' ? `rgba(14,16,20,${dark})` : `rgba(4,5,12,${dark})`;
+    const tod = curTod(), wet = wx === 'rain' || wx === 'storm';
+    const base = tod === TODS.night ? (wet ? 0.96 : wx === 'fog' ? 0.9 : 0.94) : tod.dark + (wet ? 0.14 : wx === 'fog' ? 0.08 : 0);
+    const dark = base * (1 - Math.min(0.75, lightning * 2.4));
+    L.fillStyle = wx === 'fog' ? `rgba(14,16,20,${dark})` : `rgba(${tod.shade},${dark})`;
     L.fillRect(0, 0, light.width, light.height);
+    if (tod === TODS.day) return;
     L.globalCompositeOperation = 'destination-out';
     const pool = (x, y, r, a) => {
       const [lx, ly] = toL(x, y), R2 = r * A;
@@ -2301,7 +2407,7 @@
     const fogK = wx === 'fog' ? 0.8 : 1;
     for (const l of MAP.lights) {
       if (l.kind === 'fire') { pool(l.x, l.y, l.r * fogK * (0.92 + (Math.floor(t * 12) % 3) * 0.04), 0.95); continue; }
-      if (!ZSim.lampOn(MAP, l)) continue;
+      if (!tod.lamps || !ZSim.lampOn(MAP, l)) continue;
       pool(l.x, l.y, l.r * fogK, 0.88 * (l.flicker ? flicker(t, l.x) : 1));
     }
     for (const pf of pumpFires()) pool(pf.x, pf.y, 260 * (0.92 + (Math.floor(t * 12) % 3) * 0.04), 0.95);
@@ -2676,7 +2782,7 @@
       hintT -= 1 / 60;
       ctx.globalAlpha = clamp(hintT, 0, 1);
       txt(usingTouch ? 'LINKS laufen  ·  RECHTS zielen – weiter ziehen = feuern' : 'WASD laufen · Maus zielen · Klick feuern · R nachladen · E benutzen', W / 2, H * 0.24, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
-      txt('Bleib im Licht. Sie hören Schüsse.', W / 2, H * 0.24 + Math.max(20, 12 * U), Math.max(16, Math.round(9 * U)), '#8b8f98', 'center');
+      txt(curTod() === TODS.day ? 'Such die Teile für den Truck. Sie hören Schüsse.' : 'Bleib im Licht. Sie hören Schüsse.', W / 2, H * 0.24 + Math.max(20, 12 * U), Math.max(16, Math.round(9 * U)), '#8b8f98', 'center');
       ctx.globalAlpha = 1;
     }
     if (me && me.dn) {
