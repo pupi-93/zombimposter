@@ -371,7 +371,7 @@ gr.addPlayer(1, 'Solo').lives = 60; // plenty of lives: this run checks the roun
 const seen = { wave: [], horde: 0, over: null };
 let maxZ = 0, worst = 0;
 for (let i = 0; i < 30 * 420 && !seen.over; i++) {
-  gr.pushInput(1, { mx: Math.sin(i / 50), my: Math.cos(i / 70), ax: Math.cos(i / 9), ay: Math.sin(i / 9), fire: i % 2 === 0 });
+  gr.pushInput(1, { mx: Math.sin(i / 50), my: Math.cos(i / 70), ax: Math.cos(i / 9), ay: Math.sin(i / 9), fire: i % 2 === 0, pick: 1 });
   const t = process.hrtime.bigint();
   gr.step();
   worst = Math.max(worst, Number(process.hrtime.bigint() - t) / 1e6);
@@ -443,14 +443,35 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   p.offer = [fire, 1, 2];
   g.pushInput(1, { pick: 1 }); g.step();
   assert.ok(!p.offer && p.cards[fire] === 1 && p.fireMul < 1, 'picked Abzug');
+  // solo: the round is frozen while choosing, with no time limit
   g.gainXp(p, Sim.xpNeed(2));
-  for (let i = 0; i < 30 * (C.CARD_T + 1); i++) { g.pushInput(1, {}); g.step(); }
-  assert.ok(!p.offer && p.cards.reduce((a, b) => a + b, 0) === 2, 'auto-pick after the timer');
+  const t0 = g.time;
+  for (let i = 0; i < 30 * (C.CARD_T + 1); i++) { g.pushInput(1, { mx: 1 }); g.step(); }
+  assert.ok(p.offer && g.time === t0 && g.snapshot().g.pz === 1, 'solo: paused, no auto-pick');
+  g.pushInput(1, { pick: 2 }); g.step();
+  assert.ok(!p.offer && p.cards.reduce((a, b) => a + b, 0) === 2 && !g.snapshot().g.pz, 'picked, round resumes');
   const hpC = Sim.CARDS.findIndex((c) => c.id === 'hp'), mh0 = p.maxHp; p.hp = 50; g.takeCard(p, hpC);
   assert.ok(p.maxHp === mh0 + 20 && p.hp === 70, 'Zäh raises max HP and heals');
   const z = g.spawnZombie(p.x + 100, p.y, 2); const xp0 = p.xp + p.lvl * 1000;
   g.damageZombie(z, 99, 0, p.id);
   assert.ok(p.xp + p.lvl * 1000 > xp0, 'kills give XP');
+}
+
+// team XP: one pool, everyone gets cards, round waits for all; 30 s fallback in multiplayer
+{
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
+  const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B');
+  g.gainXp(a, Sim.xpNeed(1));
+  assert.ok(g.lvl === 2 && a.lvl === 2 && b.lvl === 2 && a.offer && b.offer, 'shared level, both choose');
+  g.pushInput(1, { pick: 1 }); g.step();
+  assert.ok(!a.offer && b.offer && g.paused(), 'waits for B');
+  const t0 = g.time;
+  for (let i = 0; i < 30 * (C.CARD_T + 1); i++) { g.pushInput(1, {}); g.pushInput(2, {}); g.step(); }
+  assert.ok(!b.offer && !g.paused() && g.time > t0, 'B auto-picked after the timer, round resumes');
+  const z = g.spawnZombie(a.x + 2000, a.y, 0); let heard = 0;
+  g.zombies = [z]; z.x = a.x + 300; z.y = a.y; z.state = 0;
+  g.medLeft = 1; a.hp = 50; g.takeMedicine(a); heard = z.state === 2;
+  assert.ok(heard, 'healing makes noise');
 }
 
 // multi-player soak: no NaN

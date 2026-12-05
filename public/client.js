@@ -86,7 +86,7 @@
     beep(v, hi) { this.tone(0.22 * v, hi ? 1250 : 900, hi ? 1250 : 900, 0.18, 'square'); },
     engine(v, on) { this.tone(0.35 * v, on ? 40 : 90, on ? 90 : 30, 0.8, 'sawtooth'); this.noiseHit(0.3 * v, 400, 0.6); },
     lvl() { this.tone(0.2, 440, 660, 0.12, 'square'); setTimeout(() => this.tone(0.2, 660, 990, 0.18, 'square'), 90); },
-    heal() { this.tone(0.25, 520, 1040, 0.25, 'sine'); setTimeout(() => this.tone(0.2, 780, 1560, 0.3, 'sine'), 120); },
+    heal(v = 1) { if (v <= 0.02) return; this.tone(0.25 * v, 520, 1040, 0.25, 'sine'); setTimeout(() => this.tone(0.2 * v, 780, 1560, 0.3, 'sine'), 120); },
     thunder(v) { this.noiseHit(0.9 * v, 220, 2.2); this.tone(0.5 * v, 55, 30, 1.8, 'sine'); },
     rotor(v) { this.noiseHit(0.35 * v, 260, 0.06); },
     rain(on, heavy) {
@@ -334,7 +334,7 @@
     }
     for (const id of ents.z.keys()) if (!seenZ.has(id)) ents.z.delete(id);
     bullets = s.b; spits = s.s || []; pickups = s.pk || []; bulletsAt = performance.now();
-    updateCards(s.p.find((p) => p.id === myId));
+    updateCards(s.p.find((p) => p.id === myId), s);
     for (const ev of s.e) handleEvent(ev, myId);
   }
 
@@ -439,7 +439,8 @@
       }
       case 'med': {
         if (ev.fail) { if (ev.id === myId) toast(ev.left <= 0 ? 'Der Medizinschrank ist leer' : 'Du bist nicht verletzt'); break; }
-        if (ev.id === myId) { Sfx.heal(); vibrate(30); toast(`Verarztet · noch ${ev.left} im Schrank`); }
+        Sfx.heal(ev.id === myId ? 1 : vol(ev.x, ev.y));
+        if (ev.id === myId) { vibrate(30); toast(`Verarztet · noch ${ev.left} im Schrank`); }
         for (let i = 0; i < 14; i++) particles.push({ x: ev.x + (Math.random() - 0.5) * 30, y: ev.y + (Math.random() - 0.5) * 30, vx: (Math.random() - 0.5) * 40, vy: -40 - Math.random() * 60, life: 0.7, max: 0.7, c: '#5dff9b', s: 2, glow: 1 });
         break;
       }
@@ -510,7 +511,8 @@
       case 'revive': {
         const p = ents.p.get(ev.id);
         rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.5, r: 46, c: '#5dff9b' });
-        if (ev.id === myId || ev.by === myId) { Sfx.heal(); vibrate(40); }
+        Sfx.heal(ev.id === myId || ev.by === myId ? 1 : vol(ev.x, ev.y));
+        if (ev.id === myId || ev.by === myId) vibrate(40);
         if (ev.id === myId) toast('Wiederbelebt!');
         else if (ev.by === myId && p && p.data) toast(`${p.data.n} wiederbelebt`);
         break;
@@ -542,15 +544,28 @@
   // level-up cards: three big buttons over the game (tap one; picked for you when the time runs out)
   const cardsEl = $('#cards');
   let cardsKey = '';
-  function updateCards(me) {
-    const key = me && me.of ? me.of.join(',') + '|' + me.l : '';
-    if (me && me.of) cardsEl.querySelector('.cards-time').style.width = `${clamp(me.ot / C.CARD_T, 0, 1) * 100}%`;
+  function updateCards(me, s) {
+    const paused = !!(s && s.g.pz);
+    const wait = paused && me && !me.of ? s.p.filter((p) => p.of).map((p) => p.n) : null;
+    const key = me && me.of ? me.of.join(',') + '|' + me.l : wait ? 'w|' + wait.join(',') : '';
+    const bar = cardsEl.querySelector('.cards-bar');
+    if (me && me.of) {
+      bar.style.visibility = me.ot ? '' : 'hidden';
+      cardsEl.querySelector('.cards-time').style.width = `${clamp(me.ot / C.CARD_T, 0, 1) * 100}%`;
+    }
     if (key === cardsKey) return;
+    const wasCards = cardsKey && cardsKey[0] !== 'w';
     cardsKey = key;
     cardsEl.classList.toggle('hidden', !key);
     if (!key) return;
-    Sfx.lvl();
     const box = cardsEl.querySelector('.cards-row');
+    if (wait) {
+      bar.style.visibility = 'hidden';
+      box.innerHTML = '';
+      cardsEl.querySelector('.cards-title').textContent = `Pause · warte auf ${wait.join(', ')}`;
+      return;
+    }
+    if (!wasCards) Sfx.lvl();
     box.innerHTML = me.of.map((ci, i) => {
       const c = ZSim.CARDS[ci], n = cardN(me, c.id);
       return `<button class="card" data-i="${i + 1}"><b>${c.name}</b><span>${c.desc}</span><i>${'▮'.repeat(n + 1)}${'▯'.repeat(Math.max(0, c.max - n - 1))}</i></button>`;
@@ -1003,7 +1018,7 @@
       applySnapshot(s, this.myId);
       const sp = s.p.find((p) => p.id === this.myId);
       if (!sp) return;
-      if (!this.me || sp.d || sp.dn) { this.me = { x: sp.x, y: sp.y, px: sp.x, py: sp.y, spd: sp.sp }; this.pending = []; return; }
+      if (!this.me || sp.d || sp.dn || s.g.pz) { this.me = { x: sp.x, y: sp.y, px: sp.x, py: sp.y, spd: sp.sp }; this.pending = []; return; }
       this.me.spd = sp.sp;
       // reconcile: server position at last acked input + replay of unacked inputs
       this.pending = this.pending.filter((i) => i.seq > sp.ack);
@@ -1019,7 +1034,7 @@
       net.send(Object.assign({ t: 'in' }, inp, { fire: inp.fire ? 1 : 0, reload: inp.reload ? 1 : 0, use: inp.use ? 1 : 0 }));
       const sp = snap && snap.p.find((p) => p.id === this.myId);
       this.me.px = this.me.x; this.me.py = this.me.y;
-      if (sp && (sp.d || sp.dn)) return;
+      if (sp && (sp.d || sp.dn || snap.g.pz)) return;
       this.pending.push({ seq: inp.seq, mx: inp.mx, my: inp.my });
       if (this.pending.length > 90) this.pending.shift();
       ZSim.movePlayer(this.me, inp.mx, inp.my, C.TICK);

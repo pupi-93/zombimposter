@@ -41,7 +41,7 @@
     LIVES: 3, LIVES_MAX: 5, // lives per player; extra ones lie around the city
     BLEED: 20, // seconds a downed player can wait for a teammate
     REVIVE_T: 3, REVIVE_R: 60, REVIVE_HP: 40,
-    CARD_T: 6, // seconds to pick a level-up card before one is chosen
+    CARD_T: 30, // seconds to pick a level-up card before one is chosen
     COLORS: ['#4fd1ff', '#ffb547', '#c77dff', '#5dff9b', '#ff6b8b', '#f4f1de'],
   };
 
@@ -737,6 +737,7 @@
     constructor(opts) {
       opts = opts || {};
       this.time = 0;
+      this.xp = 0; this.lvl = 1;
       this.players = new Map();
       this.zombies = [];
       this.bullets = [];
@@ -810,7 +811,7 @@
         inv: C.SPAWN_INVULN, kills: 0, deaths: 0, inputs: [], last: sanitizeInput(null), ack: 0,
         useOn: false, useT: 0, useTgt: null, useDone: false, useP: 0,
         lives: C.LIVES, down: false, bleedT: 0, revP: 0,
-        xp: 0, lvl: 1, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
+        xp: this.xp, lvl: this.lvl, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
       };
       applyCards(p);
       this.players.set(id, p);
@@ -832,6 +833,8 @@
     step(dt) {
       dt = dt || C.TICK;
       MAP = this.map;
+      // level-up cards: the whole round freezes until everybody has picked
+      if (this.stepCards(dt)) return;
       this.time += dt;
       const d = difficulty(this.time);
       if (!this.over) {
@@ -887,13 +890,6 @@
       const inp = batch[batch.length - 1];
       p.last = inp;
       p.ack = inp.seq;
-      // level-up cards: a tap picks (1–3); after CARD_T one is picked for you
-      if (p.offer) {
-        const pick = batch.reduce((v, b) => b.pick || v, 0);
-        p.offerT -= dt;
-        if (pick && pick <= p.offer.length) this.takeCard(p, p.offer[pick - 1]);
-        else if (p.offerT <= 0) this.takeCard(p, p.offer[0]);
-      }
       if (p.dead) {
         if (p.lives <= 0) return; // out of lives: spectating
         p.respawnT -= dt;
@@ -1005,6 +1001,7 @@
       this.medLeft--;
       p.hp = Math.min(p.maxHp, p.hp + WORLD.MED_HEAL);
       this.emit({ t: 'med', id: p.id, x: p.x, y: p.y, left: this.medLeft });
+      this.noise(p.x, p.y, 600, 10); // patching up isn't quiet
     }
 
     // ---- lives, going down, reviving
@@ -1021,6 +1018,7 @@
       m.down = false; m.revP = 0; m.inv = 1.5;
       m.hp = Math.min(m.maxHp, C.REVIVE_HP + (by && by.medic ? 30 : 0));
       this.emit({ t: 'revive', id: m.id, by: by ? by.id : 0, x: m.x, y: m.y });
+      this.noise(m.x, m.y, 450, 8);
     }
     bleedOut(p, d) {
       if (!p.down) return;
@@ -1030,11 +1028,31 @@
       this.emit({ t: 'pdie', id: p.id, x: p.x, y: p.y, a: Math.round(p.a * 100) / 100, lv: p.lives });
     }
 
-    // ---- level-up cards
+    // ---- level-up cards (the team shares one XP pool and level)
     gainXp(p, n) {
-      p.xp += n * p.xpMul;
-      while (p.xp >= xpNeed(p.lvl)) { p.xp -= xpNeed(p.lvl); p.lvl++; p.pendLv++; this.emit({ t: 'lvl', id: p.id, l: p.lvl }); }
-      if (!p.offer && p.pendLv > 0) this.offerCards(p);
+      this.xp += n * p.xpMul;
+      while (this.xp >= xpNeed(this.lvl)) {
+        this.xp -= xpNeed(this.lvl); this.lvl++;
+        for (const q of this.players.values()) q.pendLv++;
+        this.emit({ t: 'lvl', id: p.id, l: this.lvl });
+      }
+      for (const q of this.players.values()) { q.lvl = this.lvl; q.xp = this.xp; if (!q.offer && q.pendLv > 0) this.offerCards(q); }
+    }
+    paused() { for (const p of this.players.values()) if (p.offer) return true; return false; }
+    // while anyone is choosing, only card picks are processed; in multiplayer a pick is made for you after CARD_T
+    stepCards(dt) {
+      if (!this.paused()) return false;
+      const multi = this.players.size > 1;
+      for (const p of this.players.values()) {
+        const batch = p.inputs.splice(0);
+        if (batch.length) { p.last = batch[batch.length - 1]; p.ack = p.last.seq; }
+        if (!p.offer) continue;
+        const pick = batch.reduce((v, b) => b.pick || v, 0);
+        if (multi) p.offerT -= dt;
+        if (pick && pick <= p.offer.length) this.takeCard(p, p.offer[pick - 1]);
+        else if (p.offerT <= 0) this.takeCard(p, p.offer[0]);
+      }
+      return true;
     }
     offerCards(p) {
       const pool = CARDS.map((c, i) => i).filter((i) => p.cards[i] < CARDS[i].max);
@@ -1464,13 +1482,13 @@
       const r = (v) => Math.round(v * 10) / 10;
       const snap = {
         t: r(this.time),
-        g: { w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags },
+        g: { w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags, pz: this.paused() ? 1 : 0 },
         p: [...this.players.values()].map((p) => ({
           id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp,
           am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: p.lives > 0 ? Math.ceil(p.respawnT) : -1, k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack,
           u: p.useP ? Math.round(p.useP * 20) / 20 : 0,
           lv: p.lives, dn: p.down ? Math.ceil(p.bleedT) : 0, rv: p.revP ? Math.round(p.revP * 20) / 20 : 0,
-          l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, of: p.offer || 0, ot: p.offer ? Math.ceil(p.offerT) : 0,
+          l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, of: p.offer || 0, ot: p.offer && this.players.size > 1 ? Math.ceil(p.offerT) : 0,
           cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: p.spd, fc: Math.round(C.FIRE_CD * p.fireMul * 1000) / 1000,
         })),
         // compact: [id, x, y, angle*100, state, kind, act]
