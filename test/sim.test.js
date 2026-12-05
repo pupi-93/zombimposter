@@ -255,7 +255,8 @@ const entranceWithDoor = (gw) => { for (const it of gw.map.interiors) for (const
 // explosive barrels: a shot sets one off, it chains into the next and shreds zombies
 {
   const { gw, pl } = world();
-  const b1 = gw.map.barrels.find((b) => b.kind === 'xbarrel');
+  const pair = (b) => b.kind === 'xbarrel' && gw.map.barrels.some((o) => o !== b && o.kind === 'xbarrel' && Sim.rectDist(b.x, b.y, o) < 100);
+  const b1 = gw.map.barrels.find(pair) || gw.map.barrels.find((b) => b.kind === 'xbarrel');
   const b2 = gw.map.barrels.find((b) => b !== b1 && Sim.rectDist(b1.x, b1.y, b) < 100) || null;
   const zs = [gw.spawnZombie(b1.x + 50, b1.y + 60, 0), gw.spawnZombie(b1.x - 50, b1.y + 40, 2)];
   pl.x = b1.x + 13 - 300; pl.y = b1.y + 13;
@@ -472,6 +473,81 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   g.zombies = [z]; z.x = a.x + 300; z.y = a.y; z.state = 0;
   g.medLeft = 1; a.hp = 50; g.takeMedicine(a); heard = z.state === 2;
   assert.ok(heard, 'healing makes noise');
+}
+
+// combo: quick kills stack, pay bonus XP, expire after COMBO_T
+{
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
+  const p = g.addPlayer(1, 'A');
+  for (let i = 0; i < 3; i++) g.damageZombie(g.spawnZombie(p.x + 300, p.y, 0), 99, 0, p.id);
+  assert.ok(p.combo === 3 && p.bestCombo === 3, 'three quick kills → combo 3');
+  const ev = g.snapshot().e.filter((e) => e.t === 'zdie');
+  assert.ok(ev[2].cb === 3 && ev[2].xp > ev[0].xp, 'combo kill pays more XP');
+  for (let i = 0; i < 30 * (C.COMBO_T + 0.5); i++) { g.pushInput(1, {}); g.step(); }
+  assert.ok(p.combo === 0 && p.bestCombo === 3, 'combo expires, best stays');
+}
+
+// escape mode: parts → truck runs → board → drive out → highway → landing zone → build → heli → win
+{
+  const g = new Game({ seed: 77 }); g.zombies = []; g.spawnWaves = () => {};
+  const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B');
+  const tr = g.truck;
+  assert.ok(tr && !tr.ready && g.items.length === 3, 'broken truck + 3 parts');
+  // level-up cards pause the round: always pick the first one
+  const step = () => { if (g.paused()) { g.pushInput(1, { pick: 1 }); g.pushInput(2, { pick: 1 }); g.step(); } g.step(); };
+  const idle = () => { g.pushInput(1, {}); g.pushInput(2, {}); step(); };
+  const press = (id, n) => { for (let i = 0; i < n; i++) { g.pushInput(id, { use: true }); g.pushInput(id === 1 ? 2 : 1, {}); step(); } idle(); };
+  for (const it of g.items.slice()) {
+    a.x = it.x; a.y = it.y; idle();
+    assert.ok(a.carry === it.k && a.slow < 1, 'picked up part ' + it.k);
+    a.x = tr.x; a.y = tr.y - 70; idle();
+    press(1, 30 * (Sim.ESC.INSTALL_T + 0.3));
+    assert.ok(tr.parts[it.k] === 1 && a.carry == null, 'installed part ' + it.k);
+  }
+  assert.ok(tr.ready && g.snapshot().e.length >= 0, 'truck runs');
+  a.x = tr.x; a.y = tr.y - 70; idle(); press(1, 1);
+  assert.strictEqual(a.seat, 0, 'first in drives');
+  b.x = tr.x; b.y = tr.y + 70; idle(); press(2, 1);
+  assert.ok(b.seat > 0, 'second rides along');
+  assert.ok(tr.solid.gone, 'truck no longer a parked obstacle');
+  const x0 = tr.x;
+  for (let i = 0; i < 60; i++) { g.pushInput(1, { mx: 1 }); g.pushInput(2, { ax: 1, fire: true }); g.step(); }
+  assert.ok(tr.x > x0 + 100 && Math.hypot(b.x - Sim.seatPos(tr, b.seat).x, b.y - Sim.seatPos(tr, b.seat).y) < 1, 'drives, rider moves with it');
+  assert.ok(g.bullets.length || g.snapshot().e.some((e) => e.t === 'shot' && e.id === 2), 'rider can shoot');
+  // drive to the exit
+  tr.x = g.map.exit.x + 50; tr.y = g.map.exit.y + 200; tr.a = 0; idle();
+  assert.strictEqual(g.stage, 1, 'out of town: highway');
+  assert.ok(a.seat === 0 && b.seat > 0 && g.map.path, 'everyone still aboard');
+  // roadkill
+  g.spawnZombie(tr.x + 140, tr.y, 0);
+  for (let i = 0; i < 45; i++) { g.pushInput(1, { mx: 1 }); g.pushInput(2, {}); g.step(); }
+  assert.ok(a.kills >= 1, 'run over a zombie: kill for the driver');
+  // a blast near the truck hurts it; zero HP stalls it, holding E repairs
+  tr.hp = 5; g.damageTruck(10);
+  assert.ok(tr.stall, 'stalled');
+  press(2, 30 * (Sim.ESC.REPAIR_T + 0.5));
+  assert.ok(!tr.stall && tr.hp > 0, 'repaired from the bed');
+  // junk roadblock: shooting / ramming breaks it
+  const j = g.map.junk[0]; g.hitJunk(j, 99); assert.ok(j.gone, 'junk destroyed');
+  const ex = g.map.exit; tr.x = ex.x + 50; tr.y = ex.y + 150; idle();
+  assert.strictEqual(g.stage, 2, 'landing zone');
+  assert.ok(a.seat == null && b.seat == null && g.base.phase === 0, 'out of the truck, build phase');
+  const bd = g.map.builds.find((q) => q.kind === 'mg');
+  a.x = bd.x + 30; a.y = bd.y; idle();
+  press(1, 30 * (Sim.ESC.BUILD_T + 0.3));
+  assert.ok(bd.built && !bd.s.gone, 'built an auto-gun');
+  const z = g.spawnZombie(bd.x + 200, bd.y, 0);
+  for (let i = 0; i < 60; i++) idle();
+  assert.ok(!g.zombies.includes(z) && a.kills >= 2, 'auto-gun kills for its builder');
+  g.base.t = Sim.ESC.PREP; idle(); assert.strictEqual(g.base.phase, 1, 'last wave');
+  g.base.t = Sim.ESC.FINAL; idle(); assert.strictEqual(g.base.phase, 2, 'heli inbound');
+  for (let i = 0; i < 30 * (Sim.ESC.LAND_T + 0.5); i++) idle();
+  assert.strictEqual(g.base.phase, 3, 'heli landed');
+  g.zombies = [];
+  const pad = g.map.pad; a.x = pad.x; a.y = pad.y; b.x = pad.x + 40; b.y = pad.y; idle();
+  assert.ok(g.over && g.won, 'everyone on the pad: rescued');
+  const snap = g.snapshot();
+  assert.ok(JSON.stringify(snap).length < 20000, 'snapshot size');
 }
 
 // multi-player soak: no NaN

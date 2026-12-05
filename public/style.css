@@ -177,3 +177,16 @@ h2.over { font-size: 22px; color: var(--blood); text-shadow: 3px 3px 0 #000; tex
 .cards-bar { width: 60%; height: 5px; background: #0a0a0e; }
 .cards-time { height: 100%; width: 100%; background: #ffd27a; transition: width 0.3s linear; }
 .cards.hidden { display: none; }
+
+/* personal records on the results screen */
+.players .state.combo { color: var(--amber); }
+.best { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.best li { display: flex; flex-direction: column; align-items: center; padding: 6px 4px; border: 2px solid #2a2a30; background: #0e0f13; }
+.best li span { font: 400 18px var(--txt); color: var(--mute); }
+.best li b { font: 400 14px/1.4 var(--pix); color: var(--text); }
+.best li i { font: 400 7px var(--pix); font-style: normal; color: var(--mute); }
+.best li.rec { border-color: var(--amber); animation: rec-pop 0.5s 1.4s both, rec-glow 1s 1.9s infinite alternate; }
+.best li.rec i { color: var(--amber); }
+@keyframes rec-pop { 0% { transform: scale(0.4); opacity: 0; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes rec-glow { from { box-shadow: 0 0 0 rgba(255, 181, 71, 0); } to { box-shadow: 0 0 14px rgba(255, 181, 71, 0.7); } }
+h2.over.win { color: var(--acid); }

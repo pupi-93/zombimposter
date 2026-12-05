@@ -42,6 +42,8 @@
     BLEED: 20, // seconds a downed player can wait for a teammate
     REVIVE_T: 3, REVIVE_R: 60, REVIVE_HP: 40,
     CARD_T: 30, // seconds to pick a level-up card before one is chosen
+    COMBO_T: 2.6, // seconds between kills to keep a combo alive
+    CRIT: 0.12, // chance a bullet crits (double damage)
     COLORS: ['#4fd1ff', '#ffb547', '#c77dff', '#5dff9b', '#ff6b8b', '#f4f1de'],
   };
 
@@ -76,6 +78,29 @@
     ALARM_T: 12, ALARM_R: 950, GEN_NOISE: 700, FIRE_R: 46,
     HELI_FIRST: [60, 100], HELI_EVERY: [80, 130], HELI_SPEED: 260, HELI_NOISE: 600,
   };
+  // escape mode: fix the pickup truck in the city, drive it out along the highway, hold the landing zone
+  const ESC = {
+    PARTS: [{ id: 'bat', name: 'Batterie' }, { id: 'tire', name: 'Reifen' }, { id: 'fuel', name: 'Benzinkanister' }],
+    CARRY_SLOW: 0.8, INSTALL_T: 1.5, BOARD_R: 70, BOARD_V: 70,
+    L: 190, W: 92, HP: 220, SPEED: 420, REVERSE: 170, ACCEL: 280, BRAKE: 600, COAST: 260, TURN: 2.1,
+    RUNOVER_V: 130, CRASH_V: 230, REPAIR_T: 4, REPAIR_HP: 0.55,
+    BUILD_T: 3, PREP: 60, FINAL: 150, PAD_R: 150, LAND_T: 7,
+    MG_R: 560, MG_CD: 0.2, JUNK_HP: 12,
+  };
+  // seats in truck space (x forward, y right): driver, passenger window, four on the bed
+  const SEATS = [[34, -21], [34, 21], [-30, -24], [-30, 24], [-70, -24], [-70, 24]];
+  const seatPos = (tr, i) => {
+    const [sx, sy] = SEATS[i], c = Math.cos(tr.a), sn = Math.sin(tr.a);
+    return { x: tr.x + c * sx - sn * sy, y: tr.y + sn * sx + c * sy };
+  };
+  // distance from a point to the truck's (rotated) body
+  const truckDist = (tr, x, y) => {
+    const c = Math.cos(tr.a), sn = Math.sin(tr.a), dx = x - tr.x, dy = y - tr.y;
+    const u = dx * c + dy * sn, v = -dx * sn + dy * c;
+    const qu = Math.max(0, Math.abs(u) - ESC.L / 2), qv = Math.max(0, Math.abs(v) - ESC.W / 2);
+    return Math.hypot(qu, qv);
+  };
+
   // level-up cards: kills give XP, each level offers 3 of these (max stacks each)
   const CARDS = [
     { id: 'fire', name: 'Abzug', desc: '+15 % Feuerrate', max: 5 },
@@ -150,8 +175,9 @@
 
   // ---------------------------------------------------------------- options
   // feature switches, chosen in the options menu (host decides for a room)
-  const FLAGS = { INTERIORS: 1, DOORS: 2, ALARMS: 4, BARRELS: 8, GENERATORS: 16, PHARMACY: 32, RANDOM: 64, WEATHER: 128, HELI: 256 };
+  const FLAGS = { INTERIORS: 1, DOORS: 2, ALARMS: 4, BARRELS: 8, GENERATORS: 16, PHARMACY: 32, RANDOM: 64, WEATHER: 128, HELI: 256, ESCAPE: 512 };
   const FLAG_LIST = [
+    ['ESCAPE', 'Flucht-Modus', 'Truck reparieren, aus der Stadt fliehen, Landeplatz halten – aus: Überleben bis zur Horde'],
     ['INTERIORS', 'Begehbare Gebäude', 'Supermarkt, Polizeiwache, Wohnhäuser, Tankstellen-Shop'],
     ['DOORS', 'Türen & Barrikaden', 'Türen öffnen, schließen, verbarrikadieren – Zombies brechen sie auf'],
     ['ALARMS', 'Autoalarm', 'Schüsse auf Autos lösen Alarm aus und locken Zombies an'],
@@ -171,10 +197,12 @@
   // (building rows with back alleys, a park, a supermarket lot, a gas station), walk-in buildings
   // (supermarket, police station, pharmacy, houses), doors, explosive barrels, generators, wrecks.
   const WALL = 18, DOOR_W = 76;
-  function buildMap(seed, flags) {
+  function buildMap(seed, flags, stage) {
     seed = (seed >>> 0) || DEFAULT_SEED;
     flags = flags == null ? ALL_FLAGS : flags & ALL_FLAGS;
     const has = (f) => !!(flags & f);
+    if (has(FLAGS.ESCAPE) && stage === 1) return buildRoadMap(seed, flags);
+    if (has(FLAGS.ESCAPE) && stage === 2) return buildBaseMap(seed, flags);
     const W = C.W, H = C.H, SW = 90, T = WALL;
     const rnd = mulberry32(seed);
     const solids = [], lights = [], zones = [], alleys = [], interiors = [];
@@ -445,6 +473,27 @@
       for (let i = 0; i < 4; i++) { const hb = pick((b) => fits(b, 320, 640)); if (hb) makeInterior(hb, 'house'); }
     }
 
+    // ---- escape mode: the broken pickup on Ash Street, its missing parts in the buildings, the way out east
+    let truck = null, exit = null;
+    const partSpots = [];
+    if (has(FLAGS.ESCAPE)) {
+      const tx = spawn.x - 540, ty = h1 + 110;
+      truck = { x: tx, y: ty, a: 0, solid: S(tx - ESC.L / 2, ty - ESC.W / 2, ESC.L, ESC.W, 'truck') };
+      exit = { x: W - 260, y: h1, w: 260, h: 400 };
+      const rnd = mulberry32((seed ^ 0x9a17) >>> 0); // own stream: the rest of the city stays the same
+      const far = (q) => Math.hypot(q.x - spawn.x, q.y - spawn.y) > 900;
+      const inType = (types) => { for (const ty2 of types) { const its = interiors.filter((it) => it.type === ty2 && it.spawns.length); if (its.length) { const it = its[Math.floor(rnd() * its.length)]; return it.spawns[Math.floor(rnd() * it.spawns.length)]; } } return null; };
+      const used = [];
+      const fallback = () => { const c = alleys.filter((a) => far(a) && !blocked(a.x, a.y, 20) && used.every((u) => Math.hypot(u.x - a.x, u.y - a.y) > 900)); return c.length ? c[Math.floor(rnd() * c.length)] : { x: spawn.x + 900, y: h1 - 60 }; };
+      [['police', 'house'], ['store', 'house'], ['gas', 'house']].forEach((types, k) => {
+        let q = inType(types);
+        if (!q || used.some((u) => u === q)) q = fallback();
+        used.push(q);
+        partSpots.push({ k, x: Math.round(q.x), y: Math.round(q.y) });
+      });
+    }
+
+    const laneBlocked = (b) => !!truck && b.x + b.w > truck.x - 120 && b.y < truck.y + 80 && b.y + b.h > truck.y - 80;
     // ---- wrecks on the roads (crossings stay passable), some still burning
     const cols = ['#5b3a2e', '#38455c', '#6b6b63', '#3e5a43', '#702b2b', '#4a4a52'];
     S(spawn.x + 380, h1 + 245, 330, 100, 'bus', { color: '#8a7a2c' });
@@ -462,13 +511,14 @@
         const box = { x: cx - w / 2, y: cy - h / 2, w, h };
         if (overlaps(box, 40)) continue;
         const burning = rnd() < 0.22;
+        if (laneBlocked(box)) { rnd(); continue; } // keep the truck's lane to the exit clear
         S(box.x, box.y, w, h, 'car', { color: cols[(rnd() * cols.length) | 0], burning: burning ? 1 : 0 });
         if (burning) lights.push({ x: cx, y: cy, r: 220, kind: 'fire', wreck: 1 });
       }
     }
     for (const c of shuffle(crossings.slice()).slice(0, 3)) {
       const box = { x: c.x - 170, y: c.y + 40 + rnd() * (c.h - 190), w: 26, h: 110 };
-      if (!overlaps(box, 30)) S(box.x, box.y, box.w, box.h, 'barrier');
+      if (!overlaps(box, 30) && !laneBlocked(box)) S(box.x, box.y, box.w, box.h, 'barrier');
     }
 
     // street lamps along every road (pole points away from the road)
@@ -570,16 +620,258 @@
       if (!blocked(x, y, 22)) zombieSpawns.push({ x, y });
     }
 
-    solids.forEach((s, i) => { s.id = i; });
-    const cars = solids.filter((s) => s.kind === 'car');
     const pharm = interiors.find((it) => it.type === 'pharmacy');
     const weather = has(FLAGS.WEATHER) ? WEATHERS[[0, 0, 0, 1, 1, 1, 2, 2, 3, 3][Math.floor(rnd() * 10)]] : 'clear';
-    const map = {
-      seed, flags, weather, solids, lights, decals, roads, zones, crossings, playerSpawns, zombieSpawns, SW, spawn,
-      interiors, doors, barrels, gens, cars, pharmacy: pharm && pharm.cab ? { it: pharm, cab: pharm.cab } : null,
-    };
-    buildGrid(map);
-    return map;
+    return finishMap({
+      seed, flags, weather, stage: 0, solids, lights, decals, roads, zones, crossings, playerSpawns, zombieSpawns, SW, spawn,
+      interiors, doors, barrels, gens, pharmacy: pharm && pharm.cab ? { it: pharm, cab: pharm.cab } : null,
+      truck, exit, partSpots,
+    });
+  }
+  function finishMap(m) {
+    m.solids.forEach((s, i) => { s.id = i; });
+    m.cars = m.solids.filter((s) => s.kind === 'car');
+    m.junk = m.solids.filter((s) => s.kind === 'junk');
+    for (const k of ['interiors', 'doors', 'barrels', 'gens', 'crossings', 'partSpots', 'builds', 'packs']) m[k] = m[k] || [];
+    buildGrid(m);
+    return m;
+  }
+
+  // a winding country road out of town: three long legs joined by bends, forest on both sides,
+  // wrecks to steer around, roadblocks to blow up, packs of the dead in the way
+  function buildRoadMap(seed, flags) {
+    const W = C.W, H = C.H, RW = 300, SW = 40;
+    const rnd = mulberry32((seed ^ 0x5eed1) >>> 0);
+    const solids = [], lights = [], decals = [], packs = [], zombieSpawns = [];
+    const S = (x, y, w, h, kind, extra) => { const s2 = Object.assign({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), kind }, extra || {}); solids.push(s2); return s2; };
+    S(-200, -200, W + 400, 200, 'border'); S(-200, H, W + 400, 200, 'border'); S(-200, 0, 200, H, 'border'); S(W, 0, 200, H, 'border');
+    const path = [[0, 650], [5650, 650], [5650, 2150], [450, 2150], [450, 3350], [W, 3350]];
+    const TOWN = 2700, FARM = 11500; // along the road: town outskirts → farmland → forest
+    const roads = [
+      { x: 0, y: 500, w: TOWN, h: RW, o: 'h', lanes: 2, urban: 1, sw: 80 },
+      { x: TOWN, y: 500, w: 5800 - TOWN, h: RW, o: 'h', lanes: 2 },
+      { x: 5500, y: 500, w: RW, h: 1800, o: 'v', lanes: 2 },
+      { x: 300, y: 2000, w: 5500, h: RW, o: 'h', lanes: 2 },
+      { x: 300, y: 2000, w: RW, h: 1500, o: 'v', lanes: 2 },
+      { x: 300, y: 3200, w: W - 300, h: RW, o: 'h', lanes: 2 },
+    ];
+    const onRoad = (x, y, pad) => roads.some((r) => x > r.x - pad && x < r.x + r.w + pad && y > r.y - pad && y < r.y + r.h + pad);
+    const free = (x, y, pad) => !solids.some((q) => x > q.x - pad && x < q.x + q.w + pad && y > q.y - pad && y < q.y + q.h + pad);
+    const cols = ['#5b3a2e', '#38455c', '#6b6b63', '#3e5a43', '#702b2b', '#4a4a52'];
+    // walk along the path and drop the road's events
+    let along = 0, next = 1100;
+    for (let i = 0; i < path.length - 1; i++) {
+      const [ax, ay] = path[i], [bx, by] = path[i + 1], len = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / len, uy = (by - ay) / len;
+      for (let d = 0; d < len; d += 20) {
+        along += 20;
+        if (along < next || d < 380 || len - d < 380 || (i === path.length - 2 && len - d < 700)) continue;
+        next = along + 650 + rnd() * 450;
+        const cx = ax + ux * d, cy = ay + uy * d, nx = -uy, ny = ux; // nx/ny: across the road
+        const at = (u, v) => [cx + ux * u + nx * v, cy + uy * u + ny * v];
+        const prog = along / 19100, roll = rnd();
+        if (roll < 0.36) { // wrecks: always leave one lane free
+          const side = rnd() < 0.5 ? -1 : 1, n = rnd() < 0.5 ? 2 : 1;
+          const swap = rnd() < 0.5; // second wreck: same lane right behind, or the other lane far enough for a slalom
+          for (let k = 0; k < n; k++) {
+            const [x, y] = at(k * (swap ? 560 : 210), (k && swap ? -side : side) * (60 + rnd() * 20));
+            const horiz = Math.abs(ux) > 0.5, w = horiz ? 176 : 82, h = horiz ? 82 : 176;
+            const burning = rnd() < 0.3;
+            S(x - w / 2, y - h / 2, w, h, 'car', { color: cols[(rnd() * cols.length) | 0], burning: burning ? 1 : 0 });
+            if (burning) lights.push({ x, y, r: 230, kind: 'fire', wreck: 1 });
+          }
+        } else if (roll < 0.56 && prog > 0.12) { // roadblock: junk across the road, barrels to blow it
+          for (let k = -1; k <= 1; k++) {
+            const [x, y] = at(0, k * 100), horiz = Math.abs(ux) > 0.5;
+            S(x - (horiz ? 20 : 50), y - (horiz ? 50 : 20), horiz ? 40 : 100, horiz ? 100 : 40, 'junk', { hp: ESC.JUNK_HP, s: rnd() });
+          }
+          for (const v of [-70, 70]) { const [x, y] = at(-60, v + (rnd() - 0.5) * 30); S(x - 13, y - 13, 26, 26, 'xbarrel', { hp: 2 }); }
+          const [fx, fy] = at(-90, (rnd() < 0.5 ? -1 : 1) * 175);
+          lights.push({ x: fx, y: fy, r: 240, kind: 'fire' }); S(fx - 15, fy - 15, 30, 30, 'barrel');
+          packs.push({ x: Math.round(cx + ux * 120), y: Math.round(cy + uy * 120), n: 3 + Math.round(prog * 5), p: prog });
+        } else { // a pack of the dead on the road
+          packs.push({ x: Math.round(cx), y: Math.round(cy), n: 5 + Math.round(rnd() * 5 + prog * 8), p: prog });
+          if (rnd() < 0.5) { const [x, y] = at(0, (rnd() < 0.5 ? -1 : 1) * 190); lights.push({ x, y, r: 230, kind: 'fire' }); S(x - 15, y - 15, 30, 30, 'barrel'); }
+        }
+      }
+    }
+    // ---- the landscape changes along the way: outskirts, then farms, then deep forest
+    const zones = [{ kind: 'field', x: 0, y: 0, w: W, h: H }];
+    const lrnd = mulberry32((seed ^ 0x7a11) >>> 0);
+    const alongOf = (x, y) => pathNear(path, x, y).at;
+    const region = (x, y) => { const a = alongOf(x, y); return a < TOWN ? 0 : a < FARM ? 1 : 2; };
+    const roofs = ['#3a2320', '#2c3440', '#3e3a30', '#40262a', '#2e3a2c'];
+    // outskirts: rows of houses behind sidewalks, driveways with cars, street lamps
+    for (const north of [true, false]) {
+      for (let x = 30; x < TOWN - 260;) {
+        const w = 200 + lrnd() * 150, h = 170 + lrnd() * 90, y = north ? 500 - 80 - 34 - h : 800 + 80 + 34;
+        S(x, y, w, h, 'building', { house: 1, roof: Math.floor(lrnd() * roofs.length), s: lrnd() });
+        const gap = 90 + lrnd() * 90;
+        if (gap > 120 && lrnd() < 0.55) S(x + w + gap / 2 - 41, north ? y + h - 176 : y, 82, 176, 'car', { color: ['#5b3a2e', '#38455c', '#6b6b63', '#3e5a43', '#702b2b'][Math.floor(lrnd() * 5)], parked: 1 });
+        if (lrnd() < 0.5) S(x + w * (0.2 + lrnd() * 0.6) - 18, north ? y - 90 : y + h + 54, 36, 36, 'tree', { s: lrnd() });
+        x += w + gap;
+      }
+    }
+    for (let x = 200; x < TOWN; x += 400 + lrnd() * 80) for (const [y, dy] of [[500 - 15, -1], [800 + 15, 1]]) lights.push({ x, y, r: 240, kind: 'lamp', dx: 0, dy, broken: lrnd() < 0.25, flicker: lrnd() < 0.2 });
+    S(TOWN + 60, 500 - 72, 64, 16, 'sign', { end: 1 }); // town limits: name crossed out
+    // farmland: patchwork fields, wooden fences along the road, farmsteads with barn, silo and hay
+    for (let gy = 0; gy < H; gy += 330) for (let gx = 0; gx < W; gx += 430) {
+      const w = 300 + lrnd() * 110, h = 220 + lrnd() * 90, x = gx + lrnd() * (430 - w), y = gy + lrnd() * (330 - h);
+      if (region(x + w / 2, y + h / 2) !== 1 || lrnd() < 0.2) continue;
+      const box = { x: x - SW - 70, y: y - SW - 70, w: w + 2 * SW + 140, h: h + 2 * SW + 140 };
+      if (roads.some((r) => r.x < box.x + box.w && r.x + r.w > box.x && r.y < box.y + box.h && r.y + r.h > box.y)) continue;
+      zones.push({ kind: 'farm', x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), s: lrnd(), v: lrnd() < 0.5 ? 1 : 0 });
+    }
+    for (const r of roads) {
+      if (r.urban) continue;
+      const len = r.o === 'h' ? r.w : r.h;
+      for (const side of [-1, 1]) {
+        for (let a = 0; a < len;) {
+          const seg = 200 + lrnd() * 400, gap = 60 + lrnd() * 260;
+          const cx = r.o === 'h' ? r.x + a + seg / 2 : side < 0 ? r.x - SW - 34 : r.x + r.w + SW + 34;
+          const cy = r.o === 'h' ? (side < 0 ? r.y - SW - 34 : r.y + r.h + SW + 34) : r.y + a + seg / 2;
+          const hx = r.o === 'h' ? seg / 2 : 4, hy = r.o === 'h' ? 4 : seg / 2; // whole rail clear of every other road
+          if (region(cx, cy) === 1 && lrnd() < 0.7 && !roads.some((o) => o !== r && cx + hx > o.x - SW - 60 && cx - hx < o.x + o.w + SW + 60 && cy + hy > o.y - SW - 60 && cy - hy < o.y + o.h + SW + 60)) {
+            r.o === 'h' ? S(cx - seg / 2, cy - 4, seg, 8, 'wfence') : S(cx - 4, cy - seg / 2, 8, seg, 'wfence');
+          }
+          a += seg + gap;
+        }
+      }
+    }
+    for (let k = 0, made = 0; k < 300 && made < 4; k++) {
+      const r = roads[1 + Math.floor(lrnd() * (roads.length - 1))], side = lrnd() < 0.5 ? -1 : 1;
+      const along = 300 + lrnd() * ((r.o === 'h' ? r.w : r.h) - 600);
+      const cx = r.o === 'h' ? r.x + along : side < 0 ? r.x - SW - 260 : r.x + r.w + SW + 260;
+      const cy = r.o === 'h' ? (side < 0 ? r.y - SW - 230 : r.y + r.h + SW + 230) : r.y + along;
+      if (region(cx, cy) !== 1 || !free(cx, cy, 200) || onRoad(cx, cy, SW + 200) || cx < 250 || cy < 250 || cx > W - 250 || cy > H - 250) continue;
+      S(cx - 130, cy - 90, 260, 180, 'building', { barn: 1, s: lrnd() });
+      S(cx + 150, cy - 70, 70, 70, 'silo');
+      for (let i = 0; i < 5; i++) { const hx = cx - 160 + lrnd() * 320, hy = cy + 110 + lrnd() * 60; if (free(hx, hy, 24)) S(hx - 17, hy - 17, 34, 34, 'hay', { s: lrnd() }); }
+      lights.push({ x: cx, y: cy + 104, r: 200, kind: 'lamp', post: 1, flicker: lrnd() < 0.4 });
+      made++;
+    }
+    const inFarm = (x, y) => zones.some((z) => z.kind === 'farm' && x > z.x - 20 && x < z.x + z.w + 20 && y > z.y - 20 && y < z.y + z.h + 20);
+    // trees: a few in town, tree lines on the farms, dense forest at the end
+    const trees = [];
+    for (let i = 0; i < 12000 && trees.length < 900; i++) {
+      const x = 40 + rnd() * (W - 80), y = 40 + rnd() * (H - 80);
+      if (onRoad(x, y, SW + 50)) continue;
+      const rg = region(x, y);
+      if (rg === 0 || (rg === 1 && (lrnd() > 0.16 || inFarm(x, y)))) continue;
+      if (!free(x, y, 30)) continue;
+      if (trees.some((t) => Math.abs(t.x - x) < 95 && Math.abs(t.y - y) < 95)) continue;
+      trees.push({ x, y });
+      S(x - 18, y - 18, 36, 36, 'tree', { s: rnd() });
+    }
+    for (const r of roads) {
+      for (let i = 0; i < (r.o === 'h' ? r.w : r.h) / 25; i++) {
+        const x = r.x - SW + rnd() * (r.w + SW * 2), y = r.y - SW + rnd() * (r.h + SW * 2), k = rnd();
+        decals.push({ x, y, k: k < 0.45 ? 'crack' : k < 0.65 ? 'debris' : k < 0.85 ? 'oil' : 'blood', r: 6 + rnd() * 26, a: rnd() * Math.PI * 2, s: rnd() });
+      }
+    }
+    // the dead come out of the woods along the road
+    for (let i = 0; i < 4000 && zombieSpawns.length < 220; i++) {
+      const r = roads[Math.floor(rnd() * roads.length)], side = rnd() < 0.5 ? -1 : 1, off = SW + 60 + rnd() * 260;
+      const x = r.o === 'h' ? r.x + rnd() * r.w : side < 0 ? r.x - off : r.x + r.w + off;
+      const y = r.o === 'h' ? (side < 0 ? r.y - off : r.y + r.h + off) : r.y + rnd() * r.h;
+      if (x > 40 && y > 40 && x < W - 40 && y < H - 40 && free(x, y, 24)) zombieSpawns.push({ x, y });
+    }
+    const weather = flags & FLAGS.WEATHER ? WEATHERS[Math.floor(rnd() * 4)] : 'clear';
+    return finishMap({
+      seed, flags, weather, stage: 1, rural: 1, solids, lights, decals, roads, zones, SW,
+      playerSpawns: [{ x: 250, y: 650 }], zombieSpawns, spawn: { x: 250, y: 650 }, barrels: solids.filter((q) => q.kind === 'xbarrel'),
+      path, packs, start: { x: 260, y: 650, a: 0 }, exit: { x: W - 260, y: 3200, w: 260, h: 300 },
+    });
+  }
+
+  // the landing zone: a fenced yard with a helipad, gates to barricade and spots to build on
+  function buildBaseMap(seed, flags) {
+    const W = C.W, H = C.H, T = 16, SW = 40;
+    const rnd = mulberry32((seed ^ 0xba5e) >>> 0);
+    const solids = [], lights = [], decals = [], zombieSpawns = [], builds = [], doors = [];
+    const S = (x, y, w, h, kind, extra) => { const s2 = Object.assign({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), kind }, extra || {}); solids.push(s2); return s2; };
+    S(-200, -200, W + 400, 200, 'border'); S(-200, H, W + 400, 200, 'border'); S(-200, 0, 200, H, 'border'); S(W, 0, 200, H, 'border');
+    const X0 = 2300, Y0 = 1300, X1 = 3900, Y1 = 2700, CY = 2000, CX = 3100;
+    const roads = [{ x: 0, y: CY - 150, w: X0, h: 300, o: 'h', lanes: 2 }];
+    const it = { id: 0, type: 'base', x: X0, y: Y0, w: X1 - X0, h: Y1 - Y0, ix: X0 + T, iy: Y0 + T, iw: X1 - X0 - 2 * T, ih: Y1 - Y0 - 2 * T, entrances: [], spawns: [] };
+    // fence with gates: west (two leaves, where the road comes in), north, east, south
+    const gates = { w: [CY - 76, CY], n: [CX - 38], s: [CX - 38], e: [CY - 38] };
+    for (const sd of ['n', 's', 'w', 'e']) {
+      const horiz = sd === 'n' || sd === 's', fixed = sd === 'n' ? Y0 : sd === 's' ? Y1 - T : sd === 'w' ? X0 : X1 - T;
+      let a0 = horiz ? X0 : Y0 + T;
+      const aEnd = horiz ? X1 : Y1 - T;
+      for (const g0 of gates[sd]) {
+        if (g0 > a0) horiz ? S(a0, fixed, g0 - a0, T, 'fence') : S(fixed, a0, T, g0 - a0, 'fence');
+        const door = horiz ? S(g0, fixed, DOOR_W, T, 'door', { it: 0, st: 0, hp: 30, horiz: 1, base: 1 }) : S(fixed, g0, T, DOOR_W, 'door', { it: 0, st: 0, hp: 30, base: 1 });
+        doors.push(door);
+        const mid = g0 + DOOR_W / 2, out = (dist) => sd === 'n' ? [mid, Y0 - dist] : sd === 's' ? [mid, Y1 + dist] : sd === 'w' ? [X0 - dist, mid] : [X1 + dist, mid];
+        const [ox, oy] = out(46), [qx, qy] = out(-T - 46), [dx, dy] = out(-T / 2);
+        it.entrances.push({ x: dx, y: dy, ox, oy, ix: qx, iy: qy, door, side: sd });
+        a0 = g0 + DOOR_W;
+      }
+      if (aEnd > a0) horiz ? S(a0, fixed, aEnd - a0, T, 'fence') : S(fixed, a0, T, aEnd - a0, 'fence');
+    }
+    // the truck parks just inside the west gate
+    const truck = { x: 2700, y: CY, a: 0, solid: S(2700 - ESC.L / 2, CY - ESC.W / 2, ESC.L, ESC.W, 'truck') };
+    S(X0 + 140, Y0 + 90, 260, 90, 'container', { color: '#2f4a5a' }); S(X1 - 360, Y1 - 190, 260, 90, 'container', { color: '#6a3a22' }); S(X1 - 190, Y0 + 120, 90, 260, 'container', { color: '#3e5a43' });
+    // build spots: sandbags behind each gate, floodlights in the corners, two auto-guns by the pad
+    const B = (kind, x, y, extra) => { const b = Object.assign({ id: builds.length, kind, x: Math.round(x), y: Math.round(y), built: 0 }, extra); builds.push(b); return b; };
+    for (const [x, y, w, h] of [[X0 + 120, CY - 70, 24, 140], [CX - 70, Y0 + 120, 140, 24], [CX - 70, Y1 - 144, 140, 24], [X1 - 144, CY - 70, 24, 140]]) {
+      const sb = S(x, y, w, h, 'sandbag', { gone: true });
+      B('sand', x + w / 2, y + h / 2, { s: sb });
+    }
+    for (const [x, y] of [[X0 + 70, Y0 + 70], [X1 - 70, Y0 + 70], [X0 + 70, Y1 - 70], [X1 - 70, Y1 - 70]]) {
+      const l = { x, y, r: 480, kind: 'lamp', post: 1, flood: 1 };
+      lights.push(l);
+      const b = B('light', x, y, { l });
+      l.build = b.id;
+    }
+    for (const [x, y] of [[3250, 1720], [3250, 2280]]) { const tu = S(x - 18, y - 18, 36, 36, 'turret', { gone: true }); B('mg', x, y, { s: tu }); }
+    lights.push({ x: X0 - 60, y: CY - 190, r: 230, kind: 'fire' }); S(X0 - 75, CY - 205, 30, 30, 'barrel');
+    lights.push({ x: 3250, y: CY, r: 200, kind: 'lamp', post: 0, inner: 1, pad: 1 });
+    // woods all around, a clearing for the yard
+    const trees = [];
+    for (let i = 0; i < 6000 && trees.length < 520; i++) {
+      const x = 40 + rnd() * (W - 80), y = 40 + rnd() * (H - 80);
+      if (x > X0 - 650 && x < X1 + 650 && y > Y0 - 650 && y < Y1 + 650) continue;
+      if (y > CY - 150 - SW - 60 && y < CY + 150 + SW + 60 && x < X0) continue;
+      if (trees.some((t2) => Math.abs(t2.x - x) < 110 && Math.abs(t2.y - y) < 110)) continue;
+      trees.push({ x, y });
+      S(x - 18, y - 18, 36, 36, 'tree', { s: rnd() });
+    }
+    for (let i = 0; i < 140; i++) { const x = rnd() * X0, y = CY - 190 + rnd() * 380, k = rnd(); decals.push({ x, y, k: k < 0.5 ? 'crack' : k < 0.8 ? 'debris' : 'oil', r: 6 + rnd() * 20, a: rnd() * 6.28, s: rnd() }); }
+    for (let i = 0; i < 60; i++) decals.push({ x: X0 + rnd() * (X1 - X0), y: Y0 + rnd() * (Y1 - Y0), k: rnd() < 0.6 ? 'oil' : 'crack', r: 6 + rnd() * 20, a: rnd() * 6.28, s: rnd() });
+    for (let i = 0; i < 3000 && zombieSpawns.length < 160; i++) {
+      const a = rnd() * Math.PI * 2, dist = 1100 + rnd() * 1300, x = CX + Math.cos(a) * dist * 1.4, y = CY + Math.sin(a) * dist;
+      if (x < 60 || y < 60 || x > W - 60 || y > H - 60) continue;
+      if (solids.some((q) => x > q.x - 24 && x < q.x + q.w + 24 && y > q.y - 24 && y < q.y + q.h + 24)) continue;
+      zombieSpawns.push({ x, y });
+    }
+    const playerSpawns = [[-40, -90], [-40, 90], [60, -90], [60, 90], [160, -60], [160, 60]].map(([dx, dy]) => ({ x: 2700 + dx, y: CY + dy }));
+    const weather = flags & FLAGS.WEATHER ? WEATHERS[Math.floor(rnd() * 4)] : 'clear';
+    return finishMap({
+      seed, flags, weather, stage: 2, rural: 1, solids, lights, decals, roads, SW, interiors: [it], doors, builds,
+      zones: [{ kind: 'field', x: 0, y: 0, w: W, h: H }, { kind: 'yard', x: X0, y: Y0, w: X1 - X0, h: Y1 - Y0 }, { kind: 'helipad', x: 3250 - 150, y: CY - 150, w: 300, h: 300 }],
+      playerSpawns, zombieSpawns, spawn: { x: 2700, y: CY }, truck, pad: { x: 3250, y: CY, r: ESC.PAD_R },
+      barrels: [],
+    });
+  }
+  // nearest point on a polyline: distance along it and the total length
+  function pathNear(path, x, y) {
+    let total = 0, best = 1e18, at = 0;
+    for (let i = 0; i < path.length - 1; i++) {
+      const [ax, ay] = path[i], [bx, by] = path[i + 1], len = Math.hypot(bx - ax, by - ay);
+      const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / (len * len)));
+      const d = Math.hypot(ax + (bx - ax) * t - x, ay + (by - ay) * t - y);
+      if (d < best) { best = d; at = total + t * len; }
+      total += len;
+    }
+    return { at, total, d: best };
+  }
+  // how far along the highway (0..1) a point is
+  function pathProgress(m, x, y) {
+    if (!m.path) return 0;
+    const n = pathNear(m.path, x, y);
+    return n.at / n.total;
   }
 
   // ---------------------------------------------------------------- spatial grid
@@ -620,13 +912,13 @@
   };
   // what blocks what: open/broken doors and blown-up barrels block nothing; low furniture lets bullets
   // pass; only walls, buildings, shelves and closed doors block sight
-  const LOW = { bench: 1, furn: 1, counter: 1, bars: 1, medcab: 1 };
+  const LOW = { bench: 1, furn: 1, counter: 1, bars: 1, medcab: 1, fence: 1, sandbag: 1, turret: 1, wfence: 1, hay: 1, sign: 1 };
   const SIGHT = { building: 1, wall: 1, shelf: 1, door: 1 };
   const blocksMove = (s) => !(s.gone || s.st === 0 || s.st === 3);
   const blocksShot = (s) => blocksMove(s) && !LOW[s.kind];
   const blocksSight = (s) => blocksMove(s) && SIGHT[s.kind] === 1;
 
-  function collideCircle(e, r) {
+  function collideCircle(e, r, hits) {
     const list = query(e.x - r, e.y - r, e.x + r, e.y + r);
     for (let i = 0; i < list.length; i++) {
       const s = list[i];
@@ -635,6 +927,7 @@
       const cx = clamp(e.x, s.x, s.x + s.w), cy = clamp(e.y, s.y, s.y + s.h);
       const dx = e.x - cx, dy = e.y - cy, d2 = dx * dx + dy * dy;
       if (d2 >= r * r) continue;
+      if (hits) hits.push(s);
       if (d2 > 1e-6) {
         const d = Math.sqrt(d2);
         e.x += (dx / d) * (r - d);
@@ -703,8 +996,10 @@
   function interactAt(x, y) {
     let best = null, bd = USE_R;
     const consider = (s, kind) => { const d = rectDist(x, y, s); if (d < bd) { bd = d; best = { kind, s }; } };
-    for (const s of MAP.doors) if (s.st !== 3) consider(s, 'door');
+    for (const s of MAP.doors) if (s.st !== 3 || s.base) consider(s, 'door');
     for (const s of MAP.gens) consider(s, 'gen');
+    for (const b of MAP.builds) if (!b.built) consider({ x: b.x - 22, y: b.y - 22, w: 44, h: 44 }, 'build');
+    if (best && best.kind === 'build') best.b = MAP.builds.find((b) => Math.abs(b.x - 22 - best.s.x) < 1 && Math.abs(b.y - 22 - best.s.y) < 1);
     if (MAP.pharmacy) consider(MAP.pharmacy.cab, 'med');
     return best;
   }
@@ -713,7 +1008,7 @@
   function movePlayer(p, mx, my, dt) {
     const m = Math.hypot(mx, my);
     if (m > 1) { mx /= m; my /= m; }
-    const sp = C.P_SPEED * (p.spd || 1);
+    const sp = C.P_SPEED * (p.spd || 1) * (p.slow || 1);
     p.x += mx * sp * dt;
     p.y += my * sp * dt;
     collideCircle(p, C.PR);
@@ -751,8 +1046,16 @@
       this.rnd = opts.random || Math.random;
       this.seed = (opts.seed >>> 0) || DEFAULT_SEED;
       this.flags = opts.flags == null ? ALL_FLAGS : opts.flags & ALL_FLAGS;
-      this.map = buildMap(this.seed, this.flags); // fresh copy: doors, barrels etc. change during the round
+      this.stage = 0;
+      this.escape = this.has(FLAGS.ESCAPE);
+      this.map = buildMap(this.seed, this.flags, 0); // fresh copy: doors, barrels etc. change during the round
       MAP = this.map;
+      this.truck = null; this.items = []; this.packs = []; this.base = null; this.stageT = 0; this.won = false;
+      if (this.escape) {
+        const t0 = this.map.truck;
+        this.truck = { x: t0.x, y: t0.y, a: t0.a, v: 0, hp: ESC.HP, parts: [0, 0, 0], ready: false, stall: false, parked: true, seats: SEATS.map(() => null), solid: t0.solid, crashT: 0 };
+        this.items = this.map.partSpots.map((q) => ({ id: this.nextId++, k: q.k, x: q.x, y: q.y, by: null }));
+      }
       this.fires = [];
       this.fireT = 0;
       this.heli = null;
@@ -786,7 +1089,7 @@
 
     spawnZombie(x, y, kind, d) {
       const K = KINDS[kind || 0];
-      d = d || difficulty(this.time);
+      d = d || this.diff();
       const z = {
         id: this.nextId++, x, y, a: this.rnd() * Math.PI * 2, kind: kind || 0, r: K.r,
         hp: K.hp + (kind === 0 ? d.hpBonus : 0),
@@ -811,7 +1114,7 @@
         inv: C.SPAWN_INVULN, kills: 0, deaths: 0, inputs: [], last: sanitizeInput(null), ack: 0,
         useOn: false, useT: 0, useTgt: null, useDone: false, useP: 0,
         lives: C.LIVES, down: false, bleedT: 0, revP: 0,
-        xp: this.xp, lvl: this.lvl, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
+        xp: this.xp, lvl: this.lvl, combo: 0, comboT: 0, bestCombo: 0, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
       };
       applyCards(p);
       this.players.set(id, p);
@@ -830,14 +1133,29 @@
 
     emit(e) { this.events.push(e); }
 
+    // difficulty: the city ramps up over the round; the highway and the landing zone have their own curves
+    diff() {
+      if (this.stage === 1) {
+        const pr = this.truck ? pathProgress(this.map, this.truck.x, this.truck.y) : 0;
+        return Object.assign(difficulty(C.ROUND * (0.5 + 0.45 * pr)), { horde: false, target: 50 + Math.round(30 * pr), spawnEvery: 1.4 - 0.7 * pr, hunt: 0.9 });
+      }
+      if (this.stage === 2) {
+        const b = this.base, f = b && b.phase > 0 ? Math.min(1, (b.phase === 1 ? b.t : ESC.FINAL) / ESC.FINAL) : 0;
+        if (!b || b.phase === 0) return Object.assign(difficulty(C.ROUND * 0.75), { horde: false, target: 14, spawnEvery: 2.5, hunt: 0.4 });
+        return Object.assign(difficulty(C.ROUND), { target: Math.round(45 + 65 * f), spawnEvery: 0.45 - 0.3 * f, speed: 1.2 + 0.25 * f, hunt: 1 });
+      }
+      return difficulty(this.time);
+    }
+
     step(dt) {
       dt = dt || C.TICK;
       MAP = this.map;
       // level-up cards: the whole round freezes until everybody has picked
       if (this.stepCards(dt)) return;
       this.time += dt;
-      const d = difficulty(this.time);
-      if (!this.over) {
+      this.stageT += dt;
+      const d = this.diff();
+      if (!this.over && this.stage === 0) {
         if (d.horde && !this.horde) {
           this.horde = true; this.wave = 5; this.emit({ t: 'horde' });
         }
@@ -847,6 +1165,8 @@
       this.stepBullets(dt);
       this.stepSpits(dt, d);
       this.stepZombies(dt, d);
+      if (this.truck) this.stepTruck(dt, d);
+      if (this.escape && !this.over) this.stepEscape(dt, d);
       this.stepWorld(dt, d);
       if (!this.over) this.spawnWaves(dt, d);
       if (!this.over) this.stepPickups(dt);
@@ -855,12 +1175,17 @@
       if (all.some((p) => p.down) && !all.some(standing)) for (const p of all) if (p.down) this.bleedOut(p, d);
       // overrun: everyone is out of lives
       if (!this.over && all.length && all.every((p) => p.dead && p.lives <= 0)) {
-        this.over = true;
-        this.emit({ t: 'gameover', time: Math.round(this.time), stats: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci, k: p.kills, d: p.deaths })) });
+        this.gameOver(false);
       }
+    }
+    gameOver(win) {
+      this.over = true; this.won = win;
+      this.emit({ t: 'gameover', win: win ? 1 : 0, st: this.stage, time: Math.round(this.time), stats: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci, k: p.kills, d: p.deaths, b: p.bestCombo, l: p.lvl })) });
     }
 
     spawnWaves(dt, d) {
+      if (this.stage === 1) return this.spawnRoad(dt, d);
+      if (this.stage === 2 && this.base && this.base.phase === 3) return;
       this.spawnT -= dt;
       if (this.spawnT > 0 || this.zombies.length >= d.target) return;
       this.spawnT = d.spawnEvery;
@@ -896,6 +1221,7 @@
         if (p.respawnT <= 0) {
           const sp = this.safeSpawn();
           Object.assign(p, { dead: false, hp: p.maxHp, ammo: p.mag, reloadT: 0, x: sp.x, y: sp.y, inv: C.SPAWN_INVULN });
+          if (this.stage === 1) this.seatPlayer(p);
           this.emit({ t: 'spawn', id: p.id, x: p.x, y: p.y });
         }
         return;
@@ -906,9 +1232,19 @@
         return;
       }
       if (p.inv > 0) p.inv -= dt;
+      if (p.comboT > 0 && (p.comboT -= dt) <= 0) p.combo = 0;
       if (p.regen && p.hp < p.maxHp) {
         p.regenAcc += p.regen * dt;
         if (p.regenAcc >= 1) { const h = Math.floor(p.regenAcc); p.regenAcc -= h; p.hp = Math.min(p.maxHp, p.hp + h); }
+      }
+      // truck parts: walk over one to pick it up (one at a time)
+      if (this.items.length && p.carry == null && p.seat == null) {
+        for (const it of this.items) {
+          if (it.by != null || Math.hypot(it.x - p.x, it.y - p.y) > WORLD.PICK_R + 6) continue;
+          it.by = p.id; p.carry = it.k; p.slow = ESC.CARRY_SLOW;
+          this.emit({ t: 'part', id: p.id, k: it.k, x: it.x, y: it.y });
+          break;
+        }
       }
       for (let i = this.pickups.length - 1; i >= 0; i--) {
         const k = this.pickups[i];
@@ -917,11 +1253,13 @@
         p.lives++;
         this.emit({ t: 'life', id: p.id, x: k.x, y: k.y, n: p.lives });
       }
-      for (const b of batch) movePlayer(p, b.mx, b.my, dt);
+      const seated = p.seat != null;
+      if (!seated) for (const b of batch) movePlayer(p, b.mx, b.my, dt);
       this.usePlayer(p, inp.use, dt);
       const am = Math.hypot(inp.ax, inp.ay);
+      if (p.seat === 0) { p.a = this.truck.a; return; } // the driver drives – no shooting
       if (am > 0.15) p.a = Math.atan2(inp.ay, inp.ax);
-      else if (Math.hypot(inp.mx, inp.my) > 0.15) p.a = Math.atan2(inp.my, inp.mx);
+      else if (!seated && Math.hypot(inp.mx, inp.my) > 0.15) p.a = Math.atan2(inp.my, inp.mx);
 
       p.fireCd -= dt;
       if (p.reloadT > 0) {
@@ -939,11 +1277,13 @@
     // hold on a closed door = barricade it, hold on a barricade = tear it down
     usePlayer(p, use, dt) {
       p.useP = 0;
+      if (this.truck && this.useTruck(p, use, dt)) { p.useOn = use; return; }
       if (use && !p.useOn) {
         const mate = this.downedNear(p);
         const it = mate ? { kind: 'revive', id: mate.id } : interactAt(p.x, p.y);
         p.useTgt = it; p.useT = 0; p.useDone = false;
-        if (it && it.kind !== 'revive') {
+        if (it && it.kind === 'door' && it.s.st === 3) it.kind = 'rebuild';
+        if (it && it.kind !== 'revive' && it.kind !== 'build' && it.kind !== 'rebuild') {
           if (it.kind === 'door' && it.s.st === 0) { this.setDoor(it.s, 1); p.useDone = true; }
           else if (it.kind === 'gen') { this.toggleGen(it.s); p.useDone = true; }
           else if (it.kind === 'med') { this.takeMedicine(p); p.useDone = true; }
@@ -957,6 +1297,15 @@
           const need = C.REVIVE_T * (1 - 0.4 * Math.min(1, p.medic * 0.5 + (p.medic ? 0.5 : 0)));
           p.useP = Math.min(1, p.useT / need); m.revP = p.useP;
           if (p.useT >= need) { this.revive(m, p); p.useDone = true; }
+        }
+      } else if (use && p.useTgt && !p.useDone && (p.useTgt.kind === 'build' || p.useTgt.kind === 'rebuild')) {
+        // hold E on a build spot (or a smashed gate of the yard) to put it up
+        const it = p.useTgt, b = it.b, box = it.s;
+        if ((b && b.built) || (!b && box.st !== 3) || rectDist(p.x, p.y, box) > USE_R + 20) p.useDone = true;
+        else {
+          p.useT += dt;
+          p.useP = Math.min(1, p.useT / ESC.BUILD_T);
+          if (p.useT >= ESC.BUILD_T) { if (b) this.build(b, p); else this.setDoor(box, 2); p.useDone = true; }
         }
       } else if (use && p.useTgt && !p.useDone) {
         const it = p.useTgt, door = it.s;
@@ -1023,6 +1372,7 @@
     bleedOut(p, d) {
       if (!p.down) return;
       p.down = false; p.dead = true; p.revP = 0; p.lives--; p.deaths++;
+      this.dropCarry(p); this.unseat(p);
       p.respawnT = p.lives > 0 ? d.respawn : 1e9;
       p.useTgt = null; p.useP = 0;
       this.emit({ t: 'pdie', id: p.id, x: p.x, y: p.y, a: Math.round(p.a * 100) / 100, lv: p.lives });
@@ -1165,6 +1515,7 @@
           else if (hitWall) {
             this.emit({ t: 'spark', x: hx, y: hy });
             if (hitS.kind === 'xbarrel' || hitS.kind === 'pump') { if (--hitS.hp <= 0) this.blowBarrel(hitS, b.owner); }
+            else if (hitS.kind === 'junk') this.hitJunk(hitS, b.dmg || 1);
             else if (hitS.kind === 'car') this.carAlarm(hitS);
           }
           continue;
@@ -1179,8 +1530,9 @@
       const a = Math.atan2(b.vy, b.vx);
       const shooter = this.players.get(b.owner);
       if (z.state !== 1 && shooter && !shooter.dead) { z.state = 1; z.target = shooter.id; z.lx = shooter.x; z.ly = shooter.y; this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y, k: z.kind }); }
-      this.emit({ t: 'hit', id: z.id, x: hx, y: hy, a });
-      this.damageZombie(z, b.dmg || 1, a, b.owner);
+      const crit = this.rnd() < C.CRIT;
+      this.emit(crit ? { t: 'hit', id: z.id, x: hx, y: hy, a, cr: 1, by: b.owner } : { t: 'hit', id: z.id, x: hx, y: hy, a, by: b.owner });
+      this.damageZombie(z, (b.dmg || 1) * (crit ? 2 : 1), a, b.owner);
     }
 
     damageZombie(z, dmg, a, by) {
@@ -1194,8 +1546,17 @@
       const i = this.zombies.indexOf(z);
       if (i >= 0) this.zombies.splice(i, 1);
       const shooter = this.players.get(by);
-      if (shooter) { shooter.kills++; this.gainXp(shooter, KINDS[z.kind].xp || 1); }
-      this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by, k: z.kind });
+      let cb = 0, xp = 0;
+      if (shooter) {
+        // combo: kills in quick succession stack up and pay bonus XP (+10 % per step, max +100 %)
+        shooter.kills++;
+        cb = shooter.comboT > 0 ? shooter.combo + 1 : 1;
+        shooter.combo = cb; shooter.comboT = C.COMBO_T;
+        if (cb > shooter.bestCombo) shooter.bestCombo = cb;
+        xp = (KINDS[z.kind].xp || 1) * (1 + 0.1 * Math.min(10, cb - 1));
+        this.gainXp(shooter, xp);
+      }
+      this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by, k: z.kind, cb, xp: Math.round(xp * (shooter ? shooter.xpMul : 1) * 10) / 10 });
       if (z.kind === 5) this.explode(z, by);
     }
 
@@ -1205,7 +1566,7 @@
     // any explosion: hurts players in the open, tears zombies apart, sets off barrels and car alarms
     blast(x, y, R, pdmg, zdmg, by, kind) {
       this.emit({ t: 'boom', x: Math.round(x), y: Math.round(y), r: R, k: kind });
-      const d = difficulty(this.time);
+      const d = this.diff();
       for (const p of this.players.values()) {
         if (p.dead) continue;
         const dist = Math.hypot(p.x - x, p.y - y);
@@ -1214,6 +1575,9 @@
       const victims = this.zombies.filter((o) => Math.hypot(o.x - x, o.y - y) < R + o.r);
       for (const o of victims) this.damageZombie(o, zdmg, Math.atan2(o.y - y, o.x - x), by);
       for (const s of MAP.barrels) if (!s.gone && rectDist(x, y, s) < R * 0.75) this.blowBarrel(s, by);
+      for (const s of MAP.junk) if (!s.gone && rectDist(x, y, s) < R * 0.8) this.hitJunk(s, 99);
+      const tr = this.truck;
+      if (tr && !tr.parked && truckDist(tr, x, y) < R * 0.7) this.damageTruck(Math.round(25 * (1 - truckDist(tr, x, y) / R)));
       for (const c of MAP.cars) if (rectDist(x, y, c) < R) this.carAlarm(c);
       for (const s of MAP.doors) if ((s.st === 1 || s.st === 2) && rectDist(x, y, s) < R * 0.5) { s.st = 3; this.emit({ t: 'door', i: s.id, st: 3, x: s.x + s.w / 2, y: s.y + s.h / 2 }); }
     }
@@ -1247,7 +1611,7 @@
           for (const z of this.zombies.filter((o) => Math.hypot(o.x - f.x, o.y - f.y) < WORLD.FIRE_R + o.r)) this.damageZombie(z, 1, 0, 0);
         }
       }
-      if (this.has(FLAGS.HELI) && !this.over) this.stepHeli(dt);
+      if (this.has(FLAGS.HELI) && !this.over && this.stage === 0) this.stepHeli(dt);
       if (this.map.weather === 'storm') {
         this.lightningT -= dt;
         if (this.lightningT <= 0) { this.lightningT = 8 + this.rnd() * 14; this.emit({ t: 'lightning' }); }
@@ -1277,11 +1641,14 @@
 
     hurtPlayer(p, dmg, d) {
       if (!standing(p) || p.inv > 0 || dmg <= 0) return;
+      if (p.seat === 0 || p.seat === 1) dmg = Math.max(1, Math.round(dmg * 0.6)); // the cab protects
       p.hp -= dmg;
       this.emit({ t: 'phurt', id: p.id, x: p.x, y: p.y });
       if (p.hp <= 0) { // down, not out: a teammate can still pull you back up
         p.hp = 0; p.down = true; p.bleedT = C.BLEED; p.revP = 0; p.reloadT = 0;
         p.useTgt = null; p.useP = 0;
+        p.combo = 0; p.comboT = 0;
+        this.dropCarry(p);
         this.emit({ t: 'pdown', id: p.id, x: p.x, y: p.y });
       }
     }
@@ -1477,20 +1844,308 @@
       return [ax, ay];
     }
 
+    // ================================================================ escape mode
+    // E at the truck: carry a part → hold to install · truck runs → tap to get in (first one drives) ·
+    // in a seat: tap = get out (truck must be slow) or take the wheel if the driver is down · hold while stalled = repair
+    useTruck(p, use, dt) {
+      const tr = this.truck;
+      if (use && !p.useOn) {
+        if (this.downedNear(p)) return false; // helping a mate comes first
+        const set = (kind) => { p.useTgt = { kind }; p.useT = 0; p.useDone = kind === 'none'; return true; };
+        if (p.seat != null) return set('seat');
+        if (this.stage === 2 || truckDist(tr, p.x, p.y) > ESC.BOARD_R) return false;
+        if (tr.stall) return set('repair');
+        if (!tr.ready) {
+          if (p.carry == null) { this.emit({ t: 'truck', id: p.id, need: tr.parts.join('') }); return set('none'); }
+          return set('install');
+        }
+        if (Math.abs(tr.v) < ESC.BOARD_V) this.seatPlayer(p);
+        return set('none');
+      }
+      const tg = p.useTgt;
+      if (!tg || !(tg.kind === 'seat' || tg.kind === 'repair' || tg.kind === 'install' || tg.kind === 'none')) return false;
+      if (use && !p.useDone) {
+        p.useT += dt;
+        if (tg.kind === 'install') {
+          if (p.carry == null || truckDist(tr, p.x, p.y) > ESC.BOARD_R + 20) { p.useDone = true; return true; }
+          p.useP = Math.min(1, p.useT / ESC.INSTALL_T);
+          if (p.useT >= ESC.INSTALL_T) { this.installPart(p); p.useDone = true; }
+        } else if (tr.stall && p.useT > WORLD.TAP) {
+          if (tg.kind === 'repair' && truckDist(tr, p.x, p.y) > ESC.BOARD_R + 20) { p.useDone = true; return true; }
+          tr.rep = (tr.rep || 0) + dt / ESC.REPAIR_T; // several hands work faster
+          p.useP = Math.min(1, tr.rep);
+          if (tr.rep >= 1) { tr.stall = false; tr.rep = 0; tr.hp = Math.round(ESC.HP * ESC.REPAIR_HP); this.emit({ t: 'repaired', id: p.id, x: Math.round(tr.x), y: Math.round(tr.y) }); this.gainXp(p, 2); p.useDone = true; }
+        }
+      } else if (!use && p.useOn && !p.useDone) {
+        if (tg.kind === 'seat' && p.useT < WORLD.TAP) this.seatTap(p);
+        p.useDone = true;
+      }
+      return true;
+    }
+    seatTap(p) {
+      const tr = this.truck, drv = this.players.get(tr.seats[0]);
+      if (p.seat !== 0 && (!drv || !standing(drv))) { // take the wheel; a downed driver slides over
+        const mine = p.seat;
+        tr.seats[mine] = drv ? drv.id : null; if (drv) drv.seat = mine;
+        tr.seats[0] = p.id; p.seat = 0;
+        this.placeSeats();
+        this.emit({ t: 'board', id: p.id, s: 0 });
+        return;
+      }
+      if (Math.abs(tr.v) > ESC.BOARD_V) { this.emit({ t: 'truck', id: p.id, fast: 1 }); return; }
+      const i = p.seat;
+      this.unseat(p);
+      const sp = seatPos(tr, i), c = Math.cos(tr.a), sn = Math.sin(tr.a), side = SEATS[i][1] < 0 ? -1 : 1;
+      p.x = sp.x - sn * side * 70; p.y = sp.y + c * side * 70;
+      collideCircle(p, C.PR);
+      this.emit({ t: 'leave', id: p.id });
+    }
+    seatPlayer(p) {
+      const tr = this.truck;
+      let i = tr.seats.indexOf(null);
+      if (i < 0 || p.seat != null) return false;
+      tr.seats[i] = p.id; p.seat = i; p.slow = 1;
+      if (i === 0 && tr.parked) { tr.parked = false; if (tr.solid) tr.solid.gone = true; }
+      this.placeSeats();
+      this.emit({ t: 'board', id: p.id, s: i });
+      return true;
+    }
+    unseat(p) {
+      if (p.seat == null || !this.truck) { p.seat = null; return; }
+      if (this.truck.seats[p.seat] === p.id) this.truck.seats[p.seat] = null;
+      p.seat = null;
+    }
+    placeSeats() {
+      const tr = this.truck;
+      tr.seats.forEach((id, i) => {
+        if (id == null) return;
+        const p = this.players.get(id);
+        if (!p || p.seat !== i) { tr.seats[i] = null; return; }
+        const sp = seatPos(tr, i); p.x = sp.x; p.y = sp.y;
+      });
+    }
+    dropCarry(p) {
+      if (p.carry == null) return;
+      const it = this.items.find((q) => q.by === p.id);
+      if (it) { it.by = null; it.x = Math.round(p.x); it.y = Math.round(p.y); }
+      this.emit({ t: 'drop', id: p.id, k: p.carry, x: Math.round(p.x), y: Math.round(p.y) });
+      p.carry = null; p.slow = 1;
+    }
+    installPart(p) {
+      const tr = this.truck, k = p.carry;
+      tr.parts[k] = 1;
+      this.items = this.items.filter((q) => q.by !== p.id);
+      p.carry = null; p.slow = 1;
+      this.emit({ t: 'install', id: p.id, k, x: Math.round(tr.x), y: Math.round(tr.y) });
+      this.gainXp(p, 3);
+      if (tr.parts.every(Boolean)) { tr.ready = true; this.emit({ t: 'truckready', x: Math.round(tr.x), y: Math.round(tr.y) }); this.noise(tr.x, tr.y, 900, 8); }
+    }
+    damageTruck(n) {
+      const tr = this.truck;
+      if (!tr || tr.parked || tr.stall || n <= 0) return;
+      tr.hp -= n;
+      this.emit({ t: 'thit', n: Math.round(n), x: Math.round(tr.x), y: Math.round(tr.y) });
+      if (tr.hp <= 0) { tr.hp = 0; tr.stall = true; tr.rep = 0; tr.v *= 0.3; this.emit({ t: 'stall', x: Math.round(tr.x), y: Math.round(tr.y) }); }
+    }
+    hitJunk(s, dmg) {
+      if (s.gone) return;
+      s.hp -= dmg;
+      if (s.hp > 0) return;
+      s.gone = true;
+      this.emit({ t: 'junk', i: s.id, x: Math.round(s.x + s.w / 2), y: Math.round(s.y + s.h / 2) });
+    }
+    build(b, p) {
+      b.built = 1; b.by = p.id;
+      if (b.s) b.s.gone = false;
+      this.emit({ t: 'built', i: b.id, k: b.kind, id: p.id, x: b.x, y: b.y });
+      this.gainXp(p, 2);
+    }
+
+    // the pickup: arcade steering towards the stick (pull back to reverse), crashes, roadkill
+    stepTruck(dt) {
+      const tr = this.truck;
+      if (tr.parked || !tr.ready) { this.placeSeats(); return; }
+      const drv = this.players.get(tr.seats[0]);
+      const ok = drv && standing(drv) && !tr.stall;
+      const mx = ok ? drv.last.mx : 0, my = ok ? drv.last.my : 0, m = Math.min(1, Math.hypot(mx, my));
+      let target = 0, steer = 0;
+      if (m > 0.2) {
+        const want = Math.atan2(my, mx), diff = angDiff(want, tr.a);
+        if (Math.abs(diff) < 1.95 || tr.v > 120) { target = ESC.SPEED * m; steer = clamp(diff * 2, -1, 1); }
+        else { target = -ESC.REVERSE * m; steer = -clamp(angDiff(want, tr.a + Math.PI) * 2, -1, 1); }
+      }
+      const rate = !ok || m <= 0.2 ? ESC.COAST : Math.sign(target) !== Math.sign(tr.v) && Math.abs(tr.v) > 5 ? ESC.BRAKE : ESC.ACCEL;
+      tr.v += clamp(target - tr.v, -rate * dt, rate * dt);
+      tr.a += steer * ESC.TURN * dt * clamp(tr.v / 150, -1, 1);
+      const c = Math.cos(tr.a), sn = Math.sin(tr.a);
+      tr.x += c * tr.v * dt; tr.y += sn * tr.v * dt;
+      // body vs world: three circles along the truck
+      const hits = [];
+      let px = 0, py = 0;
+      for (const u of [-62, 0, 62]) {
+        const e = { x: tr.x + c * u, y: tr.y + sn * u }, ox = e.x, oy = e.y;
+        collideCircle(e, 46, hits);
+        tr.x += e.x - ox; tr.y += e.y - oy; px += e.x - ox; py += e.y - oy;
+      }
+      tr.crashT -= dt;
+      const push = Math.hypot(px, py);
+      if (push > 0.5) {
+        const head = -(px * c + py * sn) * Math.sign(tr.v || 1) / push, speed = Math.abs(tr.v);
+        for (const s of hits) {
+          if (s.kind === 'junk') this.hitJunk(s, speed > 150 ? Math.round(speed / 60) : 6 * dt); // ram it, or shove it slowly
+          else if (s.kind === 'xbarrel' && speed > 120) this.blowBarrel(s, drv ? drv.id : 0); // ramming through costs the truck
+        }
+        if (head > 0.55) {
+          if (speed > ESC.CRASH_V && tr.crashT <= 0) { tr.crashT = 0.5; this.damageTruck(Math.round((speed - 200) * 0.08)); this.emit({ t: 'crash', x: Math.round(tr.x + c * 90), y: Math.round(tr.y + sn * 90), v: Math.round(speed) }); }
+          tr.v *= speed > ESC.CRASH_V ? -0.2 : 0.5;
+        } else tr.v *= 0.985;
+      }
+      // the dead: run them over, brutes stop you cold, slow pushes shove them aside
+      const speed = Math.abs(tr.v), dir = tr.v >= 0 ? tr.a : tr.a + Math.PI;
+      for (const z of [...this.zombies]) {
+        if (z.hp <= 0) continue;
+        const dd = truckDist(tr, z.x, z.y);
+        if (dd >= z.r) continue;
+        if (speed > ESC.RUNOVER_V) {
+          const side = angDiff(Math.atan2(z.y - tr.y, z.x - tr.x), dir) > 0 ? 1 : -1;
+          if (z.kind === 2) {
+            tr.v *= 0.15; this.damageTruck(14);
+            this.emit({ t: 'crash', x: Math.round(z.x), y: Math.round(z.y), v: Math.round(speed), z: 1 });
+            this.damageZombie(z, 4, dir, drv ? drv.id : 0);
+          } else {
+            this.emit({ t: 'runover', x: Math.round(z.x), y: Math.round(z.y), id: drv ? drv.id : 0 });
+            this.damageZombie(z, 8, dir + side * 0.6, drv ? drv.id : 0);
+            tr.v *= 0.95;
+          }
+          if (z.hp > 0) { const a = Math.atan2(z.y - tr.y, z.x - tr.x); z.x += Math.cos(a) * (z.r - dd + 2); z.y += Math.sin(a) * (z.r - dd + 2); }
+        } else {
+          const a = Math.atan2(z.y - tr.y, z.x - tr.x); z.x += Math.cos(a) * (z.r - dd + 1); z.y += Math.sin(a) * (z.r - dd + 1);
+        }
+      }
+      for (const p of this.players.values()) {
+        if (p.dead || p.seat != null) continue;
+        const dd = truckDist(tr, p.x, p.y);
+        if (dd < C.PR) { const a = Math.atan2(p.y - tr.y, p.x - tr.x); p.x += Math.cos(a) * (C.PR - dd + 1); p.y += Math.sin(a) * (C.PR - dd + 1); collideCircle(p, C.PR); }
+      }
+      // the engine draws them in
+      tr.noiseT = (tr.noiseT || 0) - dt;
+      if (tr.noiseT <= 0 && !tr.stall) { tr.noiseT = 1; this.noise(tr.x, tr.y, 450 + speed, 4); }
+      this.placeSeats();
+    }
+
+    stepEscape(dt, d) {
+      const tr = this.truck, ex = this.map.exit;
+      const inExit = ex && tr.x > ex.x && tr.x < ex.x + ex.w + 100 && tr.y > ex.y - 60 && tr.y < ex.y + ex.h + 60;
+      if (this.stage === 0) { if (tr.ready && !tr.parked && inExit) this.setStage(1); return; }
+      if (this.stage === 1) {
+        for (let i = this.packs.length - 1; i >= 0; i--) {
+          const pk = this.packs[i];
+          if (Math.hypot(pk.x - tr.x, pk.y - tr.y) > 1400) continue;
+          this.packs.splice(i, 1);
+          for (let k = 0; k < pk.n; k++) {
+            const a = this.rnd() * Math.PI * 2, r = 40 + this.rnd() * 170, x = pk.x + Math.cos(a) * r, y = pk.y + Math.sin(a) * r;
+            if (pointBlocked(x, y, 16)) continue;
+            const q = this.rnd(), P = pk.p;
+            const kind = q < 0.15 ? 3 : P > 0.2 && q < 0.27 ? 4 : P > 0.3 && q < 0.45 ? 1 : P > 0.5 && q < 0.53 ? 2 : P > 0.45 && q < 0.61 ? 5 : 0;
+            this.spawnZombie(x, y, kind, d);
+          }
+        }
+        // forget the dead left far behind
+        this.zombies = this.zombies.filter((z) => Math.hypot(z.x - tr.x, z.y - tr.y) < 2600 || [...this.players.values()].some((p) => !p.dead && Math.hypot(z.x - p.x, z.y - p.y) < 2000));
+        if (inExit) this.setStage(2);
+        return;
+      }
+      // stage 2: build → last wave → helicopter → everyone on the pad
+      const b = this.base;
+      b.t += dt;
+      if (b.phase === 0 && b.t >= ESC.PREP) { b.phase = 1; b.t = 0; this.emit({ t: 'final' }); }
+      else if (b.phase === 1 && b.t >= ESC.FINAL) {
+        b.phase = 2; b.t = 0;
+        const pad = this.map.pad;
+        this.heli = { x: C.W + 300, y: pad.y - 900, sx: C.W + 300, sy: pad.y - 900, bx: pad.x, by: pad.y, evac: 1 };
+        this.emit({ t: 'heli2' });
+      } else if (b.phase === 2) {
+        const h = this.heli, pad = this.map.pad, f = Math.min(1, b.t / ESC.LAND_T), e = 1 - Math.pow(1 - f, 3);
+        h.x = h.sx + (pad.x - h.sx) * e; h.y = h.sy + (pad.y - h.sy) * e; h.bx = pad.x; h.by = pad.y;
+        if (f >= 1) { b.phase = 3; b.t = 0; this.emit({ t: 'landed', x: pad.x, y: pad.y }); }
+        this.noise(h.x, h.y, 500, 3);
+      } else if (b.phase === 3) {
+        const pad = this.map.pad, up = [...this.players.values()].filter(standing);
+        if (up.length && up.every((p) => Math.hypot(p.x - pad.x, p.y - pad.y) < pad.r)) this.gameOver(true);
+      }
+      // auto-guns: whoever built one gets the kills
+      for (const bd of this.map.builds) {
+        if (bd.kind !== 'mg' || !bd.built) continue;
+        bd.cd = (bd.cd || 0) - dt;
+        if (bd.cd > 0) continue;
+        let best = null, bdist = ESC.MG_R;
+        for (const z of this.zombies) { const dd = Math.hypot(z.x - bd.x, z.y - bd.y); if (dd < bdist && lineOfSight(bd.x, bd.y, z.x, z.y)) { bdist = dd; best = z; } }
+        if (!best) continue;
+        bd.cd = ESC.MG_CD;
+        const a = Math.atan2(best.y - bd.y, best.x - bd.x) + (this.rnd() - 0.5) * 0.08;
+        const mx = bd.x + Math.cos(a) * 22, my = bd.y + Math.sin(a) * 22;
+        this.bullets.push({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * C.BULLET_SPEED, vy: Math.sin(a) * C.BULLET_SPEED, life: C.BULLET_LIFE, owner: bd.by, dmg: 1 });
+        this.emit({ t: 'shot', id: 'mg' + bd.id, x: Math.round(mx), y: Math.round(my), a: Math.round(a * 100) / 100 });
+        bd.a = a;
+      }
+    }
+
+    spawnRoad(dt, d) {
+      this.spawnT -= dt;
+      if (this.spawnT > 0 || this.zombies.length >= d.target) return;
+      this.spawnT = d.spawnEvery * (1 + this.rnd());
+      const tr = this.truck, cands = MAP.zombieSpawns.filter((q) => { const dd = Math.hypot(q.x - tr.x, q.y - tr.y); return dd > 550 && dd < 1100; });
+      if (!cands.length) return;
+      const q = cands[Math.floor(this.rnd() * cands.length)];
+      const z = this.spawnZombie(q.x, q.y, this.rnd() < 0.45 ? 1 : pickKind(d, this.rnd()), d);
+      z.state = 2; z.lx = tr.x; z.ly = tr.y; z.searchT = 30;
+    }
+
+    // leave the city / the highway: a new map, everybody comes along
+    setStage(n) {
+      this.stage = n; this.stageT = 0;
+      this.map = buildMap(this.seed, this.flags, n); MAP = this.map;
+      this.zombies = []; this.bullets = []; this.spits = []; this.pickups = []; this.fires = []; this.items = []; this.heli = null;
+      this.medLeft = -1; this.horde = false;
+      const tr = this.truck, all = [...this.players.values()];
+      if (n === 1) {
+        const st = this.map.start;
+        Object.assign(tr, { x: st.x, y: st.y, a: st.a, v: 0, parked: false, solid: null, stall: false });
+        this.packs = this.map.packs.map((q) => Object.assign({}, q));
+        for (const p of all) if (!p.dead && p.seat == null) { this.dropCarry(p); this.seatPlayer(p); }
+      } else {
+        const t0 = this.map.truck;
+        Object.assign(tr, { x: t0.x, y: t0.y, a: t0.a, v: 0, parked: true, solid: t0.solid, stall: false });
+        tr.seats = SEATS.map(() => null);
+        all.forEach((p, i) => { p.seat = null; const sp = this.map.playerSpawns[i % this.map.playerSpawns.length]; p.x = sp.x; p.y = sp.y; });
+        this.base = { phase: 0, t: 0 };
+        this.spawnT = 6;
+      }
+      this.placeSeats();
+      this.emit({ t: 'stage', n });
+    }
+
     snapshot() {
       MAP = this.map;
       const r = (v) => Math.round(v * 10) / 10;
       const snap = {
         t: r(this.time),
-        g: { w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags, pz: this.paused() ? 1 : 0 },
+        g: Object.assign({ w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags, pz: this.paused() ? 1 : 0, st: this.stage },
+          this.stage === 1 ? { pr: Math.round(pathProgress(this.map, this.truck.x, this.truck.y) * 1000) / 1000 } : null,
+          this.stage === 2 && this.base ? { ph: this.base.phase, tl: Math.ceil(this.base.phase === 0 ? ESC.PREP - this.base.t : this.base.phase === 1 ? ESC.FINAL - this.base.t : this.base.phase === 2 ? ESC.LAND_T - this.base.t : 0) } : null),
         p: [...this.players.values()].map((p) => ({
           id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp,
-          am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: p.lives > 0 ? Math.ceil(p.respawnT) : -1, k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack,
+          am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: p.lives > 0 ? Math.ceil(p.respawnT) : -1, k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack, cb: p.combo,
           u: p.useP ? Math.round(p.useP * 20) / 20 : 0,
           lv: p.lives, dn: p.down ? Math.ceil(p.bleedT) : 0, rv: p.revP ? Math.round(p.revP * 20) / 20 : 0,
           l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, of: p.offer || 0, ot: p.offer && this.players.size > 1 ? Math.ceil(p.offerT) : 0,
-          cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: p.spd, fc: Math.round(C.FIRE_CD * p.fireMul * 1000) / 1000,
+          cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: Math.round(p.spd * (p.slow || 1) * 1000) / 1000, fc: Math.round(C.FIRE_CD * p.fireMul * 1000) / 1000,
+          vs: p.seat == null ? -1 : p.seat, ca: p.carry == null ? -1 : p.carry,
         })),
+        // the pickup: [x, y, angle*100, speed, hp %, parts installed, flags: 1 runs · 2 stalled · 4 parked, repair %]
+        tr: this.truck ? [Math.round(this.truck.x), Math.round(this.truck.y), Math.round(this.truck.a * 100), Math.round(this.truck.v), Math.round((this.truck.hp / ESC.HP) * 100),
+          this.truck.parts.join(''), (this.truck.ready ? 1 : 0) | (this.truck.stall ? 2 : 0) | (this.truck.parked ? 4 : 0), Math.round((this.truck.rep || 0) * 100)] : 0,
+        it: this.items.filter((q) => q.by == null).map((q) => [q.id, q.k, q.x, q.y]),
         // compact: [id, x, y, angle*100, state, kind, act]
         z: this.zombies.map((z) => [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind, z.act]),
         s: this.spits.map((s) => [Math.round(s.x), Math.round(s.y), Math.round(s.vx), Math.round(s.vy)]),
@@ -1498,9 +2153,10 @@
         m: {
           d: MAP.doors.map((s) => s.st).join(''), b: MAP.barrels.map((s) => (s.gone ? 1 : 0)).join(''),
           g: MAP.gens.map((s) => s.on).join(''), a: MAP.cars.filter((c) => c.alarmT > 0).map((c) => c.id), ph: this.medLeft,
+          j: MAP.junk.map((s) => (s.gone ? 1 : 0)).join(''), bu: MAP.builds.map((b) => b.built).join(''), tg: this.truck && this.truck.solid && this.truck.solid.gone ? 1 : 0,
         },
         pk: this.pickups.map((k) => [k.id, k.x, k.y]),
-        h: this.heli ? [Math.round(this.heli.x), Math.round(this.heli.y), Math.round(this.heli.bx), Math.round(this.heli.by)] : 0,
+        h: this.heli ? [Math.round(this.heli.x), Math.round(this.heli.y), Math.round(this.heli.bx), Math.round(this.heli.by), this.heli.evac ? 1 : 0] : 0,
         b: this.bullets.map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) })),
         e: this.events,
       };
@@ -1518,12 +2174,15 @@
     const on = new Set(st.a);
     for (const c of m.cars) c.alarmT = on.has(c.id) ? 1 : 0;
     m.medLeft = st.ph;
+    if (st.j) m.junk.forEach((s, i) => { s.gone = st.j[i] === '1'; });
+    if (st.bu) m.builds.forEach((b, i) => { b.built = +st.bu[i] || 0; if (b.s) b.s.gone = !b.built; });
+    if (m.truck && m.truck.solid && m.stage === 0) m.truck.solid.gone = !!st.tg;
   }
   // is this lamp lit? (broken ones never, the rest need their district's generator)
-  const lampOn = (m, l) => !l.broken && (l.gen == null || !m.gens.length || !!m.gens[l.gen].on);
+  const lampOn = (m, l) => !l.broken && (l.build != null ? !!m.builds[l.build].built : l.gen == null || !m.gens.length || !!m.gens[l.gen].on);
 
   return {
-    C, Z, ACT, KINDS, CARDS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, WEATHERS, WORLD, USE_R,
+    C, Z, ACT, KINDS, CARDS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, WEATHERS, WORLD, USE_R, ESC, SEATS, seatPos, truckDist, pathProgress,
     get MAP() { return MAP; }, buildMap, useMap, applyMapState, lampOn, interiorAt, interactAt, rectDist,
     difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp,
   };
