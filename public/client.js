@@ -200,7 +200,9 @@
   let W = 0, H = 0, DPR = 1, S = 3, BW = 0, BH = 0, U = 1;
   function resize() {
     DPR = Math.min(window.devicePixelRatio || 1, 3);
-    W = innerWidth; H = innerHeight;
+    // the canvas' real box: on iOS innerHeight and the fixed 100% box differ while the toolbar slides
+    const r = cv.getBoundingClientRect();
+    W = r.width || innerWidth; H = r.height || innerHeight;
     cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
     S = Math.max(2, Math.round(Math.max(cv.width, cv.height) / 440)); // ≈440 art px on the long side
     BW = Math.ceil(cv.width / S); BH = Math.ceil(cv.height / S);
@@ -209,6 +211,12 @@
     stickSprites.clear();
   }
   addEventListener('resize', resize);
+  if (window.visualViewport) visualViewport.addEventListener('resize', resize);
+  // pointer position in canvas (CSS px) coordinates – the same space the sticks are drawn in
+  function canvasPt(e) {
+    const r = cv.getBoundingClientRect();
+    return [(e.clientX - r.left) * (W / (r.width || W)), (e.clientY - r.top) * (H / (r.height || H))];
+  }
 
   // ============================================================ input: twin sticks + keyboard/mouse
   const STICK_R = 56;
@@ -238,7 +246,7 @@
   function updateStick(s, x, y) {
     let dx = x - s.bx, dy = y - s.by;
     const d = Math.hypot(dx, dy);
-    if (d > STICK_R) { // base follows the thumb – no "dead" stick when you overshoot
+    if (d > STICK_R && s.side === 'R') { // aim stick: base follows the thumb – no "dead" stick when you overshoot
       const over = d - STICK_R;
       s.bx += (dx / d) * over; s.by += (dy / d) * over;
       dx = x - s.bx; dy = y - s.by;
@@ -252,19 +260,22 @@
   }
   cv.addEventListener('pointerdown', (e) => {
     Sfx.init();
-    if (e.pointerType === 'mouse') { usingTouch = false; mouse.down = e.button === 0; mouse.x = e.clientX; mouse.y = e.clientY; mouse.used = true; return; }
+    const [px, py] = canvasPt(e);
+    if (e.pointerType === 'mouse') { usingTouch = false; mouse.down = e.button === 0; mouse.x = px; mouse.y = py; mouse.used = true; return; }
     usingTouch = true;
-    const s = e.clientX < W / 2 ? sticks.L : sticks.R;
+    const s = px < W / 2 ? sticks.L : sticks.R;
     if (s.id !== null) return;
     s.id = e.pointerId;
-    s.bx = e.clientX; s.by = e.clientY; // both sticks centre under the thumb where it lands – no jump, no offset
-    updateStick(s, e.clientX, e.clientY);
+    if (s.side === 'L') { const h = stickHome('L'); s.bx = h.x; s.by = h.y; } // move pad stays fixed
+    else { s.bx = px; s.by = py; }
+    updateStick(s, px, py);
     cv.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
   cv.addEventListener('pointermove', (e) => {
-    if (e.pointerType === 'mouse') { mouse.x = e.clientX; mouse.y = e.clientY; mouse.used = true; return; }
-    for (const s of [sticks.L, sticks.R]) if (s.id === e.pointerId) updateStick(s, e.clientX, e.clientY);
+    const [px, py] = canvasPt(e);
+    if (e.pointerType === 'mouse') { mouse.x = px; mouse.y = py; mouse.used = true; return; }
+    for (const s of [sticks.L, sticks.R]) if (s.id === e.pointerId) updateStick(s, px, py);
   });
   const release = (e) => {
     if (e.pointerType === 'mouse') { mouse.down = false; return; }
@@ -3150,6 +3161,7 @@
   // ============================================================ main loop (fixed 30 Hz sim, render every frame)
   let last = performance.now(), acc = 0;
   function frame(now) {
+    if (Math.abs(cv.clientWidth - W) > 1 || Math.abs(cv.clientHeight - H) > 1) resize();
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (session && session.me) {

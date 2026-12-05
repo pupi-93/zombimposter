@@ -287,3 +287,17 @@ body:not(.titled) .title-art { filter: brightness(0.72) saturate(0.9); }
   .screen.title > .press { margin-top: 16vh; }
   .title-foot { margin-top: 0; margin-bottom: auto; }
 }
+/* level-up cards in portrait: stacked, wide cards – icon left, text right, big enough to read */
+@media (orientation: portrait) {
+  .cards { top: calc(14% + var(--safe-t)); width: min(92vw, 380px); }
+  .cards-title { font-size: 11px; text-align: center; }
+  .cards-row { flex-direction: column; gap: 10px; width: 100%; }
+  .card { width: 100%; aspect-ratio: auto; display: grid; grid-template-columns: 70px 1fr; grid-template-rows: auto auto auto auto; column-gap: 12px; row-gap: 4px; align-items: center; justify-items: start; text-align: left; padding: 10px 12px; font-size: 21px; }
+  .card .art { grid-column: 1; grid-row: 1 / span 4; width: 70px; }
+  .card small, .card b, .card .desc, .card i, .card em { grid-column: 2; }
+  .card small { font-size: 7px; }
+  .card b { font-size: 12px; }
+  .card .desc { flex: none; }
+  .card kbd { display: none; }
+}
+body:has(.cards:not(.hidden)) .rotate { display: none !important; }
