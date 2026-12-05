@@ -150,6 +150,8 @@
   // ---------- moving parts
   function setupActors() {
     const W = T.W, rnd = rng(42);
+    // the rescue heli: first pass starts right away, then it comes back every now and then
+    T.heli = { x: W * 0.9, y: T.HY * 0.42, dir: -1, v: 8, wait: 0 };
     T.clouds = Array.from({ length: 6 }, (_, i) => ({ x: rnd() * W, y: 8 + i * (T.HY * 0.11) + rnd() * 6, w: 30 + rnd() * 60, v: 0.6 + rnd() * 1.2 }));
     T.birds = Array.from({ length: 6 }, (_, i) => ({ x: -20 - i * 9 - rnd() * 10, y: T.HY * 0.35 + rnd() * 14, v: 9 + rnd() * 2, ph: rnd() * 6 }));
     T.zeds = Array.from({ length: 7 }, () => ({ x: rnd() * W, dir: rnd() < 0.5 ? -1 : 1, v: 1.2 + rnd() * 1.4, ph: rnd() * 6, lane: Math.floor(rnd() * 3) }));
@@ -160,6 +162,25 @@
     const lit = '#fff4dc', body = '#f4d8c4', dark = '#cfaab0', x = Math.round(c.x), y = Math.round(c.y), w = Math.round(c.w);
     R(g, x, y + 2, w, 3, dark); R(g, x + 4, y, w - 10, 3, body); R(g, x + 10, y - 2, w * 0.4, 3, body);
     R(g, x + 4, y, w - 10, 1, lit); R(g, x + 10, y - 2, w * 0.4, 1, lit);
+  }
+
+  // small pixel helicopter, facing f (1 right, -1 left), seen from the side
+  function drawHeli(g, x, y, f, t) {
+    const P = (dx, dy, w, h, c) => R(g, f > 0 ? x + dx : x - dx - w + 1, y + dy, w, h, c);
+    const body = '#4e5e3c', lit = '#7a8e58', dark = '#2a3222';
+    P(-12, -2, 8, 1, body); P(-13, -5, 2, 4, body); P(-13, -5, 1, 1, lit); // tail boom + fin
+    const tr = Math.floor(t * 20) % 2; // tail rotor
+    if (tr) P(-14, -4, 1, 3, '#b8b8a8'); else P(-15, -3, 3, 1, '#b8b8a8');
+    P(-3, -3, 6, 1, body); P(-5, -2, 10, 3, body); P(-4, 1, 8, 1, dark); // cabin
+    P(-3, -3, 6, 1, lit); P(-5, -2, 1, 2, lit);
+    P(2, -2, 3, 2, '#a8d4e8'); P(4, -2, 1, 1, '#e8f6ff'); // windscreen
+    P(-1, -1, 2, 1, '#c8a040'); // stripe
+    P(-3, 2, 1, 1, dark); P(2, 2, 1, 1, dark); P(-5, 3, 10, 1, '#1e2418'); // skids
+    P(0, -4, 1, 1, dark); // mast
+    const ph = Math.floor(t * 24) % 3; // main rotor blur
+    if (ph === 0) P(-11, -5, 23, 1, 'rgba(40,44,40,0.85)');
+    else if (ph === 1) P(-6, -5, 13, 1, 'rgba(40,44,40,0.85)');
+    else { P(-11, -5, 8, 1, 'rgba(40,44,40,0.6)'); P(4, -5, 8, 1, 'rgba(40,44,40,0.6)'); }
   }
 
   function frame(now) {
@@ -173,6 +194,14 @@
       b.x += b.v * dt; if (b.x > W + 30) b.x = -40 - Math.random() * 60;
       const y = Math.round(b.y + Math.sin(t * 0.8 + b.ph) * 3), x = Math.round(b.x), up = Math.floor(t * 6 + b.ph) % 2;
       R(g, x, y, 1, 1, '#2a1e2e'); R(g, x - 1, y - up, 1, 1, '#2a1e2e'); R(g, x + 1, y - up, 1, 1, '#2a1e2e'); R(g, x - 2, y - up * 2 + 1 - up, 1, 1, '#2a1e2e'); R(g, x + 2, y - up * 2 + 1 - up, 1, 1, '#2a1e2e');
+    }
+    // the heli – the only sign that someone is still out there
+    const hl = T.heli;
+    if (hl.wait > 0) { hl.wait -= dt; if (hl.wait <= 0) { hl.dir = Math.random() < 0.5 ? -1 : 1; hl.x = hl.dir < 0 ? W + 16 : -16; hl.y = T.HY * (0.3 + Math.random() * 0.25); } }
+    else {
+      hl.x += hl.dir * hl.v * dt;
+      if (hl.x < -20 || hl.x > W + 20) hl.wait = 14 + Math.random() * 10;
+      else drawHeli(g, Math.round(hl.x), Math.round(hl.y + Math.sin(t * 1.3) * 1.5), hl.dir, t);
     }
     g.drawImage(T.town, 0, 0);
     // the dead, shambling down the street
