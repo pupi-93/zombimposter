@@ -358,6 +358,22 @@
 
     // ---- walk-in buildings: outer walls with door gaps, rooms and furniture inside
     const doors = [];
+    // flood fill over an interior on a coarse grid, starting at its entrances; doors count as open
+    function interiorReach(it) {
+      const G = 8, PAD = C.PR + 4, nx = Math.ceil(it.iw / G), ny = Math.ceil(it.ih / G);
+      const near = solids.filter((s) => !s.gone && s.kind !== 'door' && s.x < it.ix + it.iw + PAD && s.x + s.w > it.ix - PAD && s.y < it.iy + it.ih + PAD && s.y + s.h > it.iy - PAD);
+      const free = (x, y) => !near.some((s) => x > s.x - PAD && x < s.x + s.w + PAD && y > s.y - PAD && y < s.y + s.h + PAD);
+      const seen = new Uint8Array(nx * ny), q = [];
+      const cell = (x, y) => [Math.floor((x - it.ix) / G), Math.floor((y - it.iy) / G)];
+      const push = (cx, cy) => {
+        if (cx < 0 || cy < 0 || cx >= nx || cy >= ny || seen[cy * nx + cx]) return;
+        if (!free(it.ix + (cx + 0.5) * G, it.iy + (cy + 0.5) * G)) return;
+        seen[cy * nx + cx] = 1; q.push(cx, cy);
+      };
+      for (const e of it.entrances) { const [cx, cy] = cell(e.ix, e.iy); push(cx, cy); }
+      while (q.length) { const cy = q.pop(), cx = q.pop(); push(cx + 1, cy); push(cx - 1, cy); push(cx, cy + 1); push(cx, cy - 1); }
+      return (x, y) => { const [cx, cy] = cell(x, y); for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = cx + dx, Y = cy + dy; if (X >= 0 && Y >= 0 && X < nx && Y < ny && seen[Y * nx + X]) return true; } return false; };
+    }
     function makeInterior(b, type) {
       solids.splice(solids.indexOf(b), 1);
       const it = { id: interiors.length, type, x: b.x, y: b.y, w: b.w, h: b.h, entrances: [], spawns: [] };
@@ -459,9 +475,15 @@
         light(LA / 2, LD * 0.7, { r: 170, green: 1 });
       } else if (type === 'police') {
         put(R(LA * 0.3, 70, LA * 0.4, 26), 'counter', {}, 0);
-        const wd = Math.round(LD * 0.55), gapA = 60 + rnd() * (LA - 220);
-        put(R(0, wd, gapA, 14), 'wall', {}, -1);
-        put(R(gapA + 90, wd, LA - gapA - 90, 14), 'wall', {}, -1);
+        // three cells behind a wall, each with its own way in (bars between them)
+        const wd = Math.round(LD * 0.55), CW = 84;
+        let a0 = 0;
+        for (let k = 0; k < 3; k++) {
+          const c = (LA * (2 * k + 1)) / 6 + (rnd() - 0.5) * Math.max(0, LA / 3 - CW - 60) * 0.6;
+          put(R(a0, wd, c - CW / 2 - a0, 14), 'wall', {}, -1);
+          a0 = c + CW / 2;
+        }
+        put(R(a0, wd, LA - a0, 14), 'wall', {}, -1);
         for (let k = 1; k <= 2; k++) put(R((LA * k) / 3 - 5, wd + 14, 10, LD - wd - 14), 'bars', {}, -1);
         light(LA / 2, wd * 0.5, { flicker: true });
       } else { // house: front room, back rooms, some furniture
@@ -477,14 +499,16 @@
         for (let i = 0, n = 0; i < 40 && n < 4; i++) {
           const [fw, fh] = furn[Math.floor(rnd() * furn.length)];
           const r = rnd() < 0.5 ? R(20 + rnd() * (LA - fw - 40), 20 + rnd() * (LD - fh - 40), fw, fh) : R(20 + rnd() * (LA - fh - 40), 20 + rnd() * (LD - fw - 40), fh, fw);
-          if (put(r, 'furn', { s: rnd() }, 34)) n++;
+          if (put(r, 'furn', { s: rnd() }, 46)) n++;
         }
         if (rnd() < 0.6) light(LA * 0.3, LD * 0.25, { r: 150, flicker: true });
       }
-      // spots where zombies lurk inside
+      // which parts of the floor a player can actually walk to from a door (sealed-off corners don't count)
+      const reach = interiorReach(it);
+      // spots where zombies lurk inside (and where loot / truck parts may lie): only reachable ones
       for (let i = 0; i < 60 && it.spawns.length < 6; i++) {
         const x = ix + 30 + rnd() * (iw - 60), y = iy + 30 + rnd() * (ih - 60);
-        if (!blocked(x, y, 24) && it.entrances.every((e) => Math.hypot(e.ix - x, e.iy - y) > 90)) it.spawns.push({ x, y });
+        if (!blocked(x, y, 24) && reach(x, y) && it.entrances.every((e) => Math.hypot(e.ix - x, e.iy - y) > 90)) it.spawns.push({ x, y });
       }
       return it;
     }

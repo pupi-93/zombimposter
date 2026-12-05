@@ -29,6 +29,19 @@ for (const seed of [Sim.DEFAULT_SEED, 1, 77, 123456, 987654321]) {
     }
   }
 }
+// every truck part can be walked to from the start (doors opened): no sealed-off rooms or cells
+for (let seed = 1; seed <= 40; seed++) {
+  const m = Sim.buildMap(seed * 7919, Sim.ALL_FLAGS);
+  Sim.useMap(m);
+  for (const d of m.doors) d.st = 0;
+  const G = 10, nx = Math.ceil(C.W / G), ny = Math.ceil(C.H / G), seen = new Uint8Array(nx * ny), q = [];
+  const push = (cx, cy) => { if (cx < 0 || cy < 0 || cx >= nx || cy >= ny || seen[cy * nx + cx]) return; seen[cy * nx + cx] = 1; if (Sim.pointBlocked((cx + 0.5) * G, (cy + 0.5) * G, C.PR)) return; q.push(cx, cy); };
+  const s0 = m.playerSpawns[0]; push(Math.floor(s0.x / G), Math.floor(s0.y / G));
+  while (q.length) { const cy = q.pop(), cx = q.pop(); push(cx + 1, cy); push(cx - 1, cy); push(cx, cy + 1); push(cx, cy - 1); }
+  const ok = (x, y) => { const cx = Math.floor(x / G), cy = Math.floor(y / G); for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const X = cx + dx, Y = cy + dy; if (X >= 0 && Y >= 0 && X < nx && Y < ny && seen[Y * nx + X] && !Sim.pointBlocked((X + 0.5) * G, (Y + 0.5) * G, C.PR)) return true; } return false; };
+  for (const p of m.partSpots) assert.ok(ok(p.x, p.y), `seed ${seed * 7919}: truck part ${p.k} unreachable at ${p.x},${p.y}`);
+  for (const it of m.interiors) for (const sp of it.spawns) assert.ok(ok(sp.x, sp.y), `seed ${seed * 7919}: ${it.type} spot unreachable at ${Math.round(sp.x)},${Math.round(sp.y)}`);
+}
 const m1 = Sim.buildMap(1), m2 = Sim.buildMap(2);
 assert.ok(JSON.stringify(m1.roads) !== JSON.stringify(m2.roads), 'every seed is a different city');
 assert.deepStrictEqual(Sim.buildMap(77).solids.map((s) => [s.x, s.y, s.kind]), Sim.buildMap(77).solids.map((s) => [s.x, s.y, s.kind]), 'same seed, same city');
