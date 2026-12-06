@@ -129,6 +129,11 @@ input:focus { box-shadow: inset var(--px) var(--px) 0 #000, inset 0 0 0 calc(var
 .opts .lb { display: flex; flex-direction: column; gap: 3px; }
 .opts .lb b { font: 400 9px/1.3 var(--pix); color: var(--text); }
 .opts .lb small { font-size: 18px; line-height: 1; color: var(--mute); }
+.lvls { display: flex; gap: 6px; }
+.lvls button { flex: 1; padding: 10px 4px; background: #0d0e14; border: var(--px) solid #000; color: var(--mute); font: 400 9px/1.3 var(--pix); cursor: pointer; }
+.lvls button.on { background: var(--acid-d); color: var(--text); box-shadow: inset 0 0 0 2px var(--acid); }
+.lvls button:disabled { cursor: default; opacity: .7; }
+.lvls button.on:disabled { opacity: 1; }
 .opts-sum { font-size: 18px; }
 .pause { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.6); padding: 16px; }
 .pause.hidden { display: none; }

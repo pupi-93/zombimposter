@@ -34,6 +34,16 @@ Tankstelle wandern, und alle Spieler bekommen denselben Plan, weil nur der Seed 
 - **Hubschrauber**: Er überfliegt ab und zu die Stadt. Sein Suchscheinwerfer zieht Zombies hinter sich her.
 - **Atmosphäre**: Wände werfen Schatten in den Taschenlampen-Kegel, brennende Wracks qualmen.
 
+## Schwierigkeit
+
+Unter **⚙ Optionen** (Solo) bzw. im Raum (Host entscheidet für alle):
+
+| Stufe | Zombies | Spawn-Takt | Tempo / Schaden | Spezial-Zombies | Leben (max) | Ausbluten |
+|---|---|---|---|---|---|---|
+| Leicht | 55 % | 1,7× langsamer | deutlich weniger | 50 % | 5 (7) | 35 s |
+| Mittel | 78 % | 1,3× langsamer | etwas weniger | 75 % | 4 (6) | 26 s |
+| Schwer | 100 % | normal | voll | 100 % | 3 (5) | 20 s |
+
 Alles lässt sich unter **⚙ Optionen** einzeln abschalten. Im Raum entscheidet der Host für alle.
 Gebäudeschatten sind eine Grafik-Option pro Gerät.
 

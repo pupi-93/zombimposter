@@ -453,6 +453,30 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   assert.ok(p.xp + p.lvl * 1000 > xp0, 'kills give XP');
 }
 
+// difficulty levels: easy < medium < hard, hard is the original curve
+{
+  for (const t of [30, 150, 280, C.ROUND]) {
+    const [e, m, h] = [0, 1, 2].map((l) => Sim.difficulty(t, l));
+    assert.deepStrictEqual(h, Sim.difficulty(t), 'hard = default');
+    assert.ok(e.target < m.target && m.target < h.target, 'fewer zombies on easier levels');
+    assert.ok(e.spawnEvery > m.spawnEvery && m.spawnEvery > h.spawnEvery, 'slower spawns');
+    assert.ok(e.dmg < m.dmg && m.dmg < h.dmg && e.speed < h.speed, 'less damage, slower');
+  }
+  const ge = new Game({ level: 0 }), gm = new Game({ level: 1 }), gx = new Game({ level: 7 });
+  assert.ok(ge.addPlayer(1, 'a').lives === 5 && gm.addPlayer(1, 'b').lives === 4 && gx.addPlayer(1, 'c').lives === C.LIVES, 'lives per level, bad level → hard');
+  assert.ok(ge.snapshot().g.lv === 0, 'level in snapshot');
+  const { Room } = require('../public/lobby.js');
+  const r = new Room('LVL'), sent = [];
+  const m = { id: 1, name: 'h', send: (x) => sent.push(x) };
+  r.join(m);
+  r.handle(m, { t: 'opts', lv: 0 });
+  r.handle(m, { t: 'opts', lv: 9 });
+  assert.ok(r.level === 0 && sent[sent.length - 1].lv === 0, 'host sets level');
+  r.start();
+  assert.ok(r.game.level === 0, 'room starts with the level');
+  r.stop();
+}
+
 // multi-player soak: no NaN
 const g5 = new Game();
 for (let id = 1; id <= 4; id++) g5.addPlayer(id, 'P' + id);

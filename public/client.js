@@ -978,7 +978,7 @@
     constructor(name) {
       this.myId = 1; this.local = true; this.predictsShots = false; this.paused = false;
       const flags = myFlags();
-      this.game = new ZSim.Game({ flags, seed: flags & ZSim.FLAGS.RANDOM ? 1 + Math.floor(Math.random() * 2147483646) : ZSim.DEFAULT_SEED });
+      this.game = new ZSim.Game({ flags, level: myLevel(), seed: flags & ZSim.FLAGS.RANDOM ? 1 + Math.floor(Math.random() * 2147483646) : ZSim.DEFAULT_SEED });
       const p = this.game.addPlayer(1, name, 0);
       this.me = { x: p.x, y: p.y, px: p.x, py: p.y };
       applySnapshot(this.game.snapshot(), this.myId);
@@ -1109,6 +1109,7 @@
   // ============================================================ options menu
   // feature switches: stored per device; in a room the host's choice counts for everybody
   const myFlags = () => { const v = localStorage.getItem('zi-flags'); return v == null ? ZSim.ALL_FLAGS : (+v >>> 0) & ZSim.ALL_FLAGS; };
+  const myLevel = () => { const v = localStorage.getItem('zi-level'); return v != null && ZSim.LEVELS[+v] ? +v : ZSim.DEFAULT_LEVEL; };
   const gfx = { shadows: localStorage.getItem('zi-shadows') !== '0' };
   const GFX = [{ key: 'shadows', label: 'Gebäudeschatten', desc: 'Wände werfen Schatten in den Taschenlampen-Kegel (kostet Leistung)' }];
   let optsMode = 'menu';
@@ -1118,6 +1119,9 @@
     const canEdit = !inRoom || room.host === net.id;
     const f = inRoom ? room.f : myFlags();
     $('#opts-hint').textContent = inRoom ? (canEdit ? 'Du bist Host – gilt für alle im Raum.' : 'Nur der Host kann das ändern.') : 'Gilt für Solo und Räume, die du erstellst.';
+    const lv = inRoom ? (room.lv == null ? ZSim.DEFAULT_LEVEL : room.lv) : myLevel();
+    $('#lvl-list').innerHTML = ZSim.LEVELS.map((o, i) => `<button data-lv="${i}" class="${i === lv ? 'on' : ''}" ${canEdit ? '' : 'disabled'}>${esc(o.name)}</button>`).join('');
+    $('#lvl-desc').textContent = ZSim.LEVELS[lv].desc;
     $('#opt-list').innerHTML = ZSim.FLAG_LIST.map((o) => `<li data-bit="${o.bit}" class="${f & o.bit ? 'on' : ''} ${canEdit ? '' : 'locked'}"><span class="tg"></span><span class="lb"><b>${esc(o.label)}</b><small>${esc(o.desc)}</small></span></li>`).join('');
     $('#gfx-list').innerHTML = GFX.map((o) => `<li data-gfx="${o.key}" class="${gfx[o.key] ? 'on' : ''}"><span class="tg"></span><span class="lb"><b>${esc(o.label)}</b><small>${esc(o.desc)}</small></span></li>`).join('');
   }
@@ -1130,6 +1134,14 @@
     if (inRoom) { room.f = f; net.send({ t: 'opts', f }); }
     renderOpts();
   });
+  $('#lvl-list').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-lv]');
+    if (!b || b.disabled) return;
+    const lv = +b.dataset.lv;
+    localStorage.setItem('zi-level', String(lv));
+    if (optsMode === 'room' && room) { room.lv = lv; net.send({ t: 'opts', lv }); }
+    renderOpts();
+  });
   $('#gfx-list').addEventListener('click', (e) => {
     const li = e.target.closest('li[data-gfx]');
     if (!li) return;
@@ -1140,9 +1152,10 @@
   $('#btn-opts').addEventListener('click', () => openOpts('menu'));
   $('#btn-room-opts').addEventListener('click', () => openOpts('room'));
   $('#btn-opts-back').addEventListener('click', () => show(optsMode === 'room' && room ? 'screen-room' : 'screen-menu'));
-  function optsSummary(f) {
+  const levelName = (lv) => (ZSim.LEVELS[lv] || ZSim.LEVELS[ZSim.DEFAULT_LEVEL]).name;
+  function optsSummary(f, lv) {
     const off = ZSim.FLAG_LIST.filter((o) => !(f & o.bit)).map((o) => o.label);
-    return off.length ? `Aus: ${off.join(', ')}` : 'Alle Features an';
+    return `Stufe: ${levelName(lv)} · ` + (off.length ? `Aus: ${off.join(', ')}` : 'Alle Features an');
   }
 
   // ============================================================ networking + lobby
@@ -1302,7 +1315,7 @@
   function renderRooms(list) {
     const ul = $('#room-list');
     if (!list.length) { ul.innerHTML = '<li class="empty">Noch keine Räume – erstell einen.</li>'; return; }
-    ul.innerHTML = list.map((r) => `<li data-code="${esc(r.code)}"><b>${esc(r.code)}</b><span>${esc(r.host)}</span><span class="meta">${r.n}/${r.max} · ${r.state === 'game' ? 'läuft' : 'Lobby'}</span></li>`).join('');
+    ul.innerHTML = list.map((r) => `<li data-code="${esc(r.code)}"><b>${esc(r.code)}</b><span>${esc(r.host)}</span><span class="meta">${r.n}/${r.max} · ${r.lv != null ? esc(levelName(r.lv)) + ' · ' : ''}${r.state === 'game' ? 'läuft' : 'Lobby'}</span></li>`).join('');
   }
   $('#room-list').addEventListener('click', (e) => {
     const li = e.target.closest('li[data-code]');
@@ -1320,8 +1333,11 @@
     if (session && !session.local) { endSession(); toast('Zurück in der Lobby'); }
     const isHost0 = m.host === net.id;
     // a new room takes over the host's saved options once
-    if (isHost0 && !optsSent.has(m.code)) { optsSent.add(m.code); if (m.f !== myFlags()) { net.send({ t: 'opts', f: myFlags() }); m.f = myFlags(); } }
-    $('#room-opts').textContent = optsSummary(m.f == null ? ZSim.ALL_FLAGS : m.f);
+    if (isHost0 && !optsSent.has(m.code)) {
+      optsSent.add(m.code);
+      if (m.f !== myFlags() || m.lv !== myLevel()) { net.send({ t: 'opts', f: myFlags(), lv: myLevel() }); m.f = myFlags(); m.lv = myLevel(); }
+    }
+    $('#room-opts').textContent = optsSummary(m.f == null ? ZSim.ALL_FLAGS : m.f, m.lv);
     if ($('#screen-opts').classList.contains('active') && optsMode === 'room') renderOpts();
     else if (!session) show('screen-room');
     $('#btn-code').textContent = m.code;
@@ -1575,7 +1591,7 @@
           if (e.data.dn) { // down: lying in a pool, blinking help ring + bleed-out / revive arcs
             const x = ap(e.x), y = ap(e.y), tint = C.COLORS[e.data.c] || '#ffffff';
             ZSprites.draw(B, ZSprites.survivor(e.a, 8, tint, '', { fall: 3 }), x - SZ, y - SZ);
-            const left = e.data.dn / C.BLEED;
+            const left = e.data.dn / (ZSim.LEVELS[snap.g.lv] || ZSim.LEVELS[ZSim.DEFAULT_LEVEL]).bleed;
             B.fillStyle = Math.floor(t * 3) % 2 ? '#ff3b3b' : '#7a1a1a';
             for (let i = 0; i < 24; i++) { if (i / 24 > left) break; const a = -Math.PI / 2 + (i / 24) * Math.PI * 2; B.fillRect(Math.round(x + Math.cos(a) * 15) - 1, Math.round(y + Math.sin(a) * 15) - 1, 2, 2); }
             if (e.data.rv) { B.fillStyle = '#5dff9b'; for (let i = 0; i < 24 * e.data.rv; i++) { const a = -Math.PI / 2 + (i / 24) * Math.PI * 2; B.fillRect(Math.round(x + Math.cos(a) * 19) - 1, Math.round(y + Math.sin(a) * 19) - 1, 2, 2); } }

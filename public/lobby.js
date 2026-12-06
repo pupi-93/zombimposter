@@ -30,16 +30,17 @@
       this.onChange = opts.onChange || (() => {});
       this.onEmpty = opts.onEmpty || (() => {});
       this.flags = Sim.ALL_FLAGS; // feature switches, set by the host in the options menu
+      this.level = Sim.DEFAULT_LEVEL; // difficulty, also the host's choice
     }
 
     info() {
       return {
-        t: 'room', code: this.code, state: this.state, host: this.host, f: this.flags,
+        t: 'room', code: this.code, state: this.state, host: this.host, f: this.flags, lv: this.level,
         players: [...this.members.values()].map((m) => ({ id: m.id, name: m.name, ready: m.ready, ci: m.ci })),
       };
     }
     summary() {
-      return { code: this.code, n: this.members.size, max: MAX_PLAYERS, state: this.state, host: (this.members.get(this.host) || {}).name || '?' };
+      return { code: this.code, lv: this.level, n: this.members.size, max: MAX_PLAYERS, state: this.state, host: (this.members.get(this.host) || {}).name || '?' };
     }
     broadcast() { const info = this.info(); for (const m of this.members.values()) m.send(info); }
 
@@ -87,7 +88,8 @@
           break;
         case 'opts':
           if (this.host !== m.id || this.state !== 'lobby') return;
-          this.flags = (msg.f >>> 0) & Sim.ALL_FLAGS;
+          if (msg.f != null) this.flags = (msg.f >>> 0) & Sim.ALL_FLAGS;
+          if (Sim.LEVELS[msg.lv]) this.level = msg.lv | 0;
           this.broadcast();
           break;
         case 'start':
@@ -109,7 +111,7 @@
       this.state = 'game';
       // a new city every round (unless the host wants the same one)
       const seed = this.flags & Sim.FLAGS.RANDOM ? 1 + Math.floor(Math.random() * 2147483646) : Sim.DEFAULT_SEED;
-      this.game = new Sim.Game({ seed, flags: this.flags });
+      this.game = new Sim.Game({ seed, flags: this.flags, level: this.level });
       for (const m of this.members.values()) { m.ready = false; this.game.addPlayer(m.id, m.name, m.ci); }
       this.loop = setInterval(() => this.tick(), Sim.C.TICK * 1000);
       this.broadcast();

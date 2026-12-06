@@ -114,8 +114,34 @@
     { title: 'WELLE 5', sub: 'Die Stadt kippt.' },
   ];
 
-  // difficulty curve over the round (f: 0 → 1 at the horde)
-  function difficulty(t) {
+  // difficulty levels (index = level): hard is the original tuning, the others scale it down
+  const LEVELS = [
+    { key: 'easy', name: 'Leicht', desc: 'Weniger, langsamere Zombies, weniger Schaden, 5 Leben', count: 0.55, spawn: 1.7, speed: 0.88, ramp: 0.5, dmg: 0.55, sight: 0.8, hunt: 0.45, special: 0.5, respawn: 0.6, lives: 5, livesMax: 7, bleed: 35 },
+    { key: 'medium', name: 'Mittel', desc: 'Etwas weniger Druck, 4 Leben', count: 0.78, spawn: 1.3, speed: 0.95, ramp: 0.75, dmg: 0.78, sight: 0.9, hunt: 0.75, special: 0.75, respawn: 0.8, lives: 4, livesMax: 6, bleed: 26 },
+    { key: 'hard', name: 'Schwer', desc: 'Volle Horde, 3 Leben', count: 1, spawn: 1, speed: 1, ramp: 1, dmg: 1, sight: 1, hunt: 1, special: 1, respawn: 1, lives: C.LIVES, livesMax: C.LIVES_MAX, bleed: C.BLEED },
+  ];
+  const DEFAULT_LEVEL = 2;
+  const levelOf = (l) => LEVELS[l] || LEVELS[DEFAULT_LEVEL];
+
+  // difficulty curve over the round (f: 0 → 1 at the horde), scaled by the level
+  function difficulty(t, level) {
+    const L = levelOf(level);
+    const d = baseDifficulty(t);
+    if (L.count === 1) return d;
+    const sp = (v) => v * L.special;
+    return Object.assign(d, {
+      target: Math.round(d.target * L.count),
+      spawnEvery: d.spawnEvery * L.spawn,
+      speed: L.speed * (1 + (d.speed - 1) * L.ramp),
+      dmg: L.dmg * (1 + (d.dmg - 1) * L.ramp),
+      sight: L.sight * (1 + (d.sight - 1) * L.ramp),
+      hunt: d.hunt * L.hunt,
+      hpBonus: L.key === 'easy' && !d.horde ? 0 : d.hpBonus,
+      runner: sp(d.runner), brute: sp(d.brute), spitter: sp(d.spitter), screamer: sp(d.screamer), bloater: sp(d.bloater),
+      respawn: d.respawn * L.respawn,
+    });
+  }
+  function baseDifficulty(t) {
     const f = Math.min(1, t / C.ROUND);
     const horde = t >= C.ROUND;
     return {
@@ -750,6 +776,8 @@
       this.rnd = opts.random || Math.random;
       this.seed = (opts.seed >>> 0) || DEFAULT_SEED;
       this.flags = opts.flags == null ? ALL_FLAGS : opts.flags & ALL_FLAGS;
+      this.level = [0, 1, 2].includes(opts.level) ? opts.level : DEFAULT_LEVEL;
+      this.lv = LEVELS[this.level];
       this.map = buildMap(this.seed, this.flags); // fresh copy: doors, barrels etc. change during the round
       MAP = this.map;
       this.fires = [];
@@ -767,7 +795,7 @@
       for (let i = 0; i < C.Z_START && spawns.length; i++) {
         const sp = spawns.splice(Math.floor(this.rnd() * spawns.length), 1)[0];
         // a few of the "corpses" lying around at the start are crawlers waiting for you
-        this.spawnZombie(sp.x, sp.y, this.rnd() < 0.2 ? 3 : 0, difficulty(0));
+        this.spawnZombie(sp.x, sp.y, this.rnd() < 0.2 ? 3 : 0, difficulty(0, this.level));
       }
       // something is always waiting inside the buildings
       const inside = { store: 4, police: 3, house: 2, pharmacy: 2, gas: 1 };
@@ -775,7 +803,7 @@
         const pts = it.spawns.slice();
         for (let i = 0; i < (inside[it.type] || 1) && pts.length; i++) {
           const sp = pts.splice(Math.floor(this.rnd() * pts.length), 1)[0];
-          this.spawnZombie(sp.x, sp.y, this.rnd() < 0.35 ? 3 : 0, difficulty(0));
+          this.spawnZombie(sp.x, sp.y, this.rnd() < 0.35 ? 3 : 0, difficulty(0, this.level));
         }
       }
     }
@@ -785,7 +813,7 @@
 
     spawnZombie(x, y, kind, d) {
       const K = KINDS[kind || 0];
-      d = d || difficulty(this.time);
+      d = d || difficulty(this.time, this.level);
       const z = {
         id: this.nextId++, x, y, a: this.rnd() * Math.PI * 2, kind: kind || 0, r: K.r,
         hp: K.hp + (kind === 0 ? d.hpBonus : 0),
@@ -809,7 +837,7 @@
         hp: C.P_HP, ammo: C.MAG, reloadT: 0, fireCd: 0, dead: false, respawnT: 0,
         inv: C.SPAWN_INVULN, kills: 0, deaths: 0, inputs: [], last: sanitizeInput(null), ack: 0,
         useOn: false, useT: 0, useTgt: null, useDone: false, useP: 0,
-        lives: C.LIVES, down: false, bleedT: 0, revP: 0,
+        lives: this.lv.lives, down: false, bleedT: 0, revP: 0,
         xp: 0, lvl: 1, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
       };
       applyCards(p);
@@ -833,7 +861,7 @@
       dt = dt || C.TICK;
       MAP = this.map;
       this.time += dt;
-      const d = difficulty(this.time);
+      const d = difficulty(this.time, this.level);
       if (!this.over) {
         if (d.horde && !this.horde) {
           this.horde = true; this.wave = 5; this.emit({ t: 'horde' });
@@ -916,7 +944,7 @@
       }
       for (let i = this.pickups.length - 1; i >= 0; i--) {
         const k = this.pickups[i];
-        if (Math.hypot(k.x - p.x, k.y - p.y) > WORLD.PICK_R || p.lives >= C.LIVES_MAX) continue;
+        if (Math.hypot(k.x - p.x, k.y - p.y) > WORLD.PICK_R || p.lives >= this.lv.livesMax) continue;
         this.pickups.splice(i, 1);
         p.lives++;
         this.emit({ t: 'life', id: p.id, x: k.x, y: k.y, n: p.lives });
@@ -1187,7 +1215,7 @@
     // any explosion: hurts players in the open, tears zombies apart, sets off barrels and car alarms
     blast(x, y, R, pdmg, zdmg, by, kind) {
       this.emit({ t: 'boom', x: Math.round(x), y: Math.round(y), r: R, k: kind });
-      const d = difficulty(this.time);
+      const d = difficulty(this.time, this.level);
       for (const p of this.players.values()) {
         if (p.dead) continue;
         const dist = Math.hypot(p.x - x, p.y - y);
@@ -1262,7 +1290,7 @@
       p.hp -= dmg;
       this.emit({ t: 'phurt', id: p.id, x: p.x, y: p.y });
       if (p.hp <= 0) { // down, not out: a teammate can still pull you back up
-        p.hp = 0; p.down = true; p.bleedT = C.BLEED; p.revP = 0; p.reloadT = 0;
+        p.hp = 0; p.down = true; p.bleedT = this.lv.bleed; p.revP = 0; p.reloadT = 0;
         p.useTgt = null; p.useP = 0;
         this.emit({ t: 'pdown', id: p.id, x: p.x, y: p.y });
       }
@@ -1464,7 +1492,7 @@
       const r = (v) => Math.round(v * 10) / 10;
       const snap = {
         t: r(this.time),
-        g: { w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags },
+        g: { w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags, lv: this.level },
         p: [...this.players.values()].map((p) => ({
           id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp,
           am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: p.lives > 0 ? Math.ceil(p.respawnT) : -1, k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack,
@@ -1505,7 +1533,7 @@
   const lampOn = (m, l) => !l.broken && (l.gen == null || !m.gens.length || !!m.gens[l.gen].on);
 
   return {
-    C, Z, ACT, KINDS, CARDS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, WEATHERS, WORLD, USE_R,
+    C, Z, ACT, KINDS, CARDS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, LEVELS, DEFAULT_LEVEL, WEATHERS, WORLD, USE_R,
     get MAP() { return MAP; }, buildMap, useMap, applyMapState, lampOn, interiorAt, interactAt, rectDist,
     difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp,
   };
