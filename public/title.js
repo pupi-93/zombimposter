@@ -218,11 +218,14 @@
     const glowOn = localStorage.getItem('zi-glow') !== '0';
     T.cv.classList.toggle('glow', glowOn);
     if (glowOn) {
-      const bw = T.bl.width, bh = T.bl.height, b = T.bg;
+      const bw = T.bl.width, bh = T.bl.height, b = T.bg, b2 = T.bg2;
       b.globalCompositeOperation = 'copy'; b.drawImage(T.cv, 0, 0, bw, bh);
-      b.globalCompositeOperation = 'multiply'; b.drawImage(T.bl, 0, 0); b.drawImage(T.bl, 0, 0); b.drawImage(T.bl, 0, 0); // ≈ x⁵: only the brightest spots survive
-      g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.45; g.imageSmoothingEnabled = true;
-      g.drawImage(T.bl, -2, -2, W + 4, H + 4); g.restore();
+      b.globalCompositeOperation = 'multiply'; b.drawImage(T.bl, 0, 0); b.drawImage(T.bl, 0, 0); b.drawImage(T.bl, 0, 0); // ≈ x⁴: only light sources survive
+      b2.globalCompositeOperation = 'copy'; b2.imageSmoothingEnabled = true; b2.drawImage(T.bl, 0, 0, T.bl2.width, T.bl2.height);
+      g.save(); g.globalCompositeOperation = 'lighter'; g.imageSmoothingEnabled = true;
+      g.globalAlpha = 1; g.drawImage(T.bl, -2, -2, W + 4, H + 4);       // tight halo
+      g.globalAlpha = 1; g.drawImage(T.bl2, -6, -6, W + 12, H + 12); g.drawImage(T.bl2, -6, -6, W + 12, H + 12);     // wide, soft halo
+      g.restore();
     }
     T.raf = requestAnimationFrame(frame);
   }
@@ -233,12 +236,12 @@
     const W = asp >= 1.1 ? Math.min(520, Math.round(200 * asp)) : 160, H = asp >= 1.1 ? 200 : Math.min(420, Math.round(160 / asp));
     if (W === T.W && H === T.H) return;
     T.W = W; T.H = H; T.cv.width = W; T.cv.height = H;
-    T.bl.width = Math.ceil(W / 4); T.bl.height = Math.ceil(H / 4);
+    T.bl.width = Math.ceil(W / 4); T.bl.height = Math.ceil(H / 4); T.bl2.width = Math.ceil(W / 12); T.bl2.height = Math.ceil(H / 12);
     bake(); setupActors();
   }
 
   window.ZTitle = {
-    mount(cv) { T.cv = cv; T.g = cv.getContext('2d'); T.bl = document.createElement('canvas'); T.bg = T.bl.getContext('2d'); fit(); addEventListener('resize', () => { if (T.on) fit(); else T.W = 0; }); },
+    mount(cv) { T.cv = cv; T.g = cv.getContext('2d'); T.bl = document.createElement('canvas'); T.bg = T.bl.getContext('2d'); T.bl2 = document.createElement('canvas'); T.bg2 = T.bl2.getContext('2d'); fit(); addEventListener('resize', () => { if (T.on) fit(); else T.W = 0; }); },
     run(on) {
       if (on === T.on) return;
       T.on = on; T.cv.classList.toggle('hidden', !on);
