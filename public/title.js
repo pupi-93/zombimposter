@@ -16,8 +16,8 @@
   const css = (c, a) => (a == null ? `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})` : `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`);
   const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16);
 
-  // sky: late afternoon – still blue up top, warming to peach and gold at the horizon
-  const SKY = [[0, hex('#4f7fbf')], [0.35, hex('#86a9cf')], [0.6, hex('#d8bfae')], [0.8, hex('#f7c88e')], [1, hex('#ffe2a4')]];
+  // sky: deep golden hour – violet up top, through pink and orange to gold at the horizon
+  const SKY = [[0, hex('#2c2f6b')], [0.3, hex('#6b4a8a')], [0.55, hex('#d9667a')], [0.75, hex('#ff9a4a')], [0.9, hex('#ffc35c')], [1, hex('#ffe08a')]];
   function skyAt(v) {
     for (let i = 1; i < SKY.length; i++) if (v <= SKY[i][0]) return mix(SKY[i - 1][1], SKY[i][1], (v - SKY[i - 1][0]) / (SKY[i][0] - SKY[i - 1][0]));
     return SKY[SKY.length - 1][1];
@@ -35,20 +35,20 @@
     // ---------- sky + sun (ImageData, ordered dithering into bands)
     const sky = document.createElement('canvas'); sky.width = W; sky.height = H;
     const sg = sky.getContext('2d'), img = sg.createImageData(W, H), d = img.data;
-    const sx = Math.round(W * 0.68), sy = HY - 38, BANDS = 22;
+    const sx = Math.round(W * 0.68), sy = HY - 20, BANDS = 22;
     T.sun = { x: sx, y: sy };
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const v = Math.min(1, y / (HY + 6)), b = BAYER[(y & 3) * 4 + (x & 3)];
       const q = Math.min(1, Math.floor(v * BANDS + b) / BANDS);
       let c = skyAt(q);
       // stepped glow rings around the sun
-      const dist = Math.hypot((x - sx) * 0.8, y - sy), ring = Math.floor((1 - Math.min(1, dist / 90)) * 6 + b) / 6;
-      if (ring > 0) c = mix(c, [255, 236, 180], ring * 0.6);
+      const dist = Math.hypot((x - sx) * 0.8, y - sy), ring = Math.floor((1 - Math.min(1, dist / 140)) * 7 + b) / 7;
+      if (ring > 0) c = mix(c, [255, 200, 110], ring * 0.7);
       const i = (y * W + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
     }
     sg.putImageData(img, 0, 0);
-    disc(sg, sx, sy, 13, '#ffd27a'); disc(sg, sx, sy, 11, '#fff0c0'); disc(sg, sx - 3, sy - 3, 4, '#fffbea');
-    for (const [oy, w] of [[3, 40], [7, 30], [10, 46]]) R(sg, sx - w / 2, sy + oy, w, 1, 'rgba(255,214,150,0.5)'); // heat streaks
+    disc(sg, sx, sy, 18, '#ff9a3a'); disc(sg, sx, sy, 16, '#ffd070'); disc(sg, sx, sy, 12, '#fff0c0'); disc(sg, sx - 3, sy - 3, 5, '#fffbea');
+    for (const [oy, w] of [[4, 56], [8, 44], [12, 70]]) R(sg, sx - w / 2, sy + oy, w, 1, 'rgba(255,214,150,0.5)'); // heat streaks
     T.sky = sky;
 
     // ---------- town + land (transparent, drawn over sky and clouds)
@@ -159,7 +159,7 @@
   }
 
   function drawCloud(g, c) {
-    const lit = '#fff4dc', body = '#f4d8c4', dark = '#cfaab0', x = Math.round(c.x), y = Math.round(c.y), w = Math.round(c.w);
+    const lit = '#ffd27a', body = '#e88a7a', dark = '#6a4070', x = Math.round(c.x), y = Math.round(c.y), w = Math.round(c.w);
     R(g, x, y + 2, w, 3, dark); R(g, x + 4, y, w - 10, 3, body); R(g, x + 10, y - 2, w * 0.4, 3, body);
     R(g, x + 4, y, w - 10, 1, lit); R(g, x + 10, y - 2, w * 0.4, 1, lit);
   }
