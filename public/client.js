@@ -2368,6 +2368,7 @@
     if ((truckE.stall || truckE.hp < 30) && truckE.ready && Math.random() < 0.5) smoke.push({ x: truckE.x + c * 70, y: truckE.y + sn * 70, vx: (Math.random() - 0.5) * 20, vy: -30, life: 2, max: 2, r: 2.5 });
   }
   const PART_COL = ['#e8c35a', '#cfd2d8', '#ff5a3a'];
+  const hexRgb = (h) => `${parseInt(h.slice(1, 3), 16)},${parseInt(h.slice(3, 5), 16)},${parseInt(h.slice(5, 7), 16)}`;
   function drawPartIcon(g, k, x, y) {
     x = Math.round(x); y = Math.round(y);
     if (k === 0) { // battery
@@ -2441,7 +2442,14 @@
     }
     drawTruck(B, t);
     for (const [, k, ix, iy] of items) {
-      const bob = Math.round(Math.abs(Math.sin(t * 3 + ix)) * 3);
+      const bob = Math.round(Math.abs(Math.sin(t * 3 + ix)) * 3), col = PART_COL[k];
+      const ph = (t * 0.8 + ix * 0.001) % 1, rr = Math.round(8 + ph * 22);
+      B.globalAlpha = 0.85 * (1 - ph); B.strokeStyle = col; B.lineWidth = 1;
+      B.beginPath(); B.ellipse(ap(ix) + 0.5, ap(iy) + 6.5, rr, Math.max(2, Math.round(rr * 0.45)), 0, 0, Math.PI * 2); B.stroke();
+      B.globalAlpha = 0.22; B.fillStyle = col; B.fillRect(ap(ix) - 2, ap(iy) - 70, 5, 66); // beacon beam
+      B.globalAlpha = 0.45; B.fillRect(ap(ix), ap(iy) - 70, 1, 66);
+      B.globalAlpha = 1;
+      glow(B, ap(ix), ap(iy), 9, 0.22 + 0.1 * Math.sin(t * 5), hexRgb(col));
       B.fillStyle = 'rgba(0,0,0,0.4)'; B.fillRect(ap(ix) - 5, ap(iy) + 5, 11, 2);
       drawPartIcon(B, k, ap(ix), ap(iy) - bob);
     }
@@ -2825,6 +2833,7 @@
     for (const b of booms) pool(b.x, b.y, 420 * (1 - b.t), 0.95);
     for (const sp of spits) pool(sp[0], sp[1], 50, 0.6);
     if (!session) return;
+    for (const [, , ix, iy] of items) pool(ix, iy, 80, 0.85);
     if (truckE) {
       pool(truckE.x, truckE.y, 140, 0.7);
       if (truckE.ready && !truckE.stall) { // headlights: two long cones
@@ -3089,7 +3098,40 @@
     if (st === 2 && snap.g.ph === 3 && MAP.pad) return { x: MAP.pad.x, y: MAP.pad.y, c: '#5dff9b', l: 'HELIPAD' };
     return null;
   }
+  function drawPartArrows(me, t) {
+    const list = [];
+    for (const [, k, ix, iy] of items) if (truckE.parts[k] !== '1') list.push({ k, x: ix, y: iy, d: Math.hypot(ix - session.me.x, iy - session.me.y) });
+    list.sort((a, b) => a.d - b.d);
+    const m = 26 * U, fs = Math.max(14, Math.round(8 * U)), placed = [];
+    list.forEach((o, i) => {
+      const s2 = worldToScreen(o.x, o.y), col = PART_COL[o.k], near = i === 0;
+      const ic = Math.max(1, Math.round(U * (near ? 1.6 : 1.2)));
+      if (s2.x > m && s2.x < W - m && s2.y > m && s2.y < H - m) { // on screen: bouncing marker + name
+        const y = s2.y - 30 * U - Math.abs(Math.sin(t * 4 + i)) * 5 * U;
+        bitmap(['#####', '.###.', '..#..'], s2.x - 2.5 * U, y, { '#': col });
+        if (near) txt(PART_NAMES[o.k].toUpperCase(), s2.x, y - fs - 2, fs, col, 'center');
+        return;
+      }
+      const a = Math.atan2(s2.y - H / 2, s2.x - W / 2);
+      let x = clamp(s2.x, m, W - m), y = clamp(s2.y, m + 40, H - m - 40);
+      const side = x <= m || x >= W - m; // on a left/right edge: stack vertically, else horizontally
+      for (let n = 0; n < 4 && placed.some((q) => Math.hypot(q.x - x, q.y - y) < 42 * U); n++) { if (side) y = clamp(y + (y > H / 2 ? -1 : 1) * 42 * U, m + 40, H - m - 40); else x = clamp(x + (x > W / 2 ? -1 : 1) * 42 * U, m, W - m); }
+      placed.push({ x, y });
+      const pulse = near && Math.floor(t * 3) % 2 ? 1.25 : 1;
+      ctx.save(); ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(a);
+      bitmap(['##...', '####.', '#####', '####.', '##...'], -2.5 * U, -2.5 * U, { '#': col }, Math.round(U * 1.4 * pulse));
+      ctx.restore();
+      // icon badge just inside the arrow
+      const bx = x - Math.cos(a) * 16 * U, by = y - Math.sin(a) * 16 * U, br = 9 * ic;
+      ctx.fillStyle = 'rgba(10,10,14,0.8)'; ctx.fillRect(Math.round(bx - br), Math.round(by - br), 2 * br, 2 * br);
+      ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, ic); ctx.strokeRect(Math.round(bx - br) + 0.5, Math.round(by - br) + 0.5, 2 * br - 1, 2 * br - 1);
+      ctx.save(); ctx.translate(Math.round(bx), Math.round(by)); ctx.scale(ic, ic); drawPartIcon(ctx, o.k, 0, 0); ctx.restore();
+      const tx = clamp(bx, 50, W - 50), ty = clamp(by + br + 2, 40, H - 40 - fs);
+      txt(near ? `${PART_NAMES[o.k]} ${Math.round(o.d / 10)} m` : `${Math.round(o.d / 10)} m`, tx, ty, fs, col, 'center');
+    });
+  }
   function drawObjectiveArrow(me, t) {
+    if (me && !me.d && truckE && snap && (snap.g.st || 0) === 0 && !truckE.ready && me.ca < 0 && me.vs < 0) { drawPartArrows(me, t); return; }
     const o = objectiveTarget(me);
     if (!o) return;
     const s2 = worldToScreen(o.x, o.y), m = 26 * U;
@@ -3197,7 +3239,11 @@
       ctx.fillStyle = C.COLORS[p.c]; ctx.fillRect(px - 2, py - 2, 4, 4);
     }
     for (const g of MAP.gens) { ctx.fillStyle = g.on ? '#e8c35a' : '#55555c'; ctx.fillRect(mx + (g.x + 22) * MM * mk - 2, my + (g.y + 16) * MM * mk - 2, 4, 4); }
-    for (const [, k, ix, iy] of items) if (Math.floor(t * 3) % 2) { ctx.fillStyle = PART_COL[k]; ctx.fillRect(mx + ix * MM * mk - 3, my + iy * MM * mk - 3, 6, 6); }
+    for (const [, k, ix, iy] of items) {
+      const px = mx + ix * MM * mk, py = my + iy * MM * mk, r = Math.floor(t * 3) % 2 ? 5 : 4;
+      ctx.fillStyle = '#0a0a0e'; ctx.fillRect(px - r - 1, py - r - 1, 2 * r + 2, 2 * r + 2);
+      ctx.fillStyle = PART_COL[k]; ctx.fillRect(px - r, py - r, 2 * r, 2 * r);
+    }
     if (truckE) { ctx.fillStyle = '#0a0a0e'; ctx.fillRect(mx + truckE.x * MM * mk - 4, my + truckE.y * MM * mk - 4, 8, 8); ctx.fillStyle = '#ff8a3a'; ctx.fillRect(mx + truckE.x * MM * mk - 3, my + truckE.y * MM * mk - 3, 6, 6); }
     if (MAP.exit && truckE && truckE.ready && Math.floor(t * 2) % 2) { ctx.fillStyle = '#9be33a'; ctx.fillRect(mx + (MAP.exit.x + MAP.exit.w / 2) * MM * mk - 3, my + (MAP.exit.y + MAP.exit.h / 2) * MM * mk - 3, 6, 6); }
     if (MAP.pad) { ctx.fillStyle = '#5dff9b'; ctx.fillRect(mx + MAP.pad.x * MM * mk - 3, my + MAP.pad.y * MM * mk - 3, 6, 6); }
