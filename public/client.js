@@ -203,6 +203,7 @@
   const bloomA = document.createElement('canvas'), baCtx = bloomA.getContext('2d');
   const bloomT = document.createElement('canvas'), btCtx = bloomT.getContext('2d');
   const bloomB = document.createElement('canvas'), bbCtx = bloomB.getContext('2d');
+  const bloomC = document.createElement('canvas'), bcCtx = bloomC.getContext('2d');
   const canFilter = (() => { try { gctx.filter = 'saturate(1.5)'; return gctx.filter === 'saturate(1.5)'; } catch (e) { return false; } })();
   let W = 0, H = 0, DPR = 1, S = 3, BW = 0, BH = 0, U = 1;
   function resize() {
@@ -216,6 +217,7 @@
     buf.width = light.width = grade.width = BW + 2; buf.height = light.height = grade.height = BH + 2;
     bloomA.width = bloomT.width = Math.ceil((BW + 2) / 4); bloomA.height = bloomT.height = Math.ceil((BH + 2) / 4);
     bloomB.width = Math.ceil((BW + 2) / 8); bloomB.height = Math.ceil((BH + 2) / 8);
+    bloomC.width = Math.ceil((BW + 2) / 16); bloomC.height = Math.ceil((BH + 2) / 16);
     U = S / DPR; // CSS px per art px (HUD uses the same pixel grid)
     stickSprites.clear();
   }
@@ -2260,9 +2262,10 @@
     B.setTransform(1, 0, 0, 1, 0, 0);
     if (gfx.glow) glowPass(B, t);
     const cx = BW / 2, cy = BH / 2, rr = Math.hypot(BW, BH) / 2, vk = curTod().vig;
-    const vg = B.createRadialGradient(cx, cy, rr * 0.55, cx, cy, rr), vc = gfx.glow && curTod() !== TODS.day ? '2,14,22' : '0,0,0';
-    vg.addColorStop(0, `rgba(${vc},0)`); vg.addColorStop(0.5, `rgba(${vc},0)`); vg.addColorStop(0.5001, `rgba(${vc},${0.25 * vk})`);
-    vg.addColorStop(0.8, `rgba(${vc},${0.25 * vk})`); vg.addColorStop(0.8001, `rgba(${vc},${0.5 * vk})`); vg.addColorStop(1, `rgba(${vc},${0.55 * vk})`);
+    const gv = gfx.glow && curTod() !== TODS.day, vc = gv ? '2,14,22' : '0,0,0', vk2 = gv ? vk * 1.35 : vk;
+    const vg = B.createRadialGradient(cx, cy, rr * (gv ? 0.45 : 0.55), cx, cy, rr);
+    vg.addColorStop(0, `rgba(${vc},0)`); vg.addColorStop(0.5, `rgba(${vc},0)`); vg.addColorStop(0.5001, `rgba(${vc},${0.25 * vk2})`);
+    vg.addColorStop(0.8, `rgba(${vc},${0.25 * vk2})`); vg.addColorStop(0.8001, `rgba(${vc},${0.5 * vk2})`); vg.addColorStop(1, `rgba(${vc},${0.55 * vk2})`);
     B.fillStyle = vg; B.fillRect(0, 0, BW + 2, BH + 2);
     hurtFx = Math.max(0, hurtFx - dt * 1.8);
     const lowHp = meData && !meData.d && meData.hp <= 30 ? 0.22 + (Math.floor(t * 4) % 2) * 0.1 : 0;
@@ -2723,8 +2726,8 @@
 
   // ---- "Glow" look (Dead Cells-like), built for phones: no pixel readbacks, everything at art
   // resolution, and the whole effect lands on the art buffer in ONE additive pass:
-  //   grade  = 25 % of a strongly saturated copy (exposure + colour) + bloom
-  //   bloom  = ¼-res copy multiplied with itself (≈ x⁴ → only real highlights) + ⅛-res halo
+  //   grade  = 40 % of a strongly saturated copy (exposure + colour) + bloom
+  //   bloom  = ¼-res copy multiplied with itself (≈ x³ → highlights) + ⅛- and 1/16-res halos
   function glowPass(B, t) {
     if (curTod() === TODS.day) return; // daylight has its own grade; boosting it again blows out the sprites
     const w4 = bloomA.width, h4 = bloomA.height;
@@ -2732,32 +2735,35 @@
     g.globalCompositeOperation = 'copy'; g.globalAlpha = 1;
     if (canFilter) { g.filter = 'saturate(2.6)'; g.drawImage(buf, 0, 0); g.filter = 'none'; }
     else { g.drawImage(buf, 0, 0); g.globalCompositeOperation = 'overlay'; g.drawImage(buf, 0, 0); } // Safari: no ctx.filter
-    // scale the graded copy down to 25 % (premultiplied, so 'lighter' adds exactly a quarter of it)
-    g.globalCompositeOperation = 'destination-in'; g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, 0, grade.width, grade.height);
+    // scale the graded copy down to 40 % (premultiplied, so 'lighter' adds exactly that share)
+    g.globalCompositeOperation = 'destination-in'; g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillRect(0, 0, grade.width, grade.height);
     baCtx.globalCompositeOperation = 'copy'; baCtx.imageSmoothingEnabled = true; baCtx.drawImage(buf, 0, 0, w4, h4);
     btCtx.globalCompositeOperation = 'copy'; btCtx.drawImage(bloomA, 0, 0);
-    baCtx.globalCompositeOperation = 'multiply'; baCtx.drawImage(bloomT, 0, 0); baCtx.drawImage(bloomT, 0, 0); baCtx.drawImage(bloomT, 0, 0);
+    baCtx.globalCompositeOperation = 'multiply'; baCtx.drawImage(bloomT, 0, 0); baCtx.drawImage(bloomT, 0, 0);
     baCtx.fillStyle = '#ffb070'; baCtx.fillRect(0, 0, w4, h4); // warm tint
     bbCtx.globalCompositeOperation = 'copy'; bbCtx.imageSmoothingEnabled = true; bbCtx.drawImage(bloomA, 0, 0, bloomB.width, bloomB.height);
+    bcCtx.globalCompositeOperation = 'copy'; bcCtx.imageSmoothingEnabled = true; bcCtx.drawImage(bloomB, 0, 0, bloomC.width, bloomC.height);
     baCtx.globalCompositeOperation = 'lighter'; baCtx.drawImage(bloomB, -1, -1, w4 + 2, h4 + 2);
+    baCtx.drawImage(bloomC, -2, -2, w4 + 4, h4 + 4); baCtx.drawImage(bloomC, -2, -2, w4 + 4, h4 + 4); // wide, strong halo
     g.globalCompositeOperation = 'lighter'; g.imageSmoothingEnabled = true;
     g.drawImage(bloomA, 0, 0, BW + 2, BH + 2);
     g.globalCompositeOperation = 'source-over';
     B.globalCompositeOperation = 'lighter'; B.drawImage(grade, 0, 0);
     B.globalCompositeOperation = 'source-over';
   }
-  // drifting embers and teal dust, fixed to the world (one candidate per 48 art px cell)
+  // drifting embers and teal dust, fixed to the world (one candidate per 40 art px cell)
   function drawMotes(B, t) {
     if (curTod() === TODS.day) return;
-    const cell = 48, c0 = Math.floor(oxi / cell) - 1, r0 = Math.floor(oyi / cell) - 1, c1 = c0 + Math.ceil(BW / cell) + 2, r1 = r0 + Math.ceil(BH / cell) + 2;
+    const cell = 40, c0 = Math.floor(oxi / cell) - 1, r0 = Math.floor(oyi / cell) - 1, c1 = c0 + Math.ceil(BW / cell) + 2, r1 = r0 + Math.ceil(BH / cell) + 2;
     for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
       const h = ZSprites.hash(cx, cy, 31);
-      if (h > 0.6) continue;
+      if (h > 0.78) continue;
       const rise = (ZSprites.hash(cx, cy, 33) * cell + t * (3 + h * 6)) % cell;
       const x = Math.round(cx * cell + ZSprites.hash(cx, cy, 32) * cell + Math.sin(t * 0.5 + h * 40) * 5), y = Math.round(cy * cell + cell - rise);
-      const tw = 0.55 + 0.45 * Math.sin(t * (1.5 + h * 3) + h * 90), col = h < 0.42 ? '255,175,95' : '120,225,225';
-      glow(B, x, y, 4, 0.22 * tw, col);
-      B.fillStyle = `rgba(${col},${0.85 * tw})`; B.fillRect(x, y, 1, 1);
+      const tw = 0.55 + 0.45 * Math.sin(t * (1.5 + h * 3) + h * 90), col = h < 0.55 ? '255,175,95' : '120,225,225', big = h < 0.12;
+      glow(B, x, y, big ? 5 : 3, (big ? 0.32 : 0.28) * tw, col);
+      B.fillStyle = `rgba(${col},${0.9 * tw})`; B.fillRect(x, y, big ? 2 : 1, big ? 2 : 1);
+      if (h < 0.55) { B.fillStyle = `rgba(${col},${0.3 * tw})`; B.fillRect(x, y + (big ? 2 : 1), 1, 1); } // ember trail
     }
   }
   function buildLight(t) {
