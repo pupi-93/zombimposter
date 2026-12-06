@@ -631,6 +631,18 @@ const difficulty1 = (g) => { const solo = new Game({ flags: 0, seed: g.seed }); 
   assert.ok(g.zombies.some((z) => z.hunt === 1), 'director sends hunters');
 }
 
+// solo in the start part: 10 % less pressure than the base curve; later parts unchanged
+{
+  const g = new Game(); g.addPlayer(1, 'Solo'); g.time = 200;
+  const base = g.baseDiff(), d = g.diff();
+  assert.strictEqual(d.target, Math.round(base.target * C.SOLO_EASE), 'solo: fewer zombies');
+  assert.ok(Math.abs(d.spawnEvery - base.spawnEvery / C.SOLO_EASE) < 1e-9, 'solo: slower spawns');
+  assert.ok(Math.abs(d.dmg - base.dmg * C.SOLO_EASE) < 1e-9, 'solo: less damage');
+  assert.ok(d.pressure <= base.pressure && d.calm > base.calm, 'solo: gentler director');
+  g.addPlayer(2, 'Duo');
+  assert.ok(g.diff().dmg === g.baseDiff().dmg, 'two players: no solo bonus');
+}
+
 // multi-player soak: no NaN
 const g5 = new Game();
 for (let id = 1; id <= 4; id++) g5.addPlayer(id, 'P' + id);

@@ -27,6 +27,8 @@ Drei Teile, ein Ziel: raus hier.
 | **2 · Landstraße** 🌆 Blue Hour | Neue Karte, Stadt → Land: erst Vorortstraße mit Einfamilienhäusern und durchgestrichenem Ortsschild, dann Felder, Weidezäune, Höfe mit Scheune, Silo und Heuballen, am Ende dichter Wald. Zombie-Rudel auf der Fahrbahn (überfahren gibt Kills, **Brecher stoppen den Truck**), Wracks zum Ausweichen, **Straßensperren** (Fässer wegschießen oder durchrammen), Renner jagen hinterher. Der Truck hat HP – bei 0 bleibt er liegen: **E halten** repariert (auch von der Ladefläche), die anderen halten die Zombies fern. Wer stirbt, steigt beim Respawn wieder auf. |
 | **3 · Landeplatz** 🌙 Nacht | Umzäuntes Gelände mit Helipad. **60 s Aufbau**: Bauplätze mit **E halten** (Sandsäcke hinter den Toren, 4 Flutlichter, 2 Selbstschussanlagen – deren Kills zählen für den, der sie gebaut hat), Tore schließen/verbarrikadieren. Dann **letzte Welle** (2:30), danach landet der Heli: **alle, die noch stehen, aufs Helipad = gerettet.** |
 
+Wer **allein** spielt, hat es in der Stadt (Teil 1) **10 % leichter**: weniger Zombies, seltenere Spawns, weniger Schaden, etwas weniger Verfolger.
+
 Die Tageszeit wandert mit: Golden Hour in der Stadt (warmes, tiefes Sonnenlicht, kaum Taschenlampen nötig, Vögel), Blue Hour auf der Landstraße (kühles Indigo, Laternen an, Grillen, Scheinwerfer), Nacht an der Base (Flutlichter zählen).
 
 **Balancing:** Referenz ist **Solo** (von Hand getestet, fühlt sich richtig an). Jeder weitere Spieler bringt **+75 % Zombies und Spawnrate** (Landstraßen-Rudel ebenso), und der gemeinsame XP-Topf füllt sich im Solo-Tempo – zu zweit ist es also nicht halb so schwer. Stellschraube: `C.CROWD` in `public/sim.js`.

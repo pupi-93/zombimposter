@@ -40,6 +40,7 @@
     Z_SHOT_HEAR: 620, // walks towards gunshots
     Z_FORGET: 5,
     LIVES: 3, LIVES_MAX: 5, // lives per player; extra ones lie around the city
+    SOLO_EASE: 0.9, // alone in the city (escape part 1 / classic round): 10 % less pressure
     BLEED: 20, // seconds a downed player can wait for a teammate
     REVIVE_T: 3, REVIVE_R: 60, REVIVE_HP: 40,
     CARD_T: 30, // seconds to pick a level-up card before one is chosen
@@ -1204,6 +1205,11 @@
     diff() {
       const d = this.baseDiff(), k = this.crowd();
       if (k > 1) { d.target = Math.min(Math.round(C.Z_MAX * 1.6), Math.round(d.target * k)); d.spawnEvery /= k; }
+      if (this.stage === 0 && this.players.size === 1) { // solo start part: 10 % easier
+        const e = C.SOLO_EASE;
+        d.target = Math.round(d.target * e); d.spawnEvery /= e; d.dmg *= e;
+        d.pressure = Math.max(1, Math.round(d.pressure * e)); d.calm /= e;
+      }
       return d;
     }
     baseDiff() {
