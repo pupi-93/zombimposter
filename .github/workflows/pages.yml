@@ -27,6 +27,16 @@ jobs:
           node-version: 22
       - name: Test simulation
         run: npm test
+      - name: Install browser for the touch test
+        run: npm i --no-save playwright && npx playwright install --with-deps chromium
+      - name: Touch test on emulated phones (sticks, E/R, level-up cards)
+        run: npm run test:touch
+      - name: Upload phone screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-screens
+          path: test/screens/
       - name: Cache-bust scripts (phones must not mix an old config.js with a new client)
         run: sed -i -E 's#(src|href)="([a-z]+\.(js|css))"#\1="\2?v='"${GITHUB_SHA::8}"'"#g' public/index.html && grep -n '<script' public/index.html
       - uses: actions/configure-pages@v5

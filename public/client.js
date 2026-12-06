@@ -3068,15 +3068,17 @@
     if (MAP.exit && truckE && truckE.ready && Math.floor(t * 2) % 2) { ctx.fillStyle = '#9be33a'; ctx.fillRect(mx + (MAP.exit.x + MAP.exit.w / 2) * MM * mk - 3, my + (MAP.exit.y + MAP.exit.h / 2) * MM * mk - 3, 6, 6); }
     if (MAP.pad) { ctx.fillStyle = '#5dff9b'; ctx.fillRect(mx + MAP.pad.x * MM * mk - 3, my + MAP.pad.y * MM * mk - 3, 6, 6); }
     if (heli && Math.floor(t * 4) % 2) { ctx.fillStyle = '#dce6ff'; ctx.fillRect(mx + heli[0] * MM * mk - 2, my + heli[1] * MM * mk - 2, 4, 4); }
-    // what can I use right here?
+    // what can I use right here? (prompt sits just above the E button, wherever the layout put it)
     if (me && !me.d && !me.dn && session.me) {
+      const ub = useBtn.getBoundingClientRect();
+      const promptY = () => (ub.height ? ub.top - cv.getBoundingClientRect().top - 14 : H - safeInsets().b - 100);
       let mate = null;
       for (const p of snap.p) if (p.dn && p.id !== me.id && Math.hypot(p.x - session.me.x, p.y - session.me.y) < C.REVIVE_R) mate = p;
       const tp = mate ? null : truckPrompt(me);
-      if (tp) txt(tp[0], W / 2, H - safeInsets().b - 100, Math.max(18, Math.round(10 * U)), tp[1], 'center');
+      if (tp) txt(tp[0], W / 2, promptY(), Math.max(18, Math.round(10 * U)), tp[1], 'center');
       const it = mate || tp ? null : ZSim.interactAt(session.me.x, session.me.y);
       useBtn.classList.toggle('near', !!(it || mate));
-      if (mate) txt(`${usingTouch ? 'E' : '[E]'} halten: ${mate.n} wiederbeleben`, W / 2, H - safeInsets().b - 100, Math.max(18, Math.round(10 * U)), '#5dff9b', 'center');
+      if (mate) txt(`${usingTouch ? 'E' : '[E]'} halten: ${mate.n} wiederbeleben`, W / 2, promptY(), Math.max(18, Math.round(10 * U)), '#5dff9b', 'center');
       if (it) {
         const key = usingTouch ? 'E' : '[E]';
         const d = it.s;
@@ -3088,7 +3090,7 @@
           : d.st === 0 ? `${key} Tür schließen`
           : d.st === 1 ? `${key} öffnen · halten: verbarrikadieren`
           : `${key} halten: Barrikade abreißen`;
-        txt(label, W / 2, H - safeInsets().b - 100, Math.max(18, Math.round(10 * U)), '#9be33a', 'center');
+        txt(label, W / 2, promptY(), Math.max(18, Math.round(10 * U)), '#9be33a', 'center');
       }
     }
     if (snap && !session.local) {

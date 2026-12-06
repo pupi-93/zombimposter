@@ -68,6 +68,7 @@ Gebäudeschatten sind eine Grafik-Option pro Gerät.
 npm install
 npm start          # http://localhost:3000
 npm test           # Headless-Tests der Simulation
+npm run test:touch # Touch-Test auf emulierten Handys (braucht playwright + chromium), Screenshots → test/screens/
 ```
 
 Im gleichen WLAN mitspielen: `http://<deine-LAN-IP>:3000` auf dem Handy öffnen.
