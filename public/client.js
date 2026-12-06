@@ -210,7 +210,13 @@
     if (e.pointerType === 'mouse') { usingTouch = false; mouse.down = e.button === 0; mouse.x = e.clientX; mouse.y = e.clientY; mouse.used = true; return; }
     usingTouch = true;
     const s = e.clientX < W / 2 ? sticks.L : sticks.R;
-    if (s.id !== null) return;
+    // a stick still "held" by a finger we no longer own (lost pointerup on map switch, rotation, app switch) – take it over
+    if (s.id !== null && s.id !== e.pointerId) {
+      let alive = false;
+      try { alive = cv.hasPointerCapture(s.id); } catch (er) { /* ignore */ }
+      if (alive) return;
+      releaseStick(s);
+    }
     s.id = e.pointerId;
     if (s.side === 'L') { const h = stickHome('L'); s.bx = h.x; s.by = h.y; } // move pad stays fixed
     else { s.bx = e.clientX; s.by = e.clientY; }
@@ -222,12 +228,29 @@
     if (e.pointerType === 'mouse') { mouse.x = e.clientX; mouse.y = e.clientY; mouse.used = true; return; }
     for (const s of [sticks.L, sticks.R]) if (s.id === e.pointerId) updateStick(s, e.clientX, e.clientY);
   });
+  function releaseStick(s) { s.id = null; s.vx = s.vy = s.mag = 0; }
+  function resetSticks() { releaseStick(sticks.L); releaseStick(sticks.R); mouse.down = false; useHeld = false; }
   const release = (e) => {
     if (e.pointerType === 'mouse') { mouse.down = false; return; }
-    for (const s of [sticks.L, sticks.R]) if (s.id === e.pointerId) { s.id = null; s.vx = s.vy = s.mag = 0; }
+    for (const s of [sticks.L, sticks.R]) if (s.id === e.pointerId) releaseStick(s);
   };
   cv.addEventListener('pointerup', release);
   cv.addEventListener('pointercancel', release);
+  cv.addEventListener('lostpointercapture', release);
+  // pointerup may land elsewhere when the canvas was busy/hidden – listen on the window too
+  addEventListener('pointerup', release, true);
+  addEventListener('pointercancel', release, true);
+  // iOS fallback: no finger left on the screen → no stick can be held
+  addEventListener('touchend', (e) => { if (!e.touches.length) resetSticks(); }, true);
+  addEventListener('touchcancel', (e) => { if (!e.touches.length) resetSticks(); }, true);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) resetSticks(); });
+  addEventListener('pagehide', resetSticks);
+  addEventListener('orientationchange', resetSticks);
+  let lastLandscape = innerWidth > innerHeight;
+  addEventListener('resize', () => { // only on a real rotation – iOS toolbar resizes must not drop a held stick
+    const land = innerWidth > innerHeight;
+    if (land !== lastLandscape) { lastLandscape = land; resetSticks(); }
+  });
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
@@ -237,7 +260,7 @@
     if (e.code === 'Escape' && session) togglePause();
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
-  addEventListener('blur', () => { keys.clear(); mouse.down = false; });
+  addEventListener('blur', () => { keys.clear(); resetSticks(); });
   $('#btn-reload').addEventListener('pointerdown', (e) => { e.stopPropagation(); reloadReq = true; Sfx.init(); });
   const useBtn = $('#btn-use');
   useBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); useHeld = true; Sfx.init(); try { useBtn.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ } });
@@ -603,6 +626,7 @@
   }
 
   function buildStatic() {
+    resetSticks(); // new map: never carry a held stick over
     const AW = C.W * A, AH = C.H * A;
     world.width = AW; world.height = AH; world.built = true;
     const g = wctx, rnd = ZSim.mulberry32(7);
@@ -1054,7 +1078,7 @@
     Sfx.rain(false); updateCards(null);
     if (session) session.leave();
     session = null;
-    sticks.L.id = sticks.R.id = null;
+    resetSticks();
     hideResults();
   }
 
