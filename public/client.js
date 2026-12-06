@@ -2686,41 +2686,47 @@
     g.fill('nonzero');
     g.globalCompositeOperation = 'source-over';
   }
-  // time of day: escape mode starts in daylight, drives into the sunset, ends at night
+  // time of day per escape stage: city = golden hour, drive = blue hour, heli pad = night
   // (classic survival stays at night). dark = how much the darkness layer covers, shade = its colour,
-  // glow = strength of lamp/fire glows, grade = colour grading over the lit scene
+  // glow = strength of lamp/fire glows, grade = colour grading over the lit scene.
+  // Keys stay day/dusk/night: "day" is the golden hour, "dusk" the blue hour.
   const TODS = {
-    day: { dark: 0.04, shade: '22,26,38', glow: 0.1, lamps: 0, vig: 0.18 },
-    dusk: { dark: 0.4, shade: '46,14,52', glow: 0.7, lamps: 1, vig: 0.75 },
+    day: { dark: 0.04, shade: '40,24,20', glow: 0.25, lamps: 0, vig: 0.3 },
+    dusk: { dark: 0.5, shade: '16,24,52', glow: 0.85, lamps: 1, vig: 0.8 },
     night: { dark: 0.94, shade: '4,5,12', glow: 1, lamps: 1, vig: 1 },
   };
   function curTod() {
     if (!session || !(MAP.flags & ZSim.FLAGS.ESCAPE)) return TODS.night; // the menu stays at night
     return [TODS.day, TODS.dusk, TODS.night][MAP.stage || 0] || TODS.night;
   }
-  let gradeKey = '', gradeFill = null;
+  let gradeKey = '', goldFill = null, blueFill = null;
   function colorGrade(B, tod) {
     if (tod === TODS.night) return;
     B.setTransform(1, 0, 0, 1, 0, 0);
+    const clear = MAP.weather === 'clear', key = `${BW}|${BH}`;
+    if (key !== gradeKey) {
+      gradeKey = key;
+      // golden hour: honey light from the low sun in the west, warm amber falling off into rose
+      goldFill = B.createLinearGradient(0, 0, BW, BH * 0.8);
+      goldFill.addColorStop(0, 'rgb(255,236,196)'); goldFill.addColorStop(0.55, 'rgb(252,218,178)'); goldFill.addColorStop(1, 'rgb(236,196,180)');
+      // blue hour: pale cyan sky glow at the top fading into deep indigo
+      blueFill = B.createLinearGradient(0, 0, BW * 0.25, BH);
+      blueFill.addColorStop(0, 'rgb(206,220,250)'); blueFill.addColorStop(0.5, 'rgb(178,192,238)'); blueFill.addColorStop(1, 'rgb(156,162,222)');
+    }
     if (tod === TODS.day) {
-      // lift the night-dark textures into daylight: a strong dodge keeps their colour (no sepia wash),
-      // then a touch of warm sun and a cool sky in the shadows
-      const clear = MAP.weather === 'clear';
-      B.globalCompositeOperation = 'color-dodge'; B.fillStyle = clear ? 'rgb(158,154,146)' : 'rgb(140,142,146)'; B.fillRect(0, 0, BW + 2, BH + 2);
-      B.globalCompositeOperation = 'screen'; B.fillStyle = clear ? 'rgb(14,18,26)' : 'rgb(30,32,36)'; B.fillRect(0, 0, BW + 2, BH + 2);
-      B.globalCompositeOperation = 'multiply'; B.fillStyle = clear ? 'rgb(255,248,232)' : 'rgb(226,230,236)'; B.fillRect(0, 0, BW + 2, BH + 2);
-    } else {
-      // sunset: gold up top fading into rose and violet, a low sun glowing in from the west
-      const key = `${BW}|${BH}`;
-      if (key !== gradeKey) {
-        gradeKey = key;
-        gradeFill = B.createLinearGradient(0, 0, BW * 0.35, BH);
-        gradeFill.addColorStop(0, 'rgb(255,214,150)'); gradeFill.addColorStop(0.5, 'rgb(240,170,160)'); gradeFill.addColorStop(1, 'rgb(150,128,200)');
-      }
-      B.globalCompositeOperation = 'screen'; B.fillStyle = 'rgb(50,32,34)'; B.fillRect(0, 0, BW + 2, BH + 2);
-      B.globalCompositeOperation = 'multiply'; B.fillStyle = gradeFill; B.fillRect(0, 0, BW + 2, BH + 2);
+      // lift the night-dark textures (a dodge keeps their colour), then gold over everything
+      // and warm-brown shadows; the sun itself glows in from the top-left
+      B.globalCompositeOperation = 'color-dodge'; B.fillStyle = clear ? 'rgb(150,140,124)' : 'rgb(132,128,122)'; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'screen'; B.fillStyle = clear ? 'rgb(24,16,12)' : 'rgb(34,30,28)'; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'multiply'; B.fillStyle = goldFill; B.fillRect(0, 0, BW + 2, BH + 2);
       B.globalCompositeOperation = 'lighter';
-      glow(B, Math.round(BW * 0.02), Math.round(BH * 0.05), Math.round(Math.max(BW, BH) * 0.6), MAP.weather === 'clear' ? 0.14 : 0.06, '255,150,70');
+      glow(B, Math.round(-BW * 0.05), Math.round(-BH * 0.1), Math.round(Math.max(BW, BH) * 0.75), clear ? 0.12 : 0.05, '255,176,90');
+    } else {
+      // blue hour: cool indigo over the scene, the last light of the sky glowing in from the top
+      B.globalCompositeOperation = 'screen'; B.fillStyle = 'rgb(10,14,30)'; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'multiply'; B.fillStyle = blueFill; B.fillRect(0, 0, BW + 2, BH + 2);
+      B.globalCompositeOperation = 'lighter';
+      glow(B, Math.round(BW * 0.75), Math.round(-BH * 0.25), Math.round(Math.max(BW, BH) * 0.7), clear ? 0.1 : 0.05, '110,150,255');
     }
     B.globalCompositeOperation = 'source-over';
   }
@@ -2731,7 +2737,7 @@
   //   bloom  = ¼-res copy multiplied with itself (≈ x³ → highlights) + ⅛- and 1/16-res halos
   // By day everything is bright, so x³ would make roads and walls glow: there the bright pass is
   // chroma × x³ instead (chroma = |x − grey(x)|), so only coloured light blooms – fire, muzzle, acid –
-  // while white paint and grey asphalt stay put. Day also gets a gentler grade.
+  // while white paint and grey asphalt stay put. Day (golden hour, already warm) gets a much gentler grade.
   function glowPass(B, t) {
     const day = curTod() === TODS.day;
     const w4 = bloomA.width, h4 = bloomA.height;
@@ -2740,7 +2746,7 @@
     if (canFilter) { g.filter = 'saturate(2.6)'; g.drawImage(buf, 0, 0); g.filter = 'none'; }
     else { g.drawImage(buf, 0, 0); g.globalCompositeOperation = 'overlay'; g.drawImage(buf, 0, 0); } // Safari: no ctx.filter
     // scale the graded copy down to 40 % (premultiplied, so 'lighter' adds exactly that share)
-    g.globalCompositeOperation = 'destination-in'; g.fillStyle = day ? 'rgba(0,0,0,0.15)' : 'rgba(0,0,0,0.4)'; g.fillRect(0, 0, grade.width, grade.height);
+    g.globalCompositeOperation = 'destination-in'; g.fillStyle = day ? 'rgba(0,0,0,0.08)' : 'rgba(0,0,0,0.4)'; g.fillRect(0, 0, grade.width, grade.height);
     baCtx.globalCompositeOperation = 'copy'; baCtx.imageSmoothingEnabled = true; baCtx.drawImage(buf, 0, 0, w4, h4);
     btCtx.globalCompositeOperation = 'copy'; btCtx.drawImage(bloomA, 0, 0);
     if (day) {
@@ -2749,7 +2755,6 @@
       baCtx.globalCompositeOperation = 'difference'; baCtx.drawImage(bloomT, 0, 0); // chroma per channel
       baCtx.globalCompositeOperation = 'saturation'; baCtx.fillStyle = '#808080'; baCtx.fillRect(0, 0, w4, h4); // → grey scalar, keeps hue out
       baCtx.globalCompositeOperation = 'multiply'; baCtx.drawImage(bloomD, 0, 0); baCtx.drawImage(bloomD, 0, 0); baCtx.drawImage(bloomD, 0, 0);
-      baCtx.globalCompositeOperation = 'lighter'; baCtx.drawImage(bloomA, 0, 0); // ×2
       baCtx.globalCompositeOperation = 'multiply';
     } else {
       baCtx.globalCompositeOperation = 'multiply'; baCtx.drawImage(bloomT, 0, 0); baCtx.drawImage(bloomT, 0, 0);
