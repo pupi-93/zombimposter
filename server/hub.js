@@ -2,7 +2,8 @@
 // Used by the Node server (ws) and the Cloudflare Worker (Durable Object).
 const { Room, makeCode } = require('../public/lobby.js');
 
-function createHub() {
+function createHub(opts) {
+  opts = opts || {};
   const rooms = new Map(); // code -> Room
   const clients = new Set();
   let nextId = 1;
@@ -13,7 +14,7 @@ function createHub() {
 
   function newRoom() {
     const code = makeCode((c) => rooms.has(c));
-    const room = new Room(code, { onChange: broadcastList, onEmpty: () => rooms.delete(code) });
+    const room = new Room(code, { onChange: broadcastList, onEmpty: () => rooms.delete(code), onStats: opts.onStats, statsMeta: { host: opts.host || 'server' } });
     rooms.set(code, room);
     return room;
   }

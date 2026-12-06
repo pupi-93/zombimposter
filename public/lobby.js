@@ -4,9 +4,9 @@
  * A member is any object { id, name, ready, ci, send(msg) }.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./sim.js'));
-  else root.ZLobby = factory(root.ZSim);
-})(typeof self !== 'undefined' ? self : this, function (Sim) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./sim.js'), require('./stats.js'));
+  else root.ZLobby = factory(root.ZSim, root.ZStats);
+})(typeof self !== 'undefined' ? self : this, function (Sim, Stats) {
   'use strict';
   const MAX_PLAYERS = 6;
   const RESULTS_MS = 12000; // results screen before returning to the lobby
@@ -29,6 +29,8 @@
       this.loop = null;
       this.onChange = opts.onChange || (() => {});
       this.onEmpty = opts.onEmpty || (() => {});
+      this.onStats = opts.onStats || null; // round summary (stats.js) → storage
+      this.statsMeta = opts.statsMeta || {};
       this.flags = Sim.ALL_FLAGS; // feature switches, set by the host in the options menu
       this.level = Sim.DEFAULT_LEVEL; // difficulty, also the host's choice
     }
@@ -112,6 +114,7 @@
       // a new city every round (unless the host wants the same one)
       const seed = this.flags & Sim.FLAGS.RANDOM ? 1 + Math.floor(Math.random() * 2147483646) : Sim.DEFAULT_SEED;
       this.game = new Sim.Game({ seed, flags: this.flags, level: this.level });
+      this.stats = Stats && this.onStats ? Stats.attach(this.game, Object.assign({}, this.statsMeta, { onDone: this.onStats })) : null;
       for (const m of this.members.values()) { m.ready = false; this.game.addPlayer(m.id, m.name, m.ci); }
       this.loop = setInterval(() => this.tick(), Sim.C.TICK * 1000);
       this.broadcast();
@@ -130,6 +133,7 @@
     }
 
     stop() {
+      if (this.stats) { this.stats.finish(this.members.size ? 'quit' : 'empty'); this.stats = null; }
       if (this.loop) clearInterval(this.loop);
       if (this.endT) clearTimeout(this.endT);
       this.loop = null; this.endT = null; this.game = null; this.state = 'lobby';

@@ -29,6 +29,19 @@ for (const seed of [Sim.DEFAULT_SEED, 1, 77, 123456, 987654321]) {
     }
   }
 }
+// every truck part can be walked to from the start (doors opened): no sealed-off rooms or cells
+for (let seed = 1; seed <= 40; seed++) {
+  const m = Sim.buildMap(seed * 7919, Sim.ALL_FLAGS);
+  Sim.useMap(m);
+  for (const d of m.doors) d.st = 0;
+  const G = 10, nx = Math.ceil(C.W / G), ny = Math.ceil(C.H / G), seen = new Uint8Array(nx * ny), q = [];
+  const push = (cx, cy) => { if (cx < 0 || cy < 0 || cx >= nx || cy >= ny || seen[cy * nx + cx]) return; seen[cy * nx + cx] = 1; if (Sim.pointBlocked((cx + 0.5) * G, (cy + 0.5) * G, C.PR)) return; q.push(cx, cy); };
+  const s0 = m.playerSpawns[0]; push(Math.floor(s0.x / G), Math.floor(s0.y / G));
+  while (q.length) { const cy = q.pop(), cx = q.pop(); push(cx + 1, cy); push(cx - 1, cy); push(cx, cy + 1); push(cx, cy - 1); }
+  const ok = (x, y) => { const cx = Math.floor(x / G), cy = Math.floor(y / G); for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const X = cx + dx, Y = cy + dy; if (X >= 0 && Y >= 0 && X < nx && Y < ny && seen[Y * nx + X] && !Sim.pointBlocked((X + 0.5) * G, (Y + 0.5) * G, C.PR)) return true; } return false; };
+  for (const p of m.partSpots) assert.ok(ok(p.x, p.y), `seed ${seed * 7919}: truck part ${p.k} unreachable at ${p.x},${p.y}`);
+  for (const it of m.interiors) for (const sp of it.spawns) assert.ok(ok(sp.x, sp.y), `seed ${seed * 7919}: ${it.type} spot unreachable at ${Math.round(sp.x)},${Math.round(sp.y)}`);
+}
 const m1 = Sim.buildMap(1), m2 = Sim.buildMap(2);
 assert.ok(JSON.stringify(m1.roads) !== JSON.stringify(m2.roads), 'every seed is a different city');
 assert.deepStrictEqual(Sim.buildMap(77).solids.map((s) => [s.x, s.y, s.kind]), Sim.buildMap(77).solids.map((s) => [s.x, s.y, s.kind]), 'same seed, same city');
@@ -255,7 +268,8 @@ const entranceWithDoor = (gw) => { for (const it of gw.map.interiors) for (const
 // explosive barrels: a shot sets one off, it chains into the next and shreds zombies
 {
   const { gw, pl } = world();
-  const b1 = gw.map.barrels.find((b) => b.kind === 'xbarrel');
+  const pair = (b) => b.kind === 'xbarrel' && gw.map.barrels.some((o) => o !== b && o.kind === 'xbarrel' && Sim.rectDist(b.x, b.y, o) < 100);
+  const b1 = gw.map.barrels.find(pair) || gw.map.barrels.find((b) => b.kind === 'xbarrel');
   const b2 = gw.map.barrels.find((b) => b !== b1 && Sim.rectDist(b1.x, b1.y, b) < 100) || null;
   const zs = [gw.spawnZombie(b1.x + 50, b1.y + 60, 0), gw.spawnZombie(b1.x - 50, b1.y + 40, 2)];
   pl.x = b1.x + 13 - 300; pl.y = b1.y + 13;
@@ -371,7 +385,7 @@ gr.addPlayer(1, 'Solo').lives = 60; // plenty of lives: this run checks the roun
 const seen = { wave: [], horde: 0, over: null };
 let maxZ = 0, worst = 0;
 for (let i = 0; i < 30 * 420 && !seen.over; i++) {
-  gr.pushInput(1, { mx: Math.sin(i / 50), my: Math.cos(i / 70), ax: Math.cos(i / 9), ay: Math.sin(i / 9), fire: i % 2 === 0 });
+  gr.pushInput(1, { mx: Math.sin(i / 50), my: Math.cos(i / 70), ax: Math.cos(i / 9), ay: Math.sin(i / 9), fire: i % 2 === 0, pick: 1 });
   const t = process.hrtime.bigint();
   gr.step();
   worst = Math.max(worst, Number(process.hrtime.bigint() - t) / 1e6);
@@ -392,7 +406,7 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
 
 // lives: down → bleed out → lose a life → respawn; out of lives → gameover
 {
-  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {}; g.direct = () => {}; g.pickups = []; // no stray extra lives in the way
   const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B');
   const d = Sim.difficulty(0);
   a.inv = b.inv = 0;
@@ -421,7 +435,7 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
 {
   const g = new Game();
   assert.ok(g.pickups.length === Sim.WORLD.LIFE_START, 'lives lying around: ' + g.pickups.length);
-  const p = g.addPlayer(1, 'A'); p.lives = 2;
+  const p = g.addPlayer(1, 'A'); p.lives = 2; g.zombies = [];
   const k = g.pickups[0]; p.x = k.x; p.y = k.y; g.pushInput(1, {}); g.step();
   assert.ok(p.lives === 3 && !g.pickups.includes(k), 'picked up a life');
   p.lives = C.LIVES_MAX; const k2 = g.pickups[0]; p.x = k2.x; p.y = k2.y; g.pushInput(1, {}); g.step();
@@ -435,7 +449,7 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
 }
 // XP → level → 3 cards → pick (or auto-pick) → stats
 {
-  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {}; g.direct = () => {};
   const p = g.addPlayer(1, 'A');
   g.gainXp(p, Sim.xpNeed(1));
   assert.ok(p.lvl === 2 && p.offer && p.offer.length === 3, 'level-up offers 3 cards');
@@ -443,9 +457,13 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   p.offer = [fire, 1, 2];
   g.pushInput(1, { pick: 1 }); g.step();
   assert.ok(!p.offer && p.cards[fire] === 1 && p.fireMul < 1, 'picked Abzug');
+  // solo: the round is frozen while choosing, with no time limit
   g.gainXp(p, Sim.xpNeed(2));
-  for (let i = 0; i < 30 * (C.CARD_T + 1); i++) { g.pushInput(1, {}); g.step(); }
-  assert.ok(!p.offer && p.cards.reduce((a, b) => a + b, 0) === 2, 'auto-pick after the timer');
+  const t0 = g.time;
+  for (let i = 0; i < 30 * (C.CARD_T + 1); i++) { g.pushInput(1, { mx: 1 }); g.step(); }
+  assert.ok(p.offer && g.time === t0 && g.snapshot().g.pz === 1, 'solo: paused, no auto-pick');
+  g.pushInput(1, { pick: 2 }); g.step();
+  assert.ok(!p.offer && p.cards.reduce((a, b) => a + b, 0) + (p.weapon >= 0 ? 1 : 0) === 2 && !g.snapshot().g.pz, 'picked, round resumes');
   const hpC = Sim.CARDS.findIndex((c) => c.id === 'hp'), mh0 = p.maxHp; p.hp = 50; g.takeCard(p, hpC);
   assert.ok(p.maxHp === mh0 + 20 && p.hp === 70, 'Zäh raises max HP and heals');
   const z = g.spawnZombie(p.x + 100, p.y, 2); const xp0 = p.xp + p.lvl * 1000;
@@ -477,6 +495,178 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   r.stop();
 }
 
+const difficulty1 = (g) => { const solo = new Game({ flags: 0, seed: g.seed }); solo.addPlayer(1, 'S'); solo.time = g.time; return solo.diff().target; };
+// team XP: one pool, everyone gets cards, round waits for all; 30 s fallback in multiplayer
+{
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {}; g.direct = () => {};
+  const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B');
+  assert.ok(Math.abs(g.crowd() - (1 + C.CROWD)) < 1e-9 && g.diff().target > difficulty1(g), 'two players: more zombies');
+  g.gainXp(a, Sim.xpNeed(1) * g.crowd());
+  assert.ok(g.lvl === 2 && a.lvl === 2 && b.lvl === 2 && a.offer && b.offer, 'shared level, both choose');
+  g.pushInput(1, { pick: 1 }); g.step();
+  assert.ok(!a.offer && b.offer && g.paused(), 'waits for B');
+  const t0 = g.time;
+  for (let i = 0; i < 30 * (C.CARD_T + 1); i++) { g.pushInput(1, {}); g.pushInput(2, {}); g.step(); }
+  assert.ok(!b.offer && !g.paused() && g.time > t0, 'B auto-picked after the timer, round resumes');
+  const z = g.spawnZombie(a.x + 2000, a.y, 0); let heard = 0;
+  g.zombies = [z]; z.x = a.x + 300; z.y = a.y; z.state = 0;
+  g.medLeft = 1; a.hp = 50; g.takeMedicine(a); heard = z.state === 2;
+  assert.ok(heard, 'healing makes noise');
+}
+
+// combo: quick kills stack, pay bonus XP, expire after COMBO_T
+{
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {}; g.direct = () => {};
+  const p = g.addPlayer(1, 'A');
+  for (let i = 0; i < 3; i++) g.damageZombie(g.spawnZombie(p.x + 300, p.y, 0), 99, 0, p.id);
+  assert.ok(p.combo === 3 && p.bestCombo === 3, 'three quick kills → combo 3');
+  const ev = g.snapshot().e.filter((e) => e.t === 'zdie');
+  assert.ok(ev[2].cb === 3 && ev[2].xp > ev[0].xp, 'combo kill pays more XP');
+  for (let i = 0; i < 30 * (C.COMBO_T + 0.5); i++) { g.pushInput(1, {}); g.step(); }
+  assert.ok(p.combo === 0 && p.bestCombo === 3, 'combo expires, best stays');
+}
+
+// weapon cards: into the slot, Q fires it up for WPN_T s, mows down a stacked pile; level-ups wait for the end
+{
+  for (let w = 0; w < Sim.WEAPONS.length; w++) {
+    const g = new Game({ seed: 3, flags: 0 }); g.spawnWaves = () => {}; g.direct = () => {}; g.zombies = [];
+    const p = g.addPlayer(1, 'A'); p.inv = 1e9;
+    const r = g.map.roads[0]; p.x = r.x + r.w / 2; p.y = r.y + r.h / 2;
+    const ci = Sim.CARDS.findIndex((c) => c.w === w);
+    p.offer = [ci]; g.pushInput(1, { pick: 1 }); g.step();
+    assert.ok(p.weapon === w && p.wpn === -1, Sim.WEAPONS[w].id + ': card goes into the slot');
+    for (let i = 0; i < 25; i++) { const z = g.spawnZombie(p.x + 220 + (i % 5) * 18, p.y - 40 + Math.floor(i / 5) * 18, 0); z.state = 1; z.target = 1; }
+    g.pushInput(1, { wpn: 1 }); g.step();
+    assert.ok(p.wpn === w && p.weapon === -1 && p.wpnT > C.WPN_T - 1, 'fired up');
+    for (let i = 0; i < 30 * 6 && g.zombies.length; i++) { g.pushInput(1, { ax: 1, ay: 0, fire: true }); g.step(); p.a = 0; }
+    assert.ok(p.kills >= 20, Sim.WEAPONS[w].id + ' mows the pile down: ' + p.kills);
+    assert.ok(g.lvl > 2 && !p.offer && p.pendLv > 0 && !g.paused(), 'level-ups wait while the weapon runs');
+    for (let i = 0; i < 30 * C.WPN_T; i++) { g.pushInput(1, {}); g.step(); if (p.offer) break; }
+    assert.ok(p.wpn === -1 && p.offer && g.paused(), 'weapon over → cards dealt');
+  }
+}
+// new upgrades: pierce, vampire, luck, chain reaction
+{
+  const g = new Game({ seed: 3, flags: 0 }); g.spawnWaves = () => {}; g.direct = () => {}; g.zombies = [];
+  const p = g.addPlayer(1, 'A');
+  for (const id of ['pierce', 'vamp', 'luck', 'chain']) { p.cards[Sim.CARDS.findIndex((c) => c.id === id)] = 3; }
+  Sim.applyCards ? Sim.applyCards(p) : g.takeCard(p, 0);
+  assert.ok(p.pierce === 3 && p.vamp === 6 && p.crit > C.CRIT && p.chainP > 0.4, 'upgrade stats');
+  p.hp = 50; g.damageZombie(g.spawnZombie(p.x + 300, p.y, 0), 99, 0, p.id);
+  assert.ok(p.hp === 56, 'vampire heals on a kill');
+}
+// escape mode: parts → truck runs → board → drive out → highway → landing zone → build → heli → win
+{
+  const g = new Game({ seed: 77 }); g.zombies = []; g.spawnWaves = () => {}; g.direct = () => {};
+  const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B');
+  const tr = g.truck;
+  assert.ok(tr && !tr.ready && g.items.length === 3, 'broken truck + 3 parts');
+  // level-up cards pause the round: always pick the first one
+  const unpause = () => { while (g.paused()) { g.pushInput(1, { pick: 1 }); g.pushInput(2, { pick: 1 }); g.step(); } };
+  const idle = () => { unpause(); g.pushInput(1, {}); g.pushInput(2, {}); g.step(); };
+  const press = (id, n) => { for (let i = 0; i < n; i++) { unpause(); g.pushInput(id, { use: true }); g.pushInput(id === 1 ? 2 : 1, {}); g.step(); } idle(); };
+  for (const it of g.items.slice()) {
+    a.x = it.x; a.y = it.y; idle();
+    assert.ok(a.carry === it.k && a.slow < 1, 'picked up part ' + it.k);
+    a.x = tr.x; a.y = tr.y - 70; idle();
+    press(1, 30 * (Sim.ESC.INSTALL_T + 0.3));
+    assert.ok(tr.parts[it.k] === 1 && a.carry == null, 'installed part ' + it.k);
+  }
+  assert.ok(tr.ready && g.snapshot().e.length >= 0, 'truck runs');
+  a.x = tr.x; a.y = tr.y - 70; idle(); press(1, 1);
+  assert.strictEqual(a.seat, 0, 'first in drives');
+  b.x = tr.x; b.y = tr.y + 70; idle(); press(2, 1);
+  assert.ok(b.seat > 0, 'second rides along');
+  assert.ok(tr.solid.gone, 'truck no longer a parked obstacle');
+  const x0 = tr.x;
+  for (let i = 0; i < 60; i++) { g.pushInput(1, { mx: 1 }); g.pushInput(2, { ax: 1, fire: true }); g.step(); }
+  assert.ok(tr.x > x0 + 100 && Math.hypot(b.x - Sim.seatPos(tr, b.seat).x, b.y - Sim.seatPos(tr, b.seat).y) < 1, 'drives, rider moves with it');
+  assert.ok(g.bullets.length || g.snapshot().e.some((e) => e.t === 'shot' && e.id === 2), 'rider can shoot');
+  // drive to the exit
+  tr.x = g.map.exit.x + 50; tr.y = g.map.exit.y + 200; tr.a = 0; idle();
+  assert.strictEqual(g.stage, 1, 'out of town: highway');
+  assert.ok(a.seat === 0 && b.seat > 0 && g.map.path, 'everyone still aboard');
+  // roadkill
+  g.spawnZombie(tr.x + 140, tr.y, 0);
+  for (let i = 0; i < 45; i++) { g.pushInput(1, { mx: 1 }); g.pushInput(2, {}); g.step(); }
+  assert.ok(a.kills >= 1, 'run over a zombie: kill for the driver');
+  // a blast near the truck hurts it; zero HP stalls it, holding E repairs
+  tr.hp = 5; g.damageTruck(10);
+  assert.ok(tr.stall, 'stalled');
+  press(2, 30 * (Sim.ESC.REPAIR_T + 0.5));
+  assert.ok(!tr.stall && tr.hp > 0, 'repaired from the bed');
+  // junk roadblock: shooting / ramming breaks it
+  const j = g.map.junk[0]; g.hitJunk(j, 99); assert.ok(j.gone, 'junk destroyed');
+  const ex = g.map.exit; tr.x = ex.x + 50; tr.y = ex.y + 150; idle();
+  assert.strictEqual(g.stage, 2, 'landing zone');
+  assert.ok(a.seat == null && b.seat == null && g.base.phase === 0, 'out of the truck, build phase');
+  const bd = g.map.builds.find((q) => q.kind === 'mg');
+  a.x = bd.x + 30; a.y = bd.y; idle();
+  press(1, 30 * (Sim.ESC.BUILD_T + 0.3));
+  assert.ok(bd.built && !bd.s.gone, 'built an auto-gun');
+  const z = g.spawnZombie(bd.x + 200, bd.y, 0);
+  for (let i = 0; i < 60; i++) idle();
+  assert.ok(!g.zombies.includes(z) && a.kills >= 2, 'auto-gun kills for its builder');
+  g.base.t = Sim.ESC.PREP; idle(); assert.strictEqual(g.base.phase, 1, 'last wave');
+  g.base.t = Sim.ESC.FINAL; idle(); assert.strictEqual(g.base.phase, 2, 'heli inbound');
+  for (let i = 0; i < 30 * (Sim.ESC.LAND_T + 0.5); i++) idle();
+  assert.strictEqual(g.base.phase, 3, 'heli landed');
+  g.zombies = [];
+  const pad = g.map.pad; a.x = pad.x; a.y = pad.y; b.x = pad.x + 40; b.y = pad.y; idle();
+  assert.ok(g.over && g.won, 'everyone on the pad: rescued');
+  const snap = g.snapshot();
+  assert.ok(JSON.stringify(snap).length < 20000, 'snapshot size');
+}
+
+// weapon crates: on the map from the start (one in the police station), hold E → weapon in the slot, loud; full slot swaps
+{
+  const g = new Game({ random: Sim.mulberry32(5) }); g.zombies = []; g.spawnWaves = () => {}; g.direct = () => {};
+  const p = g.addPlayer(1, 'A'); p.inv = 1e9;
+  g.step();
+  assert.ok(g.crates.length >= 3 && g.crates.some((c) => c.pol), 'crates on the map incl. police: ' + g.crates.length);
+  assert.ok(g.snapshot().cr.length === g.crates.length, 'crates in the snapshot');
+  const c = g.crates[0]; p.x = c.x; p.y = c.y + 20;
+  const z = g.spawnZombie(c.x + 620, c.y, 0); z.state = 0; z.speedMul = 0;
+  let i = 0;
+  for (; i < 30 * 3 && p.weapon < 0; i++) { g.pushInput(1, { use: true }); g.step(); }
+  assert.ok(p.weapon >= 0 && i >= 30 * Sim.WORLD.CRATE_T - 2, 'held E opens the crate: ' + i + ' ticks');
+  assert.ok(!g.crates.includes(c), 'empty crate is gone');
+  assert.ok(z.state === 2, 'opening it is loud: ' + z.state);
+  // full slot: swap
+  const c2 = g.crates[0], w0 = p.weapon, cw = c2.w; p.x = c2.x; p.y = c2.y + 20;
+  g.pushInput(1, {}); g.step();
+  for (let k = 0; k < 30 * 3 && p.weapon === w0; k++) { g.pushInput(1, { use: true }); g.step(); }
+  if (cw !== w0) assert.ok(p.weapon === cw && c2.w === w0 && g.crates.includes(c2), 'full slot: guns are swapped');
+}
+
+// pressure director: a lone player is never left alone for long
+{
+  const g = new Game({ random: Sim.mulberry32(3) });
+  const p = g.addPlayer(1, 'A'); p.inv = 1e9;
+  let alone = 0, longest = 0;
+  for (let i = 0; i < 30 * 90; i++) {
+    if (p.offer) g.takeCard(p, p.offer[0]);
+    g.pushInput(1, { mx: Math.sin(i / 200), my: Math.cos(i / 260) }); g.step(); g.events.length = 0;
+    p.hp = p.maxHp;
+    const near = g.zombies.some((z) => Math.hypot(z.x - p.x, z.y - p.y) < 400);
+    alone = near ? 0 : alone + C.TICK; if (i > 30 * 8) longest = Math.max(longest, alone);
+  }
+  assert.ok(longest < 8, 'never alone for long: ' + longest.toFixed(1) + 's');
+  assert.ok(g.zombies.some((z) => z.hunt === 1), 'director sends hunters');
+}
+
+// solo in the start part: 10 % less pressure than the base curve; later parts unchanged
+{
+  const g = new Game(); g.addPlayer(1, 'Solo'); g.time = 200;
+  const base = g.baseDiff(), d = g.diff();
+  assert.strictEqual(d.target, Math.round(base.target * C.SOLO_EASE), 'solo: fewer zombies');
+  assert.ok(Math.abs(d.spawnEvery - base.spawnEvery / C.SOLO_EASE) < 1e-9, 'solo: slower spawns');
+  assert.ok(Math.abs(d.dmg - base.dmg * C.SOLO_EASE) < 1e-9, 'solo: less damage');
+  assert.ok(d.pressure <= base.pressure && d.calm > base.calm, 'solo: gentler director');
+  g.addPlayer(2, 'Duo');
+  assert.ok(g.diff().dmg === g.baseDiff().dmg, 'two players: no solo bonus');
+}
+
 // multi-player soak: no NaN
 const g5 = new Game();
 for (let id = 1; id <= 4; id++) g5.addPlayer(id, 'P' + id);
@@ -486,5 +676,33 @@ for (let i = 0; i < 30 * 120; i++) {
   g5.snapshot();
 }
 for (const e of [...g5.players.values(), ...g5.zombies]) assert.ok(isFinite(e.x) && isFinite(e.y), 'finite positions');
+
+// round statistics: kill sources, downs with weapon state, exposure, one summary per round
+{
+  const Stats = require('../public/stats.js');
+  const g = new Game({ random: Sim.mulberry32(11) });
+  let done = 0, sum = null;
+  const col = Stats.attach(g, { host: 'test', onDone: (s) => { done++; sum = s; } });
+  const p = g.addPlayer(1, 'A');
+  for (let i = 0; i < 30; i++) { g.pushInput(1, {}); g.step(); }
+  // pistol kill
+  const z = g.spawnZombie(p.x + 60, p.y, 0); z.speedMul = 0; z.hp = 1;
+  for (let i = 0; i < 30 && g.zombies.includes(z); i++) { g.pushInput(1, { ax: 1, ay: 0, fire: 1 }); g.step(); }
+  // weapon kill
+  p.weapon = 3; g.pushInput(1, { wpn: 1 }); g.step();
+  const z2 = g.spawnZombie(p.x + 90, p.y, 2); z2.speedMul = 0;
+  for (let i = 0; i < 60 && g.zombies.includes(z2); i++) { g.pushInput(1, { ax: 1, ay: 0, fire: 1 }); g.step(); }
+  // go down while the railgun runs, by a brute
+  p.inv = 0; g.hurtPlayer(p, 999, g.diff(), 'z2'); g.step();
+  const s = col.finish('quit');
+  assert.ok(s.kills.pistol >= 1 && s.kills.rail >= 1, 'kills per weapon: ' + JSON.stringify(s.kills));
+  assert.ok(s.shots.pistol > 0 && s.shots.rail > 0 && s.dmg.rail > 0, 'shots and damage per weapon');
+  assert.strictEqual(s.downs.length, 1, 'one down recorded');
+  assert.ok(s.downs[0].cause === 'Brecher' && s.downs[0].state === 'wpn' && s.downs[0].wpn === 'rail', 'down: cause + weapon state ' + JSON.stringify(s.downs[0]));
+  assert.ok(s.expo.none > 0 && s.expo.wpn > 0 && s.expoDowns.wpn === 1, 'exposure per weapon state ' + JSON.stringify([s.expo, s.expoDowns]));
+  assert.ok(s.wUsed.rail === 1 && s.wUses[0].kills >= 1, 'weapon use with kills');
+  assert.ok(done === 1 && col.finish('again') === sum && done === 1, 'summary is built once');
+  assert.ok(JSON.stringify(s).length < 200000, 'summary small enough to post');
+}
 
 console.log(`sim ok – round: ${seen.over ? 'overrun at ' + seen.over.time + 's' : 'survived'}, max zombies ${maxZ}, slowest tick ${worst.toFixed(1)}ms, snapshot ${json.length}B, ${Date.now() - t0}ms total`);
