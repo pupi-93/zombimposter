@@ -35,7 +35,7 @@ Tankstelle wandern, und alle Spieler bekommen denselben Plan, weil nur der Seed 
 - **Atmosphäre**: Wände werfen Schatten in den Taschenlampen-Kegel, brennende Wracks qualmen.
 
 Alles lässt sich unter **⚙ Optionen** einzeln abschalten. Im Raum entscheidet der Host für alle.
-Gebäudeschatten sind eine Grafik-Option pro Gerät.
+Gebäudeschatten und **Glow** (kräftigere Farben, blaugrüne Schatten, Leuchten um Lichter, schwebende Glut) sind Grafik-Optionen pro Gerät.
 
 ## Starten
 

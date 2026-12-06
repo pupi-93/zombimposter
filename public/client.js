@@ -152,6 +152,13 @@
   const bctx = buf.getContext('2d');
   const light = document.createElement('canvas');
   const lctx = light.getContext('2d');
+  // "Glow" look: graded copy of the art buffer + a small bloom chain (no pixel readbacks)
+  const grade = document.createElement('canvas');
+  const gctx = grade.getContext('2d');
+  const bloomA = document.createElement('canvas'), baCtx = bloomA.getContext('2d');
+  const bloomT = document.createElement('canvas'), btCtx = bloomT.getContext('2d');
+  const bloomB = document.createElement('canvas'), bbCtx = bloomB.getContext('2d');
+  const canFilter = (() => { try { gctx.filter = 'saturate(1.5)'; return gctx.filter === 'saturate(1.5)'; } catch (e) { return false; } })();
   let W = 0, H = 0, DPR = 1, S = 3, BW = 0, BH = 0, U = 1;
   function resize() {
     DPR = Math.min(window.devicePixelRatio || 1, 3);
@@ -159,7 +166,9 @@
     cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
     S = Math.max(2, Math.round(Math.max(cv.width, cv.height) / 440)); // ≈440 art px on the long side
     BW = Math.ceil(cv.width / S); BH = Math.ceil(cv.height / S);
-    buf.width = light.width = BW + 2; buf.height = light.height = BH + 2;
+    buf.width = light.width = grade.width = BW + 2; buf.height = light.height = grade.height = BH + 2;
+    bloomA.width = bloomT.width = Math.ceil((BW + 2) / 4); bloomA.height = bloomT.height = Math.ceil((BH + 2) / 4);
+    bloomB.width = Math.ceil((BW + 2) / 8); bloomB.height = Math.ceil((BH + 2) / 8);
     U = S / DPR; // CSS px per art px (HUD uses the same pixel grid)
     stickSprites.clear();
   }
@@ -1109,8 +1118,11 @@
   // ============================================================ options menu
   // feature switches: stored per device; in a room the host's choice counts for everybody
   const myFlags = () => { const v = localStorage.getItem('zi-flags'); return v == null ? ZSim.ALL_FLAGS : (+v >>> 0) & ZSim.ALL_FLAGS; };
-  const gfx = { shadows: localStorage.getItem('zi-shadows') !== '0' };
-  const GFX = [{ key: 'shadows', label: 'Gebäudeschatten', desc: 'Wände werfen Schatten in den Taschenlampen-Kegel (kostet Leistung)' }];
+  const gfx = { shadows: localStorage.getItem('zi-shadows') !== '0', glow: localStorage.getItem('zi-glow') !== '0' };
+  const GFX = [
+    { key: 'shadows', label: 'Gebäudeschatten', desc: 'Wände werfen Schatten in den Taschenlampen-Kegel (kostet Leistung)' },
+    { key: 'glow', label: 'Glow', desc: 'Kräftigere Farben, Leuchten um Lichter, schwebende Glut (kostet etwas Leistung)' },
+  ];
   let optsMode = 'menu';
   function openOpts(mode) { optsMode = mode; renderOpts(); show('screen-opts'); }
   function renderOpts() {
@@ -1660,6 +1672,7 @@
       for (let i = 1; i < 6; i++) B.fillRect(Math.round(fx + c * i), Math.round(fy + s * i), 1, 1);
       for (const k of [-1, 1]) for (let i = 1; i < 3; i++) B.fillRect(Math.round(fx + c * i - s * i * k), Math.round(fy + s * i + c * i * k), 1, 1);
     }
+    if (gfx.glow) drawMotes(B, t);
     B.globalCompositeOperation = 'source-over';
 
     drawHeli(B, t);
@@ -1668,10 +1681,11 @@
 
     // vignette + damage, stepped
     B.setTransform(1, 0, 0, 1, 0, 0);
+    if (gfx.glow) { gradeBuffer(B); drawBloom(B); }
     const cx = BW / 2, cy = BH / 2, rr = Math.hypot(BW, BH) / 2;
-    const vg = B.createRadialGradient(cx, cy, rr * 0.55, cx, cy, rr);
-    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(0.5, 'rgba(0,0,0,0)'); vg.addColorStop(0.5001, 'rgba(0,0,0,0.25)');
-    vg.addColorStop(0.8, 'rgba(0,0,0,0.25)'); vg.addColorStop(0.8001, 'rgba(0,0,0,0.5)'); vg.addColorStop(1, 'rgba(0,0,0,0.55)');
+    const vg = B.createRadialGradient(cx, cy, rr * 0.55, cx, cy, rr), vc = gfx.glow ? '2,14,22' : '0,0,0';
+    vg.addColorStop(0, `rgba(${vc},0)`); vg.addColorStop(0.5, `rgba(${vc},0)`); vg.addColorStop(0.5001, `rgba(${vc},0.25)`);
+    vg.addColorStop(0.8, `rgba(${vc},0.25)`); vg.addColorStop(0.8001, `rgba(${vc},0.5)`); vg.addColorStop(1, `rgba(${vc},0.55)`);
     B.fillStyle = vg; B.fillRect(0, 0, BW + 2, BH + 2);
     hurtFx = Math.max(0, hurtFx - dt * 1.8);
     const lowHp = meData && !meData.d && meData.hp <= 30 ? 0.22 + (Math.floor(t * 4) % 2) * 0.1 : 0;
@@ -1942,6 +1956,44 @@
     g.fill('nonzero');
     g.globalCompositeOperation = 'source-over';
   }
+  // ---- "Glow" look (Dead Cells-like): saturated exposure boost, teal-lifted shadows
+  function gradeBuffer(B) {
+    gctx.globalCompositeOperation = 'copy';
+    if (canFilter) gctx.filter = 'saturate(2.6)';
+    gctx.drawImage(buf, 0, 0);
+    if (canFilter) gctx.filter = 'none';
+    B.globalCompositeOperation = 'lighter';
+    B.globalAlpha = 0.25; B.drawImage(grade, 0, 0); // + 25 % of a strongly saturated copy
+    B.globalAlpha = 1; B.fillStyle = 'rgb(2,10,15)'; B.fillRect(0, 0, BW + 2, BH + 2); // teal lift
+    B.globalCompositeOperation = 'source-over';
+  }
+  // bright pass by self-multiplying a ¼-res copy (≈ x⁴) plus a ⅛-res halo folded into it,
+  // blended back into the art buffer once: cheap at any screen size and keeps the pixel grid
+  function drawBloom(B) {
+    const w4 = bloomA.width, h4 = bloomA.height;
+    baCtx.globalCompositeOperation = 'copy'; baCtx.imageSmoothingEnabled = true; baCtx.drawImage(buf, 0, 0, w4, h4);
+    btCtx.globalCompositeOperation = 'copy'; btCtx.drawImage(bloomA, 0, 0);
+    baCtx.globalCompositeOperation = 'multiply'; baCtx.drawImage(bloomT, 0, 0); baCtx.drawImage(bloomT, 0, 0); baCtx.drawImage(bloomT, 0, 0);
+    baCtx.fillStyle = '#ffb070'; baCtx.fillRect(0, 0, w4, h4); // warm tint
+    bbCtx.globalCompositeOperation = 'copy'; bbCtx.imageSmoothingEnabled = true; bbCtx.drawImage(bloomA, 0, 0, bloomB.width, bloomB.height);
+    baCtx.globalCompositeOperation = 'lighter'; baCtx.drawImage(bloomB, -1, -1, w4 + 2, h4 + 2);
+    B.imageSmoothingEnabled = true; B.globalCompositeOperation = 'lighter';
+    B.drawImage(bloomA, 0, 0, BW + 2, BH + 2);
+    B.globalCompositeOperation = 'source-over'; B.imageSmoothingEnabled = false;
+  }
+  // drifting embers and teal dust, fixed to the world (one candidate per 48 art px cell)
+  function drawMotes(B, t) {
+    const cell = 48, c0 = Math.floor(oxi / cell) - 1, r0 = Math.floor(oyi / cell) - 1, c1 = c0 + Math.ceil(BW / cell) + 2, r1 = r0 + Math.ceil(BH / cell) + 2;
+    for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+      const h = ZSprites.hash(cx, cy, 31);
+      if (h > 0.6) continue;
+      const rise = (ZSprites.hash(cx, cy, 33) * cell + t * (3 + h * 6)) % cell;
+      const x = Math.round(cx * cell + ZSprites.hash(cx, cy, 32) * cell + Math.sin(t * 0.5 + h * 40) * 5), y = Math.round(cy * cell + cell - rise);
+      const tw = 0.55 + 0.45 * Math.sin(t * (1.5 + h * 3) + h * 90), col = h < 0.42 ? '255,175,95' : '120,225,225';
+      glow(B, x, y, 4, 0.22 * tw, col);
+      B.fillStyle = `rgba(${col},${0.85 * tw})`; B.fillRect(x, y, 1, 1);
+    }
+  }
   function buildLight(t) {
     if (flash.width !== light.width || flash.height !== light.height) { flash.width = light.width; flash.height = light.height; }
     const L = lctx;
@@ -1951,7 +2003,7 @@
     L.clearRect(0, 0, light.width, light.height);
     const wx = MAP.weather;
     const dark = (wx === 'rain' || wx === 'storm' ? 0.96 : wx === 'fog' ? 0.9 : 0.94) * (1 - Math.min(0.75, lightning * 2.4));
-    L.fillStyle = wx === 'fog' ? `rgba(14,16,20,${dark})` : `rgba(4,5,12,${dark})`;
+    L.fillStyle = wx === 'fog' ? (gfx.glow ? `rgba(12,22,26,${dark})` : `rgba(14,16,20,${dark})`) : gfx.glow ? `rgba(3,12,18,${dark})` : `rgba(4,5,12,${dark})`;
     L.fillRect(0, 0, light.width, light.height);
     L.globalCompositeOperation = 'destination-out';
     const pool = (x, y, r, a) => {
