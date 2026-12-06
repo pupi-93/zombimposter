@@ -214,6 +214,16 @@
     }
     // golden dust motes in the low sun
     for (const m of T.motes) { m.y -= m.v * dt; m.x += Math.sin(t + m.ph) * dt * 2; if (m.y < 0) { m.y = H; m.x = Math.random() * W; } const a = 0.35 + 0.35 * Math.sin(t * 2 + m.ph); g.fillStyle = `rgba(255,220,150,${a})`; g.fillRect(Math.round(m.x), Math.round(m.y), 1, 1); }
+    // Glow option (same switch as in game): soft bloom on the bright parts + CSS colour grade
+    const glowOn = localStorage.getItem('zi-glow') !== '0';
+    T.cv.classList.toggle('glow', glowOn);
+    if (glowOn) {
+      const bw = T.bl.width, bh = T.bl.height, b = T.bg;
+      b.globalCompositeOperation = 'copy'; b.drawImage(T.cv, 0, 0, bw, bh);
+      b.globalCompositeOperation = 'multiply'; b.drawImage(T.bl, 0, 0); b.drawImage(T.bl, 0, 0); b.drawImage(T.bl, 0, 0); // ≈ x⁵: only the brightest spots survive
+      g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.45; g.imageSmoothingEnabled = true;
+      g.drawImage(T.bl, -2, -2, W + 4, H + 4); g.restore();
+    }
     T.raf = requestAnimationFrame(frame);
   }
 
@@ -223,11 +233,12 @@
     const W = asp >= 1.1 ? Math.min(520, Math.round(200 * asp)) : 160, H = asp >= 1.1 ? 200 : Math.min(420, Math.round(160 / asp));
     if (W === T.W && H === T.H) return;
     T.W = W; T.H = H; T.cv.width = W; T.cv.height = H;
+    T.bl.width = Math.ceil(W / 4); T.bl.height = Math.ceil(H / 4);
     bake(); setupActors();
   }
 
   window.ZTitle = {
-    mount(cv) { T.cv = cv; T.g = cv.getContext('2d'); fit(); addEventListener('resize', () => { if (T.on) fit(); else T.W = 0; }); },
+    mount(cv) { T.cv = cv; T.g = cv.getContext('2d'); T.bl = document.createElement('canvas'); T.bg = T.bl.getContext('2d'); fit(); addEventListener('resize', () => { if (T.on) fit(); else T.W = 0; }); },
     run(on) {
       if (on === T.on) return;
       T.on = on; T.cv.classList.toggle('hidden', !on);
