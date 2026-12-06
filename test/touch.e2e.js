@@ -185,6 +185,7 @@ async function runDevice(browser, name, base) {
       for (const e of document.querySelectorAll('#cards .card')) {
         const r = e.getBoundingClientRect();
         if ([...e.querySelectorAll('b,.desc')].some((t) => t.scrollWidth > t.clientWidth + 1 || t.getBoundingClientRect().bottom > r.bottom + 1)) bad.push(e.querySelector('b').textContent);
+        if (r.top < 0 || r.left < 0 || r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5) bad.push(e.querySelector('b').textContent + ' (ragt raus)');
       }
     }
     p.offer = null; p.pendLv = 0;

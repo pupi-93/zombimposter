@@ -312,4 +312,11 @@ body:not(.titled) .title-art.glow { filter: brightness(0.66) saturate(1.7) contr
   .card .desc { flex: none; }
   .card kbd { display: none; }
 }
+/* short phones (iPhone SE): three stacked cards must still fit */
+@media (orientation: portrait) and (max-height: 640px) {
+  .cards { top: calc(7% + var(--safe-t)); gap: 6px; }
+  .cards-row { gap: 6px; }
+  .card { grid-template-columns: 54px 1fr; padding: 6px 10px; font-size: 19px; row-gap: 2px; }
+  .card .art { width: 54px; }
+}
 body:has(.cards:not(.hidden)) .rotate { display: none !important; }
