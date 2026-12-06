@@ -204,6 +204,7 @@
   const bloomT = document.createElement('canvas'), btCtx = bloomT.getContext('2d');
   const bloomB = document.createElement('canvas'), bbCtx = bloomB.getContext('2d');
   const bloomC = document.createElement('canvas'), bcCtx = bloomC.getContext('2d');
+  const bloomD = document.createElement('canvas'), bdCtx = bloomD.getContext('2d');
   const canFilter = (() => { try { gctx.filter = 'saturate(1.5)'; return gctx.filter === 'saturate(1.5)'; } catch (e) { return false; } })();
   let W = 0, H = 0, DPR = 1, S = 3, BW = 0, BH = 0, U = 1;
   function resize() {
@@ -215,7 +216,7 @@
     S = Math.max(2, Math.round(Math.max(cv.width, cv.height) / 440)); // ≈440 art px on the long side
     BW = Math.ceil(cv.width / S); BH = Math.ceil(cv.height / S);
     buf.width = light.width = grade.width = BW + 2; buf.height = light.height = grade.height = BH + 2;
-    bloomA.width = bloomT.width = Math.ceil((BW + 2) / 4); bloomA.height = bloomT.height = Math.ceil((BH + 2) / 4);
+    bloomA.width = bloomT.width = bloomD.width = Math.ceil((BW + 2) / 4); bloomA.height = bloomT.height = bloomD.height = Math.ceil((BH + 2) / 4);
     bloomB.width = Math.ceil((BW + 2) / 8); bloomB.height = Math.ceil((BH + 2) / 8);
     bloomC.width = Math.ceil((BW + 2) / 16); bloomC.height = Math.ceil((BH + 2) / 16);
     U = S / DPR; // CSS px per art px (HUD uses the same pixel grid)
@@ -2262,7 +2263,7 @@
     B.setTransform(1, 0, 0, 1, 0, 0);
     if (gfx.glow) glowPass(B, t);
     const cx = BW / 2, cy = BH / 2, rr = Math.hypot(BW, BH) / 2, vk = curTod().vig;
-    const gv = gfx.glow && curTod() !== TODS.day, vc = gv ? '2,14,22' : '0,0,0', vk2 = gv ? vk * 1.35 : vk;
+    const gv = gfx.glow, vc = gv ? '2,14,22' : '0,0,0', vk2 = gv ? vk * 1.35 : vk;
     const vg = B.createRadialGradient(cx, cy, rr * (gv ? 0.45 : 0.55), cx, cy, rr);
     vg.addColorStop(0, `rgba(${vc},0)`); vg.addColorStop(0.5, `rgba(${vc},0)`); vg.addColorStop(0.5001, `rgba(${vc},${0.25 * vk2})`);
     vg.addColorStop(0.8, `rgba(${vc},${0.25 * vk2})`); vg.addColorStop(0.8001, `rgba(${vc},${0.5 * vk2})`); vg.addColorStop(1, `rgba(${vc},${0.55 * vk2})`);
@@ -2728,18 +2729,31 @@
   // resolution, and the whole effect lands on the art buffer in ONE additive pass:
   //   grade  = 40 % of a strongly saturated copy (exposure + colour) + bloom
   //   bloom  = ¼-res copy multiplied with itself (≈ x³ → highlights) + ⅛- and 1/16-res halos
+  // By day everything is bright, so x³ would make roads and walls glow: there the bright pass is
+  // chroma × x³ instead (chroma = |x − grey(x)|), so only coloured light blooms – fire, muzzle, acid –
+  // while white paint and grey asphalt stay put. Day also gets a gentler grade.
   function glowPass(B, t) {
-    if (curTod() === TODS.day) return; // daylight has its own grade; boosting it again blows out the sprites
+    const day = curTod() === TODS.day;
     const w4 = bloomA.width, h4 = bloomA.height;
     const g = gctx;
     g.globalCompositeOperation = 'copy'; g.globalAlpha = 1;
     if (canFilter) { g.filter = 'saturate(2.6)'; g.drawImage(buf, 0, 0); g.filter = 'none'; }
     else { g.drawImage(buf, 0, 0); g.globalCompositeOperation = 'overlay'; g.drawImage(buf, 0, 0); } // Safari: no ctx.filter
     // scale the graded copy down to 40 % (premultiplied, so 'lighter' adds exactly that share)
-    g.globalCompositeOperation = 'destination-in'; g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillRect(0, 0, grade.width, grade.height);
+    g.globalCompositeOperation = 'destination-in'; g.fillStyle = day ? 'rgba(0,0,0,0.15)' : 'rgba(0,0,0,0.4)'; g.fillRect(0, 0, grade.width, grade.height);
     baCtx.globalCompositeOperation = 'copy'; baCtx.imageSmoothingEnabled = true; baCtx.drawImage(buf, 0, 0, w4, h4);
     btCtx.globalCompositeOperation = 'copy'; btCtx.drawImage(bloomA, 0, 0);
-    baCtx.globalCompositeOperation = 'multiply'; baCtx.drawImage(bloomT, 0, 0); baCtx.drawImage(bloomT, 0, 0);
+    if (day) {
+      bdCtx.globalCompositeOperation = 'copy'; bdCtx.drawImage(bloomA, 0, 0);
+      btCtx.globalCompositeOperation = 'saturation'; btCtx.fillStyle = '#808080'; btCtx.fillRect(0, 0, w4, h4); // grey(x)
+      baCtx.globalCompositeOperation = 'difference'; baCtx.drawImage(bloomT, 0, 0); // chroma per channel
+      baCtx.globalCompositeOperation = 'saturation'; baCtx.fillStyle = '#808080'; baCtx.fillRect(0, 0, w4, h4); // → grey scalar, keeps hue out
+      baCtx.globalCompositeOperation = 'multiply'; baCtx.drawImage(bloomD, 0, 0); baCtx.drawImage(bloomD, 0, 0); baCtx.drawImage(bloomD, 0, 0);
+      baCtx.globalCompositeOperation = 'lighter'; baCtx.drawImage(bloomA, 0, 0); // ×2
+      baCtx.globalCompositeOperation = 'multiply';
+    } else {
+      baCtx.globalCompositeOperation = 'multiply'; baCtx.drawImage(bloomT, 0, 0); baCtx.drawImage(bloomT, 0, 0);
+    }
     baCtx.fillStyle = '#ffb070'; baCtx.fillRect(0, 0, w4, h4); // warm tint
     bbCtx.globalCompositeOperation = 'copy'; bbCtx.imageSmoothingEnabled = true; bbCtx.drawImage(bloomA, 0, 0, bloomB.width, bloomB.height);
     bcCtx.globalCompositeOperation = 'copy'; bcCtx.imageSmoothingEnabled = true; bcCtx.drawImage(bloomB, 0, 0, bloomC.width, bloomC.height);
@@ -2753,7 +2767,6 @@
   }
   // drifting embers and teal dust, fixed to the world (one candidate per 40 art px cell)
   function drawMotes(B, t) {
-    if (curTod() === TODS.day) return;
     const cell = 40, c0 = Math.floor(oxi / cell) - 1, r0 = Math.floor(oyi / cell) - 1, c1 = c0 + Math.ceil(BW / cell) + 2, r1 = r0 + Math.ceil(BH / cell) + 2;
     for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
       const h = ZSprites.hash(cx, cy, 31);
