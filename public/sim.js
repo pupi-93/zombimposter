@@ -28,7 +28,7 @@
     BULLET_LIFE: 0.5,
     ROUND: 300, // seconds until the horde
     Z_START: 24,
-    Z_MAX: 110,
+    Z_MAX: 140,
     Z_WANDER: 32,
     Z_SEARCH: 80,
     Z_CHASE: 108,
@@ -76,7 +76,18 @@
     ALARM_T: 12, ALARM_R: 950, GEN_NOISE: 700, FIRE_R: 46,
     HELI_FIRST: [60, 100], HELI_EVERY: [80, 130], HELI_SPEED: 260, HELI_NOISE: 600,
   };
-  // level-up cards: kills give XP, each level offers 3 of these (max stacks each)
+  // special weapons: drawn as level-up cards, limited ammo, no reload – when empty you are back on the pistol.
+  // They exist to clear the crowd that the director keeps on your heels.
+  // n pellets per shot · sp spread (± rad) · v speed · life s · dmg per pellet · pierce = extra zombies a pellet passes through
+  const WEAPONS = [
+    null, // 0 = pistol (C.* values)
+    { id: 'shotgun', name: 'Schrotflinte', short: 'SCHROT', ammo: 14, cd: 0.5, n: 9, sp: 0.3, v: 980, life: 0.3, dmg: 1.4, pierce: 1, noise: 1.3 },
+    { id: 'rifle', name: 'Sturmgewehr', short: 'MG', ammo: 90, cd: 0.075, n: 1, sp: 0.06, v: 1300, life: 0.55, dmg: 1.5, pierce: 2, noise: 1.2 },
+    { id: 'flamer', name: 'Flammenwerfer', short: 'FLAMME', ammo: 150, cd: 0.05, n: 3, sp: 0.22, v: 520, life: 0.34, dmg: 0.55, pierce: 99, fire: 1, noise: 0.6 },
+    { id: 'gl', name: 'Granatwerfer', short: 'GRANATE', ammo: 7, cd: 0.65, n: 1, sp: 0.02, v: 700, life: 0.6, dmg: 3, pierce: 0, boom: { r: 175, z: 9, p: 6 }, noise: 1.5 },
+  ];
+  // level-up cards: kills give XP, each level offers 3 of these (max stacks each).
+  // Cards with w are weapons: one is always in the offer (first slot = the auto-pick).
   const CARDS = [
     { id: 'fire', name: 'Abzug', desc: '+15 % Feuerrate', max: 5 },
     { id: 'speed', name: 'Sprinter', desc: '+8 % Tempo', max: 4 },
@@ -87,8 +98,12 @@
     { id: 'regen', name: 'Adrenalin', desc: '+1 HP pro Sekunde', max: 3 },
     { id: 'xp', name: 'Schnell lernen', desc: '+25 % Erfahrung', max: 3 },
     { id: 'medic', name: 'Sanitäter', desc: 'Wiederbeleben 40 % schneller, +30 HP für den Kumpel', max: 2 },
+    { id: 'w_shotgun', name: 'Schrotflinte', desc: '14 Schuss · fächert in die Menge, Schrot geht durch', max: 1, w: 1 },
+    { id: 'w_rifle', name: 'Sturmgewehr', desc: '90 Schuss Dauerfeuer, durchschlägt 3 Zombies', max: 1, w: 2 },
+    { id: 'w_flamer', name: 'Flammenwerfer', desc: '7 s Feuer · brennt durch alles vor dir', max: 1, w: 3 },
+    { id: 'w_gl', name: 'Granatwerfer', desc: '7 Granaten · sprengt ganze Pulks', max: 1, w: 4 },
   ];
-  const xpNeed = (lvl) => 5 + 4 * (lvl - 1); // XP for the next level
+  const xpNeed = (lvl) => 6 + 3 * (lvl - 1); // XP for the next level (flat enough for a new weapon every ~20–30 s)
   // stats of a player from their cards
   function applyCards(p) {
     const n = (id) => p.cards[CARDS.findIndex((c) => c.id === id)] || 0;
@@ -135,6 +150,11 @@
       screamer: t >= 60 ? (horde ? 0.03 : 0.05) : 0,
       bloater: t >= 180 ? Math.min(0.1, 0.06 + 0.1 * (f - 0.6)) : 0,
       respawn: C.RESPAWN + 5 * f,
+      // pressure director: zombies that should be on each player's heels, group size, max seconds alone
+      pressure: horde ? 14 : Math.round(3 + 8 * f),
+      group: horde ? 4 : 1 + Math.floor(f * 3.2),
+      calm: horde ? 1 : 1.8 - 0.8 * f,
+      dirEvery: horde ? 0.4 : 1.4 - 0.8 * f,
     };
   }
 
@@ -792,7 +812,7 @@
         state: 0, // 0 idle, 1 chase, 2 search
         target: null, lx: x, ly: y, searchT: 0, wanderT: 0, wx: 0, wy: 0,
         atkCd: 0, side: this.rnd() < 0.5 ? 1 : -1, speedMul: (0.85 + this.rnd() * 0.3) * K.speed,
-        act: ACT.NONE, actT: 0, abilityCd: 0, rage: 0, via: null, viaT: 0, navDoor: null,
+        act: ACT.NONE, actT: 0, abilityCd: 0, rage: 0, via: null, viaT: 0, navDoor: null, hunt: 0,
       };
       this.zombies.push(z);
       return z;
@@ -811,6 +831,7 @@
         useOn: false, useT: 0, useTgt: null, useDone: false, useP: 0,
         lives: C.LIVES, down: false, bleedT: 0, revP: 0,
         xp: 0, lvl: 1, pendLv: 0, offer: null, offerT: 0, cards: CARDS.map(() => 0), regenAcc: 0,
+        wp: 0, wAmmo: 0, calmT: 0, dirT: 2,
       };
       applyCards(p);
       this.players.set(id, p);
@@ -846,6 +867,7 @@
       this.stepZombies(dt, d);
       this.stepWorld(dt, d);
       if (!this.over) this.spawnWaves(dt, d);
+      if (!this.over) this.direct(dt, d);
       if (!this.over) this.stepPickups(dt);
       // nobody left standing to help: everyone on the ground bleeds out at once
       const all = [...this.players.values()];
@@ -880,6 +902,74 @@
       }
     }
 
+    // ---- pressure director: every standing player should have zombies coming for them, all the time.
+    // Counts who is already after a player; if too few (or the player has been alone too long) it first
+    // sends idle zombies nearby on the hunt, then spawns a group out of sight – often ahead of the player.
+    direct(dt, d) {
+      for (const p of this.players.values()) {
+        if (!standing(p)) { p.calmT = 0; continue; }
+        let near = 0, press = 0;
+        for (const z of this.zombies) {
+          const dd = Math.hypot(z.x - p.x, z.y - p.y);
+          if (dd < 400) { near++; press++; }
+          else if (dd < 1200 && ((z.state === 1 && z.target === p.id) || z.hunt === p.id)) press++;
+        }
+        p.calmT = near ? 0 : p.calmT + dt;
+        if ((p.dirT -= dt) > 0) continue;
+        const calm = p.calmT >= d.calm;
+        if (press >= d.pressure && !calm) continue;
+        p.dirT = d.dirEvery;
+        let n = calm ? Math.max(2, d.group) : Math.min(d.group, d.pressure - press);
+        n -= this.recruit(p, n, calm ? 650 : 1000);
+        if (n > 0) this.spawnHunters(p, n, d, calm);
+      }
+    }
+    recruit(p, n, R) {
+      const pool = [];
+      for (const z of this.zombies) {
+        if (z.state === 1 || z.hunt || KINDS[z.kind].still || z.kind === 6) continue;
+        const dd = Math.hypot(z.x - p.x, z.y - p.y);
+        if (dd < R && dd > 120) pool.push([dd, z]);
+      }
+      pool.sort((a, b) => a[0] - b[0]);
+      let k = 0;
+      for (const [, z] of pool) { if (k >= n) break; this.hunt(z, p); k++; }
+      return k;
+    }
+    // at the cap: idle zombies far from everybody quietly make room for ones that matter
+    recycle(n) {
+      const ps = [...this.players.values()].filter((p) => !p.dead);
+      for (let i = this.zombies.length - 1; i >= 0 && n > 0; i--) {
+        const z = this.zombies[i];
+        if (z.state !== 0 || z.hunt) continue;
+        if (ps.every((p) => Math.hypot(p.x - z.x, p.y - z.y) > 1700)) { this.zombies.splice(i, 1); n--; }
+      }
+    }
+    hunt(z, p) { z.hunt = p.id; z.state = 2; z.lx = p.x; z.ly = p.y; z.searchT = 8; }
+    spawnHunters(p, n, d, close) {
+      if (this.zombies.length + n > C.Z_MAX) this.recycle(n);
+      const [r0, r1] = close ? [330, 560] : [480, 900];
+      const mv = Math.hypot(p.last.mx, p.last.my), ux = mv > 0.2 ? p.last.mx / mv : 0, uy = mv > 0.2 ? p.last.my / mv : 0;
+      const ahead = mv > 0.2 && this.rnd() < 0.5; // ambush: cut the player off instead of only trailing
+      let cands = MAP.zombieSpawns.filter((s) => {
+        const dx = s.x - p.x, dy = s.y - p.y, dd = Math.hypot(dx, dy);
+        if (dd < r0 || dd > r1) return false;
+        if (ahead && (dx * ux + dy * uy) / dd < 0.3) return false;
+        return [...this.players.values()].every((o) => !standing(o) || Math.hypot(o.x - s.x, o.y - s.y) > 380);
+      });
+      const hidden = cands.filter((s) => !lineOfSight(s.x, s.y, p.x, p.y));
+      if (hidden.length) cands = hidden;
+      if (!cands.length) return;
+      const s = cands[Math.floor(this.rnd() * cands.length)];
+      for (let i = 0; i < n && this.zombies.length < C.Z_MAX; i++) {
+        const x = s.x + (this.rnd() - 0.5) * 50, y = s.y + (this.rnd() - 0.5) * 50;
+        if (pointBlocked(x, y, 16)) continue;
+        let kind = pickKind(d, this.rnd());
+        if (kind === 3) kind = 0; // crawlers lie in wait, they don't hunt
+        this.hunt(this.spawnZombie(x, y, kind, d), p);
+      }
+    }
+
     stepPlayer(p, dt, d) {
       // consume one queued input per tick (two when the client runs ahead), so the
       // client can replay exactly the same movement for prediction/reconciliation
@@ -899,7 +989,7 @@
         p.respawnT -= dt;
         if (p.respawnT <= 0) {
           const sp = this.safeSpawn();
-          Object.assign(p, { dead: false, hp: p.maxHp, ammo: p.mag, reloadT: 0, x: sp.x, y: sp.y, inv: C.SPAWN_INVULN });
+          Object.assign(p, { dead: false, hp: p.maxHp, ammo: p.mag, reloadT: 0, x: sp.x, y: sp.y, inv: C.SPAWN_INVULN, calmT: 0, dirT: 3 });
           this.emit({ t: 'spawn', id: p.id, x: p.x, y: p.y });
         }
         return;
@@ -932,8 +1022,9 @@
         p.reloadT -= dt;
         if (p.reloadT <= 0) { p.reloadT = 0; p.ammo = p.mag; this.emit({ t: 'reloaded', id: p.id }); }
       }
-      if (inp.reload && p.reloadT <= 0 && p.ammo < p.mag) this.startReload(p);
-      if (inp.fire && p.fireCd <= 0 && p.reloadT <= 0) {
+      if (inp.reload && p.reloadT <= 0 && p.ammo < p.mag && !p.wp) this.startReload(p);
+      if (p.wp && inp.fire && p.fireCd <= 0) this.shootWeapon(p);
+      else if (inp.fire && p.fireCd <= 0 && p.reloadT <= 0 && !p.wp) {
         if (p.ammo > 0) this.shoot(p);
         else this.startReload(p);
       }
@@ -1037,14 +1128,20 @@
       if (!p.offer && p.pendLv > 0) this.offerCards(p);
     }
     offerCards(p) {
-      const pool = CARDS.map((c, i) => i).filter((i) => p.cards[i] < CARDS[i].max);
-      if (!pool.length) { p.pendLv = 0; return; }
-      const offer = [];
+      const pool = CARDS.map((c, i) => i).filter((i) => !CARDS[i].w && p.cards[i] < CARDS[i].max);
+      const guns = CARDS.map((c, i) => i).filter((i) => CARDS[i].w && CARDS[i].w !== p.wp);
+      const offer = [guns[Math.floor(this.rnd() * guns.length)]]; // always a gun, and it's the auto-pick
       while (offer.length < 3 && pool.length) offer.push(pool.splice(Math.floor(this.rnd() * pool.length), 1)[0]);
       p.pendLv--; p.offer = offer; p.offerT = C.CARD_T;
     }
     takeCard(p, ci) {
       p.offer = null;
+      if (CARDS[ci].w) {
+        p.wp = CARDS[ci].w; p.wAmmo = WEAPONS[p.wp].ammo; p.reloadT = 0; p.fireCd = Math.min(p.fireCd, 0.1);
+        this.emit({ t: 'card', id: p.id, c: ci });
+        if (p.pendLv > 0) this.offerCards(p);
+        return;
+      }
       p.cards[ci]++;
       const hp0 = p.maxHp;
       applyCards(p);
@@ -1124,6 +1221,26 @@
       if (p.ammo === 0) this.startReload(p);
     }
 
+    shootWeapon(p) {
+      const W = WEAPONS[p.wp];
+      p.wAmmo--;
+      p.fireCd = W.cd * p.fireMul;
+      const mx = p.x + Math.cos(p.a) * 22, my = p.y + Math.sin(p.a) * 22;
+      for (let i = 0; i < W.n; i++) {
+        const a = p.a + (W.n > 1 ? (i / (W.n - 1) - 0.5) * 2 * W.sp * (0.7 + 0.3 * this.rnd()) : (this.rnd() - 0.5) * 2 * W.sp);
+        const v = W.v * (W.n > 1 ? 0.85 + 0.3 * this.rnd() : 1);
+        this.bullets.push({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: W.life * (W.fire ? 0.8 + 0.4 * this.rnd() : 1), owner: p.id, dmg: W.dmg * p.dmg, pierce: W.pierce, k: p.wp, hits: W.pierce ? [] : null });
+      }
+      this.emit({ t: 'shot', id: p.id, x: mx, y: my, a: p.a, w: p.wp });
+      const hear = C.Z_SHOT_HEAR * W.noise * (this.map.weather === 'rain' || this.map.weather === 'storm' ? 0.7 : 1);
+      for (const z of this.zombies) {
+        if (z.state === 1) continue;
+        const dx = z.x - p.x, dy = z.y - p.y;
+        if (dx * dx + dy * dy < hear * hear) { z.state = 2; z.lx = p.x; z.ly = p.y; z.searchT = C.Z_FORGET; }
+      }
+      if (p.wAmmo <= 0) { p.wp = 0; p.wAmmo = 0; p.fireCd = 0.25; this.emit({ t: 'wempty', id: p.id }); }
+    }
+
     stepBullets(dt) {
       const out = [];
       for (const b of this.bullets) {
@@ -1137,12 +1254,24 @@
           if (t >= 0 && t < bestT) { bestT = t; hitWall = true; hitS = s; }
         }
         for (const z of this.zombies) {
-          if (z.x < minX || z.x > maxX || z.y < minY || z.y > maxY) continue;
+          if (z.x < minX || z.x > maxX || z.y < minY || z.y > maxY || (b.hits && b.hits.includes(z.id))) continue;
           const t = segCircle(b.x, b.y, dx, dy, z.x, z.y, z.r + 2);
           if (t >= 0 && t < bestT) { bestT = t; hitZ = z; hitWall = false; }
         }
         if (bestT <= 1) {
           const hx = b.x + dx * bestT, hy = b.y + dy * bestT;
+          const G = b.k && WEAPONS[b.k].boom;
+          if (G) { // grenade: bursts on the first thing it touches
+            this.blast(hx - dx * 0.05, hy - dy * 0.05, G.r, G.p, G.z * (b.dmg / WEAPONS[b.k].dmg), b.owner, 3);
+            continue;
+          }
+          if (hitZ && b.hits && b.pierce > 0) { // pierces: keeps flying through the crowd
+            b.hits.push(hitZ.id); b.pierce--;
+            this.hitZombie(hitZ, b, hx, hy);
+            b.x = hx; b.y = hy; b.life -= dt * bestT; b.dmg *= WEAPONS[b.k].fire ? 1 : 0.85;
+            if (b.life > 0) out.push(b);
+            continue;
+          }
           if (hitZ) this.hitZombie(hitZ, b, hx, hy);
           else if (hitWall) {
             this.emit({ t: 'spark', x: hx, y: hy });
@@ -1153,6 +1282,7 @@
         }
         b.x += dx; b.y += dy; b.life -= dt;
         if (b.life > 0) out.push(b);
+        else if (b.k && WEAPONS[b.k].boom) { const G = WEAPONS[b.k].boom; this.blast(b.x, b.y, G.r, G.p, G.z * (b.dmg / WEAPONS[b.k].dmg), b.owner, 3); }
       }
       this.bullets = out;
     }
@@ -1323,6 +1453,11 @@
         if (z.state === 1) { tx = z.lx; ty = z.ly; spd = C.Z_CHASE; [tx, ty] = this.nav(z, tx, ty, dt); }
         else if (z.state === 2) {
           tx = z.lx; ty = z.ly; spd = C.Z_SEARCH; z.searchT -= dt;
+          if (z.hunt) { // sent by the director: tracks its player and closes in fast
+            const h = this.players.get(z.hunt);
+            if (!h || !standing(h)) z.hunt = 0;
+            else { tx = z.lx = h.x; ty = z.ly = h.y; z.searchT = Math.max(z.searchT, 3); spd = C.Z_CHASE * 0.92; }
+          }
           if (z.searchT <= 0 || Math.hypot(tx - z.x, ty - z.y) < 24) { z.state = 0; z.wanderT = 1 + this.rnd() * 2; }
           else [tx, ty] = this.nav(z, tx, ty, dt);
         } else {
@@ -1471,7 +1606,8 @@
           u: p.useP ? Math.round(p.useP * 20) / 20 : 0,
           lv: p.lives, dn: p.down ? Math.ceil(p.bleedT) : 0, rv: p.revP ? Math.round(p.revP * 20) / 20 : 0,
           l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, of: p.offer || 0, ot: p.offer ? Math.ceil(p.offerT) : 0,
-          cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: p.spd, fc: Math.round(C.FIRE_CD * p.fireMul * 1000) / 1000,
+          cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: p.spd, fc: Math.round((p.wp ? WEAPONS[p.wp].cd : C.FIRE_CD) * p.fireMul * 1000) / 1000,
+          w: p.wp, wa: p.wAmmo,
         })),
         // compact: [id, x, y, angle*100, state, kind, act]
         z: this.zombies.map((z) => [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind, z.act]),
@@ -1483,7 +1619,7 @@
         },
         pk: this.pickups.map((k) => [k.id, k.x, k.y]),
         h: this.heli ? [Math.round(this.heli.x), Math.round(this.heli.y), Math.round(this.heli.bx), Math.round(this.heli.by)] : 0,
-        b: this.bullets.map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) })),
+        b: this.bullets.map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy), k: b.k || 0 })),
         e: this.events,
       };
       this.events = [];
@@ -1505,7 +1641,7 @@
   const lampOn = (m, l) => !l.broken && (l.gen == null || !m.gens.length || !!m.gens[l.gen].on);
 
   return {
-    C, Z, ACT, KINDS, CARDS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, WEATHERS, WORLD, USE_R,
+    C, Z, ACT, KINDS, CARDS, WEAPONS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, WEATHERS, WORLD, USE_R,
     get MAP() { return MAP; }, buildMap, useMap, applyMapState, lampOn, interiorAt, interactAt, rectDist,
     difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp,
   };

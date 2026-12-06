@@ -392,7 +392,7 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
 
 // lives: down → bleed out → lose a life → respawn; out of lives → gameover
 {
-  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {}; g.direct = () => {};
   const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B');
   const d = Sim.difficulty(0);
   a.inv = b.inv = 0;
@@ -435,7 +435,7 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
 }
 // XP → level → 3 cards → pick (or auto-pick) → stats
 {
-  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {};
+  const g = new Game({ flags: 0 }); g.zombies = []; g.spawnWaves = () => {}; g.direct = () => {};
   const p = g.addPlayer(1, 'A');
   g.gainXp(p, Sim.xpNeed(1));
   assert.ok(p.lvl === 2 && p.offer && p.offer.length === 3, 'level-up offers 3 cards');
@@ -445,12 +445,47 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   assert.ok(!p.offer && p.cards[fire] === 1 && p.fireMul < 1, 'picked Abzug');
   g.gainXp(p, Sim.xpNeed(2));
   for (let i = 0; i < 30 * (C.CARD_T + 1); i++) { g.pushInput(1, {}); g.step(); }
-  assert.ok(!p.offer && p.cards.reduce((a, b) => a + b, 0) === 2, 'auto-pick after the timer');
+  assert.ok(!p.offer && p.cards.reduce((a, b) => a + b, 0) === 1 && p.wp > 0 && p.wAmmo === Sim.WEAPONS[p.wp].ammo, 'auto-pick after the timer takes the gun');
   const hpC = Sim.CARDS.findIndex((c) => c.id === 'hp'), mh0 = p.maxHp; p.hp = 50; g.takeCard(p, hpC);
   assert.ok(p.maxHp === mh0 + 20 && p.hp === 70, 'Zäh raises max HP and heals');
   const z = g.spawnZombie(p.x + 100, p.y, 2); const xp0 = p.xp + p.lvl * 1000;
   g.damageZombie(z, 99, 0, p.id);
   assert.ok(p.xp + p.lvl * 1000 > xp0, 'kills give XP');
+}
+
+// weapon cards: every offer has a gun first; guns clear crowds and fall back to the pistol when empty
+{
+  const g = new Game({ flags: 0, random: Sim.mulberry32(9) }); g.zombies = []; g.spawnWaves = () => {}; g.direct = () => {};
+  const p = g.addPlayer(1, 'A');
+  for (let i = 0; i < 20; i++) { g.gainXp(p, Sim.xpNeed(p.lvl)); assert.ok(Sim.CARDS[p.offer[0]].w, 'gun in first slot'); g.takeCard(p, p.offer[0]); }
+  for (const [wi, W] of Sim.WEAPONS.entries()) {
+    if (!W) continue;
+    g.zombies = []; g.bullets = [];
+    p.wp = wi; p.wAmmo = W.ammo; p.a = 0; p.fireCd = 0; p.inv = 99;
+    const pack = []; // a tight crowd right in front
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) { const z = g.spawnZombie(p.x + 90 + r * 32, p.y - 32 + c * 32, 0); z.state = 0; pack.push(z); }
+    const open = !Sim.lineOfSight(p.x, p.y, p.x + 200, p.y) ? null : 1;
+    let n = 0;
+    for (let i = 0; i < 30 * 3 && p.wp === wi; i++) { g.pushInput(1, { ax: 1, ay: 0, fire: true }); g.step(); n++; }
+    const dead = pack.filter((z) => !g.zombies.includes(z)).length;
+    if (open) assert.ok(dead >= 5, `${W.id} clears the crowd: ${dead}/9`);
+    for (let i = 0; i < 30 * 30 && p.wp; i++) { g.pushInput(1, { ax: 1, ay: 0, fire: true }); g.step(); }
+    assert.ok(p.wp === 0 && p.wAmmo === 0, `${W.id} runs dry → pistol`);
+  }
+}
+// pressure director: a lone player is never left alone for long
+{
+  const g = new Game({ random: Sim.mulberry32(3) });
+  const p = g.addPlayer(1, 'A'); p.inv = 1e9;
+  let alone = 0, longest = 0;
+  for (let i = 0; i < 30 * 90; i++) {
+    g.pushInput(1, { mx: Math.sin(i / 200), my: Math.cos(i / 260) }); g.step(); g.events.length = 0;
+    p.hp = p.maxHp;
+    const near = g.zombies.some((z) => Math.hypot(z.x - p.x, z.y - p.y) < 400);
+    alone = near ? 0 : alone + C.TICK; if (i > 30 * 8) longest = Math.max(longest, alone);
+  }
+  assert.ok(longest < 8, 'never alone for long: ' + longest.toFixed(1) + 's');
+  assert.ok(g.zombies.some((z) => z.hunt === 1), 'director sends hunters');
 }
 
 // multi-player soak: no NaN

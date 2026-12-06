@@ -349,8 +349,7 @@
       case 'shot': {
         const pe = ents.p.get(ev.id); if (pe) pe.recoilT = 0.07;
         if (ev.id === myId && session.predictsShots) break;
-        muzzle(ev.x, ev.y, ev.a);
-        Sfx.shot(vol(ev.x, ev.y) * 0.8);
+        gunFx(ev.x, ev.y, ev.a, ev.w || 0, vol(ev.x, ev.y));
         break;
       }
       case 'hit': {
@@ -531,7 +530,10 @@
         break;
       }
       case 'card':
-        if (ev.id === myId) { const c = ZSim.CARDS[ev.c]; if (c) toast(`${c.name}: ${c.desc}`); }
+        if (ev.id === myId) { const c = ZSim.CARDS[ev.c]; if (c) toast(c.w ? `${c.name}! Mäh sie nieder.` : `${c.name}: ${c.desc}`); if (c && c.w) { Sfx.reload(); vibrate([20, 30, 60]); } }
+        break;
+      case 'wempty':
+        if (ev.id === myId) { toast('Leer – zurück zur Pistole. Level auf für die nächste Waffe!', 1800); Sfx.click(); }
         break;
       case 'reload': if (ev.id === myId) { reloadStart = performance.now(); Sfx.reload(); } break;
       case 'reloaded': if (ev.id === myId) Sfx.click(); break;
@@ -553,6 +555,7 @@
     const box = cardsEl.querySelector('.cards-row');
     box.innerHTML = me.of.map((ci, i) => {
       const c = ZSim.CARDS[ci], n = cardN(me, c.id);
+      if (c.w) return `<button class="card weapon" data-i="${i + 1}"><b>${c.name}</b><span>${c.desc}</span><i>WAFFE</i></button>`;
       return `<button class="card" data-i="${i + 1}"><b>${c.name}</b><span>${c.desc}</span><i>${'▮'.repeat(n + 1)}${'▯'.repeat(Math.max(0, c.max - n - 1))}</i></button>`;
     }).join('');
     cardsEl.querySelector('.cards-title').textContent = `LEVEL ${me.l} – wähle eine Karte`;
@@ -563,6 +566,18 @@
     if (b) { pickReq = +b.dataset.i; b.classList.add('picked'); vibrate(20); }
   });
 
+  // muzzle flash + sound per weapon (0 pistol, 1 shotgun, 2 rifle, 3 flamer, 4 grenade launcher)
+  function gunFx(x, y, a, w, v) {
+    if (w === 3) { // flamer: no flash or shell, a roar every few ticks
+      for (let i = 0; i < 3; i++) particles.push({ x, y, vx: Math.cos(a + (Math.random() - 0.5) * 0.5) * 90, vy: Math.sin(a + (Math.random() - 0.5) * 0.5) * 90, life: 0.15, max: 0.15, c: '#ffe9a8', s: 2, glow: 1 });
+      if (Math.random() < 0.35) Sfx.noiseHit(0.35 * v, 900, 0.18);
+      return;
+    }
+    muzzle(x, y, a);
+    if (w === 1) { Sfx.shot(v); Sfx.noiseHit(0.8 * v, 1400, 0.22); shake = Math.max(shake, 3 * v); }
+    else if (w === 4) Sfx.tone(0.7 * v, 220, 60, 0.18, 'square');
+    else Sfx.shot(v * (w === 2 ? 0.6 : 0.8));
+  }
   function muzzle(x, y, a) {
     flashes.push({ x, y, a, t: 0.06 });
     particles.push({ x, y, vx: Math.cos(a + 1.6) * 120 + (Math.random() - 0.5) * 40, vy: Math.sin(a + 1.6) * 120, life: 0.6, max: 0.6, c: '#c9a548', s: 2.2, shell: 1 });
@@ -1025,12 +1040,11 @@
       ZSim.movePlayer(this.me, inp.mx, inp.my, C.TICK);
       // instant feedback for own shots (server stays authoritative for hits)
       this.fireCd -= C.TICK;
-      if (inp.fire && this.fireCd <= 0 && sp && sp.am > 0 && !sp.rl) {
+      if (inp.fire && this.fireCd <= 0 && sp && (sp.w ? sp.wa > 0 : sp.am > 0 && !sp.rl)) {
         this.fireCd = sp.fc || C.FIRE_CD;
         const a = Math.hypot(inp.ax, inp.ay) > 0.15 ? Math.atan2(inp.ay, inp.ax) : (ents.p.get(this.myId) || {}).a || 0;
-        muzzle(this.me.x + Math.cos(a) * 22, this.me.y + Math.sin(a) * 22, a);
+        gunFx(this.me.x + Math.cos(a) * 22, this.me.y + Math.sin(a) * 22, a, sp.w || 0, 1);
         const pe = ents.p.get(this.myId); if (pe) pe.recoilT = 0.07;
-        Sfx.shot(0.8);
       }
     }
     leave() { net.send({ t: 'leave' }); }
@@ -1634,7 +1648,18 @@
     const bt = (performance.now() - bulletsAt) / 1000;
     for (const b of bullets) {
       const bx = (b.x + b.vx * bt) * A, by = (b.y + b.vy * bt) * A, sp = Math.hypot(b.vx, b.vy) || 1, dx = b.vx / sp, dy = b.vy / sp;
-      for (let i = 0; i < 6; i++) {
+      if (b.k === 3) { // flame: flickering blob that grows as it flies
+        const s = 2 + ((b.id * 7 + Math.floor(t * 30)) % 3);
+        glow(B, Math.round(bx), Math.round(by), 10, 0.35, '255,140,40');
+        B.fillStyle = (b.id + Math.floor(t * 20)) % 3 ? '#ff9a2e' : '#ffe08a'; B.fillRect(Math.round(bx) - (s >> 1), Math.round(by) - (s >> 1), s, s);
+        continue;
+      }
+      if (b.k === 4) { // grenade: dark shell with a blinking fuse
+        B.fillStyle = '#2b2f22'; B.fillRect(Math.round(bx) - 1, Math.round(by) - 1, 3, 3);
+        if (Math.floor(t * 16) % 2) { B.fillStyle = '#ff5a3a'; B.fillRect(Math.round(bx), Math.round(by), 1, 1); }
+        continue;
+      }
+      for (let i = 0; i < (b.k === 1 ? 3 : 6); i++) {
         B.fillStyle = i === 0 ? '#fff6cf' : i < 3 ? 'rgba(255,200,90,0.85)' : 'rgba(255,160,60,0.4)';
         B.fillRect(Math.round(bx - dx * i), Math.round(by - dy * i), 1, 1);
       }
@@ -2055,7 +2080,12 @@
       }
       // ammo
       const ay = top + 10 * U;
-      if (me.rl) {
+      if (me.w) { // special weapon: name + remaining ammo bar
+        const W = ZSim.WEAPONS[me.w], p = clamp(me.wa / W.ammo, 0, 1);
+        ctx.fillStyle = '#0a0a0e'; ctx.fillRect(x0, ay, 50 * U, 6 * U);
+        ctx.fillStyle = p < 0.25 && Math.floor(t * 6) % 2 ? '#ff4a4a' : '#ff7a2e'; ctx.fillRect(x0 + U, ay + U, Math.round(48 * p) * U, 4 * U);
+        pixText(`${W.short} ${me.wa}`, x0 + 54 * U, ay, Math.round(6 * U), '#ff9a4a');
+      } else if (me.rl) {
         const p = clamp((performance.now() - reloadStart) / (C.RELOAD * Math.pow(0.8, cardN(me, 'reload')) * 1000), 0, 1);
         ctx.fillStyle = '#0a0a0e'; ctx.fillRect(x0, ay, 50 * U, 6 * U);
         ctx.fillStyle = '#ffb547'; ctx.fillRect(x0 + U, ay + U, Math.round(48 * p) * U, 4 * U);

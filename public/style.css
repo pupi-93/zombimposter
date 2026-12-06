@@ -173,6 +173,8 @@ h2.over { font-size: 22px; color: var(--blood); text-shadow: 3px 3px 0 #000; tex
   box-shadow: 4px 4px 0 #0a0a0e; touch-action: manipulation; }
 .card b { font-family: "Press Start 2P", ui-monospace, monospace; font-size: 10px; color: #ffd27a; font-weight: normal; }
 .card i { font-style: normal; color: #ffd27a; letter-spacing: 1px; font-size: 14px; }
+.card.weapon { border-color: #ff7a2e; background: rgba(40, 18, 8, 0.94); }
+.card.weapon b, .card.weapon i { color: #ff9a4a; }
 .card:active, .card.picked { transform: translate(2px, 2px); box-shadow: 2px 2px 0 #0a0a0e; background: #2a2414; }
 .cards-bar { width: 60%; height: 5px; background: #0a0a0e; }
 .cards-time { height: 100%; width: 100%; background: #ffd27a; transition: width 0.3s linear; }
