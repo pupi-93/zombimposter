@@ -594,6 +594,27 @@ const difficulty1 = (g) => { const solo = new Game({ flags: 0, seed: g.seed }); 
   assert.ok(JSON.stringify(snap).length < 20000, 'snapshot size');
 }
 
+// weapon crates: on the map from the start (one in the police station), hold E → weapon in the slot, loud; full slot swaps
+{
+  const g = new Game({ random: Sim.mulberry32(5) }); g.zombies = []; g.spawnWaves = () => {}; g.direct = () => {};
+  const p = g.addPlayer(1, 'A'); p.inv = 1e9;
+  g.step();
+  assert.ok(g.crates.length >= 3 && g.crates.some((c) => c.pol), 'crates on the map incl. police: ' + g.crates.length);
+  assert.ok(g.snapshot().cr.length === g.crates.length, 'crates in the snapshot');
+  const c = g.crates[0]; p.x = c.x; p.y = c.y + 20;
+  const z = g.spawnZombie(c.x + 620, c.y, 0); z.state = 0; z.speedMul = 0;
+  let i = 0;
+  for (; i < 30 * 3 && p.weapon < 0; i++) { g.pushInput(1, { use: true }); g.step(); }
+  assert.ok(p.weapon >= 0 && i >= 30 * Sim.WORLD.CRATE_T - 2, 'held E opens the crate: ' + i + ' ticks');
+  assert.ok(!g.crates.includes(c), 'empty crate is gone');
+  assert.ok(z.state === 2, 'opening it is loud: ' + z.state);
+  // full slot: swap
+  const c2 = g.crates[0], w0 = p.weapon, cw = c2.w; p.x = c2.x; p.y = c2.y + 20;
+  g.pushInput(1, {}); g.step();
+  for (let k = 0; k < 30 * 3 && p.weapon === w0; k++) { g.pushInput(1, { use: true }); g.step(); }
+  if (cw !== w0) assert.ok(p.weapon === cw && c2.w === w0 && g.crates.includes(c2), 'full slot: guns are swapped');
+}
+
 // pressure director: a lone player is never left alone for long
 {
   const g = new Game({ random: Sim.mulberry32(3) });

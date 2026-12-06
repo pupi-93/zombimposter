@@ -79,6 +79,8 @@
     LIFE_START: 2, LIFE_EVERY: 75, LIFE_ON_MAP: 3, PICK_R: 30,
     BARREL: { r: 150, p: 50, z: 8 }, PUMP: { r: 240, p: 70, z: 12 },
     ALARM_T: 12, ALARM_R: 950, GEN_NOISE: 700, FIRE_R: 46,
+    // weapon crates: hold E to crack one open (loud!) – the weapon goes into your slot (swapped if it's full)
+    CRATE_T: 1.1, CRATE_START: 3, CRATE_ON_MAP: 4, CRATE_EVERY: 28, CRATE_NOISE: 650, POLICE_CRATE: 45,
     HELI_FIRST: [60, 100], HELI_EVERY: [80, 130], HELI_SPEED: 260, HELI_NOISE: 600,
   };
   // escape mode: fix the pickup truck in the city, drive it out along the highway, hold the landing zone
@@ -1122,6 +1124,8 @@
       this.lifeT = WORLD.LIFE_EVERY;
       this.pickups = [];
       for (let i = 0; i < WORLD.LIFE_START; i++) this.dropLife();
+      this.crates = []; this.crateT = WORLD.CRATE_EVERY; this.policeT = 0;
+      for (let i = 0; i < WORLD.CRATE_START; i++) this.dropCrate();
       const spawns = MAP.zombieSpawns.filter((s) => MAP.playerSpawns.every((p) => Math.hypot(p.x - s.x, p.y - s.y) > 700));
       for (let i = 0; i < C.Z_START && spawns.length; i++) {
         const sp = spawns.splice(Math.floor(this.rnd() * spawns.length), 1)[0];
@@ -1240,6 +1244,7 @@
       if (!this.over) this.spawnWaves(dt, d);
       if (!this.over && (this.stage === 0 || (this.stage === 2 && this.base && (this.base.phase === 1 || this.base.phase === 2)))) this.direct(dt, d);
       if (!this.over) this.stepPickups(dt);
+      if (!this.over) this.stepCrates(dt);
       // nobody left standing to help: everyone on the ground bleeds out at once
       const all = [...this.players.values()];
       if (all.some((p) => p.down) && !all.some(standing)) for (const p of all) if (p.down) this.bleedOut(p, d);
@@ -1427,10 +1432,11 @@
       if (this.truck && this.useTruck(p, use, dt)) { p.useOn = use; return; }
       if (use && !p.useOn) {
         const mate = this.downedNear(p);
-        const it = mate ? { kind: 'revive', id: mate.id } : interactAt(p.x, p.y);
+        const crate = mate ? null : this.crateNear(p);
+        const it = mate ? { kind: 'revive', id: mate.id } : crate ? { kind: 'crate', c: crate } : interactAt(p.x, p.y);
         p.useTgt = it; p.useT = 0; p.useDone = false;
         if (it && it.kind === 'door' && it.s.st === 3) it.kind = 'rebuild';
-        if (it && it.kind !== 'revive' && it.kind !== 'build' && it.kind !== 'rebuild') {
+        if (it && it.kind !== 'revive' && it.kind !== 'build' && it.kind !== 'rebuild' && it.kind !== 'crate') {
           if (it.kind === 'door' && it.s.st === 0) { this.setDoor(it.s, 1); p.useDone = true; }
           else if (it.kind === 'gen') { this.toggleGen(it.s); p.useDone = true; }
           else if (it.kind === 'med') { this.takeMedicine(p); p.useDone = true; }
@@ -1444,6 +1450,15 @@
           const need = C.REVIVE_T * (1 - 0.4 * Math.min(1, p.medic * 0.5 + (p.medic ? 0.5 : 0)));
           p.useP = Math.min(1, p.useT / need); m.revP = p.useP;
           if (p.useT >= need) { this.revive(m, p); p.useDone = true; }
+        }
+      } else if (use && p.useTgt && !p.useDone && p.useTgt.kind === 'crate') {
+        // hold E on a weapon crate: the lid comes off, and everything around hears it
+        const c = p.useTgt.c;
+        if (!this.crates.includes(c) || Math.hypot(c.x - p.x, c.y - p.y) > USE_R + 20) p.useDone = true;
+        else {
+          p.useT += dt;
+          p.useP = Math.min(1, p.useT / WORLD.CRATE_T);
+          if (p.useT >= WORLD.CRATE_T) { this.openCrate(c, p); p.useDone = true; }
         }
       } else if (use && p.useTgt && !p.useDone && (p.useTgt.kind === 'build' || p.useTgt.kind === 'rebuild')) {
         // hold E on a build spot (or a smashed gate of the yard) to put it up
@@ -1581,6 +1596,47 @@
       if (p.maxHp > hp0 && !p.dead && !p.down) p.hp = Math.min(p.maxHp, p.hp + (p.maxHp - hp0));
       this.emit({ t: 'card', id: p.id, c: ci });
       if (p.pendLv > 0) this.offerCards(p);
+    }
+
+    // ---- weapon crates: in buildings (police, shops, gas station, houses) and out on the street
+    crateNear(p) {
+      let best = null, bd = USE_R + 6;
+      for (const c of this.crates) { const dd = Math.hypot(c.x - p.x, c.y - p.y); if (dd < bd) { bd = dd; best = c; } }
+      return best;
+    }
+    dropCrate(police) {
+      const its = MAP.interiors.filter((it) => (police ? it.type === 'police' : it.type !== 'pharmacy') && it.spawns.length);
+      const far = (x, y) => [...this.players.values()].every((p) => Math.hypot(p.x - x, p.y - y) > 600)
+        && this.crates.every((c) => Math.hypot(c.x - x, c.y - y) > 700);
+      for (let i = 0; i < 40; i++) {
+        let q;
+        if (police || (its.length && this.rnd() < 0.6)) { // inside: you have to go in and get it
+          if (!its.length) return;
+          const it = its[Math.floor(this.rnd() * its.length)];
+          q = it.spawns[Math.floor(this.rnd() * it.spawns.length)];
+        } else q = MAP.zombieSpawns[Math.floor(this.rnd() * MAP.zombieSpawns.length)];
+        if (!q || pointBlocked(q.x, q.y, 18) || (!police && !far(q.x, q.y))) continue;
+        const c = { id: this.nextId++, x: Math.round(q.x), y: Math.round(q.y), w: Math.floor(this.rnd() * WEAPONS.length), pol: police ? 1 : 0 };
+        this.crates.push(c);
+        return c;
+      }
+    }
+    openCrate(c, p) {
+      const old = p.weapon;
+      p.weapon = c.w;
+      this.emit({ t: 'crate', id: p.id, w: c.w, old, x: c.x, y: c.y });
+      this.noise(c.x, c.y, WORLD.CRATE_NOISE, 6);
+      if (old >= 0) c.w = old; // slot was full: swap – your old gun stays in the crate
+      else this.crates.splice(this.crates.indexOf(c), 1);
+    }
+    stepCrates(dt) {
+      if (this.stage === 1) return;
+      if ((this.crateT -= dt) <= 0) {
+        this.crateT = WORLD.CRATE_EVERY;
+        if (this.crates.filter((c) => !c.pol).length < WORLD.CRATE_ON_MAP) this.dropCrate();
+      }
+      // the police station always gets a new one after a while: a place worth fighting your way into
+      if (!this.crates.some((c) => c.pol) && (this.policeT -= dt) <= 0) { this.policeT = WORLD.POLICE_CRATE; if (this.dropCrate(true)) this.emit({ t: 'restock', crate: 1 }); }
     }
 
     // ---- extra lives around the city; the pharmacy restocks
@@ -2363,7 +2419,7 @@
     setStage(n) {
       this.stage = n; this.stageT = 0;
       this.map = buildMap(this.seed, this.flags, n); MAP = this.map;
-      this.zombies = []; this.bullets = []; this.spits = []; this.pickups = []; this.fires = []; this.items = []; this.heli = null;
+      this.zombies = []; this.bullets = []; this.spits = []; this.pickups = []; this.fires = []; this.items = []; this.heli = null; this.crates = [];
       this.medLeft = -1; this.horde = false;
       const tr = this.truck, all = [...this.players.values()];
       if (n === 1) {
@@ -2415,6 +2471,7 @@
           j: MAP.junk.map((s) => (s.gone ? 1 : 0)).join(''), bu: MAP.builds.map((b) => b.built).join(''), tg: this.truck && this.truck.solid && this.truck.solid.gone ? 1 : 0,
         },
         pk: this.pickups.map((k) => [k.id, k.x, k.y]),
+        cr: this.crates.map((c) => [c.id, c.x, c.y, c.w]),
         h: this.heli ? [Math.round(this.heli.x), Math.round(this.heli.y), Math.round(this.heli.bx), Math.round(this.heli.by), this.heli.evac ? 1 : 0] : 0,
         b: this.bullets.filter((b) => !b.fl).map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) })),
         e: this.events,

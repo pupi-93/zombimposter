@@ -353,7 +353,7 @@
 
   // ============================================================ client-side world state
   const ents = { p: new Map(), z: new Map() };
-  let bullets = [], bulletsAt = 0, pickups = [];
+  let bullets = [], bulletsAt = 0, pickups = [], crates = [];
   let particles = [], flashes = [], markers = [];
   let spits = [], dying = [], rings = [], booms = [];
   let heli = null, smoke = [], lightning = 0, roofA = new Map();
@@ -423,7 +423,7 @@
       e.tx = x; e.ty = y; e.ta = a100 / 100; e.s = st; e.k = k; e.act = act || 0; e.burn = burn || 0;
     }
     for (const id of ents.z.keys()) if (!seenZ.has(id)) ents.z.delete(id);
-    bullets = s.b; spits = s.s || []; pickups = s.pk || []; bulletsAt = performance.now();
+    bullets = s.b; spits = s.s || []; pickups = s.pk || []; crates = s.cr || []; bulletsAt = performance.now();
     items = s.it || [];
     if (s.tr) {
       const [x, y, a100, v, hp, parts, fl, rep] = s.tr;
@@ -664,8 +664,20 @@
         if (ev.id === myId) { Sfx.heal(); vibrate(40); toast(`+1 Leben · jetzt ${ev.n}`); }
         break;
       }
+      case 'crate': {
+        const W = ZSim.WEAPONS[ev.w];
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.5, r: 70, c: W.col });
+        for (let i = 0; i < 16; i++) { const aa = Math.random() * 6.28, sp = 60 + Math.random() * 160; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.5, max: 0.5, c: Math.random() < 0.5 ? '#8a6a3a' : W.col, s: 2, glow: 1 }); }
+        if (ev.id === myId) {
+          Sfx.pickup(); vibrate([30, 20, 50]);
+          floatText(ev.x, ev.y - 16, W.name + '!', W.col, 7, 1.2);
+          toast(ev.old >= 0 ? `${W.name} im Slot · ${ZSim.WEAPONS[ev.old].name} liegt jetzt in der Kiste` : `${W.name} im Slot – Q zum Zünden. Das hat man gehört!`, 2400);
+        } else { const p = ents.p.get(ev.id); if (p && p.data && vol(ev.x, ev.y) > 0) toast(`${p.data.n} hat eine ${W.name} gefunden`); }
+        break;
+      }
       case 'restock':
         if (ev.life) toast('In der Apotheke liegt ein Extra-Leben', 2400);
+        if (ev.crate) toast('Neue Waffenkiste in der Polizeiwache', 2400);
         break;
       case 'lvl': {
         const p = ents.p.get(myId) || ents.p.get(ev.id); // team level: everyone celebrates
@@ -2036,6 +2048,17 @@
     }
 
     drawProps(B, t, ft);
+    // weapon crates: olive box, lid stripe in the colour of the gun inside, a blinking light
+    for (const [, cx0, cy0, w] of crates) {
+      const x = ap(cx0), y = ap(cy0), col = (ZSim.WEAPONS[w] || {}).col || '#ffd27a';
+      B.fillStyle = 'rgba(0,0,0,0.45)'; B.fillRect(x - 7, y + 5, 15, 2);
+      B.fillStyle = '#1c2010'; B.fillRect(x - 8, y - 6, 16, 12);
+      B.fillStyle = '#4a5530'; B.fillRect(x - 7, y - 5, 14, 10);
+      B.fillStyle = '#6b7848'; B.fillRect(x - 7, y - 5, 14, 3);
+      B.fillStyle = '#2a301a'; B.fillRect(x - 1, y - 2, 2, 7);
+      B.fillStyle = col; B.fillRect(x - 6, y, 4, 2); B.fillRect(x + 3, y, 4, 2);
+      if (Math.floor(t * 3 + cx0) % 3 === 0) { B.fillStyle = '#ffffff'; B.fillRect(x + 5, y - 5, 1, 1); }
+    }
     // extra lives: a bobbing pixel heart on a soft pad
     for (const [, kx, ky] of pickups) {
       const x = ap(kx), y = ap(ky) - Math.round(Math.abs(Math.sin(t * 3 + kx)) * 3);
@@ -2134,6 +2157,7 @@
       glow(B, ap(l.x), ap(l.y), r, (l.kind === 'fire' ? 0.2 * f : 0.09 * f) * tod.glow, l.kind === 'fire' ? '255,110,30' : l.green ? '120,255,170' : '255,190,110');
     }
     for (const [, kx, ky] of pickups) glow(B, ap(kx), ap(ky), 26, 0.35 + 0.15 * Math.sin(t * 4), '255,80,110');
+    for (const [, kx, ky, w] of crates) { const c = (ZSim.WEAPONS[w] || {}).col || '#ffd27a'; glow(B, ap(kx), ap(ky) + 8, 14, 0.12 + 0.08 * Math.sin(t * 3 + kx), `${parseInt(c.slice(1, 3), 16)},${parseInt(c.slice(3, 5), 16)},${parseInt(c.slice(5, 7), 16)}`); }
     for (const [, k, ix, iy] of items) glow(B, ap(ix), ap(iy), 30, 0.4 + 0.2 * Math.sin(t * 5), k === 0 ? '255,210,90' : k === 1 ? '200,210,230' : '255,90,60');
     if (truckE && truckE.ready && !truckE.stall) { const c = Math.cos(truckE.a), sn = Math.sin(truckE.a); for (const v of [-17, 17]) glow(B, ap(truckE.x + c * 96 - sn * v), ap(truckE.y + sn * 96 + c * v), 10, 0.7, '255,240,200'); }
     if (truckE && truckE.ready && !truckE.parked) { const c = Math.cos(truckE.a), sn = Math.sin(truckE.a); for (const v of [-24, 24]) glow(B, ap(truckE.x - c * 96 - sn * v), ap(truckE.y - sn * 96 + c * v), 6, truckE.v < 0 ? 0.9 : 0.5, '255,40,30'); }
@@ -3078,6 +3102,7 @@
     const mw = mini.width * mk, mh = mini.height * mk, mx = Math.round(W - 12 - mw), my = Math.round(top + 52);
     ctx.fillStyle = '#000'; ctx.fillRect(mx - 3, my - 3, mw + 6, mh + 6);
     ctx.globalAlpha = 0.85; ctx.drawImage(mini, mx, my, mw, mh); ctx.globalAlpha = 1;
+    for (const [, kx, ky, w] of crates) { ctx.fillStyle = '#0a0a0e'; ctx.fillRect(mx + kx * MM * mk - 3, my + ky * MM * mk - 3, 6, 6); ctx.fillStyle = (ZSim.WEAPONS[w] || {}).col || '#ffd27a'; ctx.fillRect(mx + kx * MM * mk - 2, my + ky * MM * mk - 2, 4, 4); }
     for (const [, kx, ky] of pickups) if (Math.floor(t * 2) % 2) { ctx.fillStyle = '#ff3b5c'; ctx.fillRect(mx + kx * MM * mk - 2, my + ky * MM * mk - 2, 4, 4); }
     if (snap) for (const p of snap.p) {
       if (p.d || (p.dn && Math.floor(t * 4) % 2)) continue;
@@ -3099,8 +3124,14 @@
       for (const p of snap.p) if (p.dn && p.id !== me.id && Math.hypot(p.x - session.me.x, p.y - session.me.y) < C.REVIVE_R) mate = p;
       const tp = mate ? null : truckPrompt(me);
       if (tp) txt(tp[0], W / 2, promptY(), Math.max(18, Math.round(10 * U)), tp[1], 'center');
-      const it = mate || tp ? null : ZSim.interactAt(session.me.x, session.me.y);
-      useBtn.classList.toggle('near', !!(it || mate));
+      let crate = null;
+      if (!mate && !tp) for (const c of crates) if (Math.hypot(c[1] - session.me.x, c[2] - session.me.y) < ZSim.USE_R + 6) crate = c;
+      const it = mate || tp || crate ? null : ZSim.interactAt(session.me.x, session.me.y);
+      useBtn.classList.toggle('near', !!(it || mate || crate));
+      if (crate) {
+        const CW = ZSim.WEAPONS[crate[3]];
+        txt(`${usingTouch ? 'E' : '[E]'} halten: Kiste aufbrechen · ${CW.name}${me.wp >= 0 ? ' (tauscht)' : ''}`, W / 2, promptY(), Math.max(18, Math.round(10 * U)), CW.col, 'center');
+      }
       if (mate) txt(`${usingTouch ? 'E' : '[E]'} halten: ${mate.n} wiederbeleben`, W / 2, promptY(), Math.max(18, Math.round(10 * U)), '#5dff9b', 'center');
       if (it) {
         const key = usingTouch ? 'E' : '[E]';
