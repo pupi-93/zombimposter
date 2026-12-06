@@ -653,4 +653,32 @@ for (let i = 0; i < 30 * 120; i++) {
 }
 for (const e of [...g5.players.values(), ...g5.zombies]) assert.ok(isFinite(e.x) && isFinite(e.y), 'finite positions');
 
+// round statistics: kill sources, downs with weapon state, exposure, one summary per round
+{
+  const Stats = require('../public/stats.js');
+  const g = new Game({ random: Sim.mulberry32(11) });
+  let done = 0, sum = null;
+  const col = Stats.attach(g, { host: 'test', onDone: (s) => { done++; sum = s; } });
+  const p = g.addPlayer(1, 'A');
+  for (let i = 0; i < 30; i++) { g.pushInput(1, {}); g.step(); }
+  // pistol kill
+  const z = g.spawnZombie(p.x + 60, p.y, 0); z.speedMul = 0; z.hp = 1;
+  for (let i = 0; i < 30 && g.zombies.includes(z); i++) { g.pushInput(1, { ax: 1, ay: 0, fire: 1 }); g.step(); }
+  // weapon kill
+  p.weapon = 3; g.pushInput(1, { wpn: 1 }); g.step();
+  const z2 = g.spawnZombie(p.x + 90, p.y, 2); z2.speedMul = 0;
+  for (let i = 0; i < 60 && g.zombies.includes(z2); i++) { g.pushInput(1, { ax: 1, ay: 0, fire: 1 }); g.step(); }
+  // go down while the railgun runs, by a brute
+  p.inv = 0; g.hurtPlayer(p, 999, g.diff(), 'z2'); g.step();
+  const s = col.finish('quit');
+  assert.ok(s.kills.pistol >= 1 && s.kills.rail >= 1, 'kills per weapon: ' + JSON.stringify(s.kills));
+  assert.ok(s.shots.pistol > 0 && s.shots.rail > 0 && s.dmg.rail > 0, 'shots and damage per weapon');
+  assert.strictEqual(s.downs.length, 1, 'one down recorded');
+  assert.ok(s.downs[0].cause === 'Brecher' && s.downs[0].state === 'wpn' && s.downs[0].wpn === 'rail', 'down: cause + weapon state ' + JSON.stringify(s.downs[0]));
+  assert.ok(s.expo.none > 0 && s.expo.wpn > 0 && s.expoDowns.wpn === 1, 'exposure per weapon state ' + JSON.stringify([s.expo, s.expoDowns]));
+  assert.ok(s.wUsed.rail === 1 && s.wUses[0].kills >= 1, 'weapon use with kills');
+  assert.ok(done === 1 && col.finish('again') === sum && done === 1, 'summary is built once');
+  assert.ok(JSON.stringify(s).length < 200000, 'summary small enough to post');
+}
+
 console.log(`sim ok – round: ${seen.over ? 'overrun at ' + seen.over.time + 's' : 'survived'}, max zombies ${maxZ}, slowest tick ${worst.toFixed(1)}ms, snapshot ${json.length}B, ${Date.now() - t0}ms total`);

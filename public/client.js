@@ -1466,6 +1466,8 @@
       this.myId = 1; this.local = true; this.predictsShots = false; this.paused = false;
       const flags = myFlags();
       this.game = new ZSim.Game({ flags, seed: flags & ZSim.FLAGS.RANDOM ? 1 + Math.floor(Math.random() * 2147483646) : ZSim.DEFAULT_SEED });
+      // round statistics → localStorage + stats server (stats.html)
+      this.stats = window.ZStats ? ZStats.attach(this.game, { host: 'solo', build: ZStats.build(), onDone: ZStats.send }) : null;
       const p = this.game.addPlayer(1, name, 0);
       this.me = { x: p.x, y: p.y, px: p.x, py: p.y };
       applySnapshot(this.game.snapshot(), this.myId);
@@ -1478,7 +1480,7 @@
       this.me.px = this.me.x; this.me.py = this.me.y; this.me.x = p.x; this.me.y = p.y;
       applySnapshot(this.game.snapshot(), this.myId);
     }
-    leave() {}
+    leave() { if (this.stats) this.stats.finish('quit'); }
   }
 
   class NetSession {
@@ -1527,6 +1529,12 @@
   }
 
   let session = null;
+  // closing the tab mid-round: still record the round (solo and P2P host)
+  window.addEventListener('pagehide', () => {
+    if (session && session.stats) session.stats.finish('closed');
+    const r = p2p.room;
+    if (r && r.stats) r.stats.finish('closed');
+  });
   let lastInput = { mx: 0, my: 0, ax: 0, ay: 0, fire: false };
 
   function startSession(s) {
@@ -1762,7 +1770,7 @@
       peer.on('open', () => {
         if (this.peer !== peer) return;
         net.status('ok', 'P2P · du bist Host');
-        this.room = new ZLobby.Room(code, {});
+        this.room = new ZLobby.Room(code, window.ZStats ? { onStats: ZStats.send, statsMeta: { host: 'p2p', build: ZStats.build() } } : {});
         this.local = { id: 1, name: playerName(), send: (m) => net.onMessage(m) };
         net.id = 1;
         this.room.join(this.local);

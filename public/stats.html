@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZOMBIMPOSTER – Spielstatistik</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #07080c; --panel: #12131a; --panel-2: #1b1c25; --edge: #2e2f3b;
+    --text: #e8e6df; --mute: #9a9ea8; --acid: #9be33a; --blood: #ff5c5c; --amber: #ffb547; --bar: #338ced; --bar-2: #e76624;
+    --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); }
+  header { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--edge); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; color: var(--acid); letter-spacing: .04em; }
+  header label { color: var(--mute); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  select, button { background: var(--panel-2); color: var(--text); border: 1px solid var(--edge); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 13px; }
+  button { cursor: pointer; }
+  #src { color: var(--mute); font-size: 12px; margin-left: auto; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+  section { background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; padding: 14px 16px; }
+  section h2 { margin: 0 0 4px; font-size: 15px; }
+  section .q { color: var(--mute); margin: 0 0 12px; font-size: 13px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .tile { background: var(--panel-2); border-radius: 8px; padding: 10px 12px; }
+  .tile b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--mute); font-size: 12px; }
+  .verdict { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .verdict li { background: var(--panel-2); border-radius: 8px; padding: 8px 12px; border-left: 4px solid var(--edge); }
+  .verdict li.easy { border-left-color: var(--amber); }
+  .verdict li.hard { border-left-color: var(--blood); }
+  .verdict li.ok { border-left-color: var(--acid); }
+  .verdict li .tag { font-weight: 700; margin-right: 6px; }
+  .bars { display: grid; gap: 6px; }
+  .bar { display: grid; grid-template-columns: 150px 1fr 90px; gap: 8px; align-items: center; font-size: 13px; }
+  .bar .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar .track { height: 14px; position: relative; }
+  .bar .fill { height: 100%; background: var(--bar); border-radius: 0 4px 4px 0; min-width: 1px; }
+  .bar .fill.alt { background: var(--bar-2); }
+  .bar .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--mute); }
+  .bar:hover .lbl, .bar:hover .val { color: var(--text); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--edge); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--mute); font-weight: 600; cursor: pointer; user-select: none; position: sticky; top: 0; background: var(--panel); }
+  tbody tr:hover { background: var(--panel-2); }
+  .scroll { overflow: auto; max-height: 420px; }
+  .note { color: var(--mute); font-size: 12px; margin-top: 8px; }
+  .empty { color: var(--mute); padding: 20px 0; text-align: center; }
+  .hi { color: var(--blood); } .lo { color: var(--acid); }
+  svg text { fill: var(--mute); font: 11px var(--font); }
+  .chart { position: relative; }
+  .tip { position: absolute; pointer-events: none; background: #000d; border: 1px solid var(--edge); border-radius: 6px; padding: 6px 8px; font-size: 12px; white-space: nowrap; display: none; z-index: 3; }
+</style>
+</head>
+<body>
+<header>
+  <h1>☣ SPIELSTATISTIK</h1>
+  <label>Zeitraum <select id="f-time"><option value="1">24 h</option><option value="7" selected>7 Tage</option><option value="30">30 Tage</option><option value="0">alles</option></select></label>
+  <label>Modus <select id="f-mode"><option value="">alle</option><option value="escape">Flucht</option><option value="classic">Überleben</option></select></label>
+  <label>Spieler <select id="f-np"><option value="">alle</option><option value="1">solo</option><option value="2">2+</option></select></label>
+  <label>Quelle <select id="f-src"><option value="all">Server + dieses Gerät</option><option value="local">nur dieses Gerät</option></select></label>
+  <label>Runden <select id="f-min"><option value="0">alle</option><option value="60" selected>≥ 1 Min gespielt</option></select></label>
+  <button id="export">JSON exportieren</button>
+  <span id="src">lädt…</span>
+</header>
+<main id="main"></main>
+<script src="config.js"></script>
+<script src="sim.js"></script>
+<script src="stats.js"></script>
+<script>
+'use strict';
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fmt = (x, d = 0) => (x == null || !isFinite(x) ? '–' : Number(x).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const pct = (x, d = 0) => (x == null || !isFinite(x) ? '–' : fmt(x * 100, d) + ' %');
+  const mmss = (s) => (s == null || !isFinite(s) ? '–' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`);
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const add = (o, k, n) => { o[k] = (o[k] || 0) + (n == null ? 1 : n); };
+
+  // display names
+  const CARD = Object.fromEntries(ZSim.CARDS.map((c) => [c.id, c]));
+  const SRC = {
+    pistol: 'Pistole', minigun: 'Minigun', shotgun: 'Schrotflinte', flamer: 'Flammenwerfer (direkt)', burn: 'Flammenwerfer (Brand)', rail: 'Railgun', tesla: 'Tesla',
+    chain: 'Karte Kettenreaktion', bloater: 'Platzer-Explosion', barrel: 'Fass', pump: 'Zapfsäule', fire: 'Feuer am Boden', truck: 'Truck (überfahren)', mg: 'Geschütz (Basis)', fuse: 'Platzer selbst', spit: 'Säure (Spucker)', '?': 'unbekannt',
+  };
+  const srcName = (k) => SRC[k] || (CARD[k] && CARD[k].name) || k;
+  const WSTATE = { wpn: 'Waffe läuft', post15: '0–15 s nach Waffe', post60: '15–60 s nach Waffe', slot: 'Waffe im Slot, nicht gezündet', none: 'ohne Waffe' };
+  const WAVE = (w) => (/^st/.test(w) ? (w === 'st1' ? 'Landstraße' : 'Basis') : +w === 5 ? 'Horde' : 'Welle ' + (+w + 1));
+
+  // ---------------------------------------------------------------- data
+  let server = [], serverErr = null;
+  async function load() {
+    const url = ZStats.statsUrl();
+    if (url) {
+      try {
+        const r = await fetch(url + '?limit=20000', { cache: 'no-store' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        server = (await r.json()).rounds || [];
+      } catch (e) { serverErr = e.message; }
+    } else serverErr = 'kein Server konfiguriert';
+    render();
+  }
+  function rounds() {
+    const local = ZStats.local();
+    const byId = new Map();
+    for (const r of $('#f-src').value === 'local' ? local : [...local, ...server]) if (r && r.v) byId.set(r.id || Math.random(), r);
+    const days = +$('#f-time').value, mode = $('#f-mode').value, np = $('#f-np').value, min = +$('#f-min').value;
+    const since = days ? Date.now() - days * 864e5 : 0;
+    return [...byId.values()].filter((r) => (r.at || 0) >= since && (!mode || r.mode === mode)
+      && (!np || (np === '1' ? r.np <= 1 : r.np >= 2)) && (r.dur || 0) >= min);
+  }
+
+  // ---------------------------------------------------------------- building blocks
+  function bars(rows, opts = {}) {
+    // rows: [{ label, value, text, tip, alt }]
+    if (!rows.length) return '<div class="empty">noch keine Daten</div>';
+    const max = Math.max(...rows.map((r) => r.value || 0), 1e-9);
+    return '<div class="bars">' + rows.map((r) => `<div class="bar" title="${esc(r.tip || '')}"><span class="lbl">${esc(r.label)}</span><span class="track"><span class="fill${r.alt ? ' alt' : ''}" style="width:${Math.max(0, (r.value || 0) / max * 100)}%;display:block"></span></span><span class="val">${r.text != null ? r.text : fmt(r.value)}</span></div>`).join('') + '</div>' + (opts.note ? `<div class="note">${opts.note}</div>` : '');
+  }
+  function table(cols, rows, sortIdx = 1) {
+    // cols: [{ h, f(row) → display, v(row) → sort value, tip }]
+    const id = 't' + Math.random().toString(36).slice(2, 8);
+    tables[id] = { cols, rows, sort: sortIdx, dir: -1 };
+    return `<div class="scroll" id="${id}">${tableHtml(id)}</div>`;
+  }
+  const tables = {};
+  function tableHtml(id) {
+    const T = tables[id], c = T.cols[T.sort];
+    const rows = T.rows.slice().sort((a, b) => { const x = c.v ? c.v(a) : c.f(a), y = c.v ? c.v(b) : c.f(b); return (x > y ? 1 : x < y ? -1 : 0) * T.dir; });
+    return `<table><thead><tr>${T.cols.map((k, i) => `<th data-t="${id}" data-i="${i}" title="${esc(k.tip || '')}">${esc(k.h)}${i === T.sort ? (T.dir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${T.cols.map((k) => `<td>${k.f(r)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  }
+  document.addEventListener('click', (e) => {
+    const th = e.target.closest('th[data-t]'); if (!th) return;
+    const T = tables[th.dataset.t], i = +th.dataset.i;
+    if (T.sort === i) T.dir *= -1; else { T.sort = i; T.dir = -1; }
+    document.getElementById(th.dataset.t).innerHTML = tableHtml(th.dataset.t);
+  });
+
+  // one series over game time (SVG line, crosshair tooltip)
+  const charts = {};
+  function line(points, opts) {
+    // points: [[x, y, n]] – n = rounds that reached this time
+    if (points.length < 2) return '<div class="empty">noch keine Daten</div>';
+    const id = 'c' + Math.random().toString(36).slice(2, 8);
+    const W = 520, H = 170, L = 40, R = 10, T = 10, B = 24;
+    const xs = points.map((p) => p[0]), xMax = Math.max(...xs), yMax = opts.yMax || Math.max(...points.map((p) => p[1]), 1e-9) * 1.1;
+    const X = (x) => L + (x / xMax) * (W - L - R), Y = (y) => T + (1 - y / yMax) * (H - T - B);
+    const d = points.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join('');
+    let grid = '';
+    for (let k = 0; k <= 4; k++) { const y = (yMax * k) / 4; grid += `<line x1="${L}" x2="${W - R}" y1="${Y(y)}" y2="${Y(y)}" stroke="#2e2f3b" stroke-width="1"/><text x="${L - 6}" y="${Y(y) + 4}" text-anchor="end">${opts.fy ? opts.fy(y) : fmt(y, 1)}</text>`; }
+    for (let t = 0; t <= xMax; t += 60) grid += `<text x="${X(t)}" y="${H - 6}" text-anchor="middle">${t / 60} min</text>`;
+    charts[id] = { points, X, Y, opts, W };
+    return `<div class="chart" id="${id}"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opts.title || '')}">${grid}<path d="${d}" fill="none" stroke="var(--bar)" stroke-width="2" stroke-linejoin="round"/><line class="xh" y1="${T}" y2="${H - B}" stroke="#9a9ea8" stroke-width="1" visibility="hidden"/><circle class="dot" r="4" fill="var(--bar)" stroke="var(--panel)" stroke-width="2" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg><div class="tip"></div></div>`;
+  }
+  document.addEventListener('mousemove', (e) => {
+    for (const id in charts) {
+      const el = document.getElementById(id); if (!el) continue;
+      const C = charts[id], svg = el.querySelector('svg'), tip = el.querySelector('.tip'), r = svg.getBoundingClientRect();
+      const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      el.querySelector('.xh').setAttribute('visibility', inside ? 'visible' : 'hidden');
+      el.querySelector('.dot').setAttribute('visibility', inside ? 'visible' : 'hidden');
+      tip.style.display = inside ? 'block' : 'none';
+      if (!inside) continue;
+      const sx = ((e.clientX - r.left) / r.width) * C.W;
+      let best = C.points[0]; for (const p of C.points) if (Math.abs(C.X(p[0]) - sx) < Math.abs(C.X(best[0]) - sx)) best = p;
+      el.querySelector('.xh').setAttribute('x1', C.X(best[0])); el.querySelector('.xh').setAttribute('x2', C.X(best[0]));
+      el.querySelector('.dot').setAttribute('cx', C.X(best[0])); el.querySelector('.dot').setAttribute('cy', C.Y(best[1]));
+      tip.innerHTML = `${mmss(best[0])} · <b>${C.opts.fy ? C.opts.fy(best[1]) : fmt(best[1], 2)}</b> ${esc(C.opts.unit || '')}<br><span style="color:var(--mute)">${best[2]} Runden</span>`;
+      const px = (C.X(best[0]) / C.W) * r.width;
+      tip.style.left = Math.min(px + 12, r.width - 170) + 'px'; tip.style.top = '6px';
+    }
+  });
+
+  const tile = (v, label, tip) => `<div class="tile" title="${esc(tip || '')}"><b>${v}</b><span>${esc(label)}</span></div>`;
+  const sec = (title, q, body) => `<section><h2>${title}</h2><p class="q">${q}</p>${body}</section>`;
+
+  // ---------------------------------------------------------------- analysis
+  function render() {
+    for (const k in tables) delete tables[k];
+    for (const k in charts) delete charts[k];
+    const R = rounds();
+    $('#src').textContent = `${R.length} Runden · Server: ${serverErr ? 'nicht erreichbar (' + serverErr + ')' : server.length + ' gespeichert'} · lokal: ${ZStats.local().length}`;
+    if (!R.length) { $('#main').innerHTML = '<section><div class="empty">Noch keine Runden in diesem Filter. Spiel eine Runde – die Statistik wird am Rundenende gespeichert.</div></section>'; return; }
+
+    // player-time and downs
+    const P = R.flatMap((r) => (r.players || []).map((p) => Object.assign({ r }, p)));
+    const aliveMin = sum(P.map((p) => p.alive || 0)) / 60;
+    const downs = R.flatMap((r) => (r.downs || []).map((d) => Object.assign({ r }, d)));
+    const deaths = sum(R.map((r) => r.deaths || 0));
+    const per10 = (n, min) => (min > 0 ? (n / min) * 10 : null);
+    const noDown = R.filter((r) => !(r.downs || []).length).length / R.length;
+    const noDeath = R.filter((r) => !r.deaths).length / R.length;
+    const lowShare = sum(P.map((p) => p.lowT || 0)) / Math.max(1, sum(P.map((p) => p.alive || 0)));
+    const minHp = P.length ? sum(P.map((p) => p.minHp != null ? p.minHp : 1)) / P.length : null;
+    const won = R.filter((r) => r.won).length, ended = R.filter((r) => r.end === 'win' || r.end === 'overrun');
+    const hordeShare = R.filter((r) => r.mode === 'classic').length ? R.filter((r) => r.mode === 'classic' && r.horde).length / R.filter((r) => r.mode === 'classic').length : null;
+    const revived = downs.filter((d) => d.out === 'revive').length;
+
+    let html = '';
+    html += sec('Überblick', 'Wie lange wird gespielt, wie oft geht man zu Boden?', `<div class="tiles">
+      ${tile(fmt(R.length), 'Runden')}
+      ${tile(mmss(sum(R.map((r) => r.dur)) / R.length), 'Ø Spielzeit pro Runde')}
+      ${tile(fmt(per10(downs.length, aliveMin), 2), 'Downs pro 10 Spieler-Min', 'Zu Boden gegangen, egal ob wiederbelebt')}
+      ${tile(fmt(per10(deaths, aliveMin), 2), 'Tode pro 10 Spieler-Min', 'ausgeblutet = Leben verloren')}
+      ${tile(pct(noDown), 'Runden ohne einen Down')}
+      ${tile(pct(noDeath), 'Runden ohne einen Tod')}
+      ${tile(pct(lowShare, 1), 'Zeit unter 25 % HP')}
+      ${tile(pct(minHp), 'Ø tiefster HP-Stand')}
+      ${tile(ended.length ? pct(R.filter((r) => r.end === 'overrun').length / ended.length) : '–', 'überrannt (beendete Runden)')}
+      ${tile(won ? fmt(won) : '0', 'Siege (Flucht)')}
+      ${tile(hordeShare == null ? '–' : pct(hordeShare), 'Horde erreicht (Überleben)')}
+      ${tile(downs.length ? pct(revived / downs.length) : '–', 'Downs wiederbelebt')}
+    </div>`);
+
+    // ---- verdict: is it too easy?
+    const V = [];
+    const d10 = per10(downs.length, aliveMin);
+    if (d10 != null) V.push(d10 < 0.5 ? ['easy', 'Zu leicht', `Nur ${fmt(d10, 2)} Downs pro 10 Spieler-Minuten – man geht kaum zu Boden.`] : d10 > 3 ? ['hard', 'Hart', `${fmt(d10, 2)} Downs pro 10 Spieler-Minuten.`] : ['ok', 'Im Rahmen', `${fmt(d10, 2)} Downs pro 10 Spieler-Minuten.`]);
+    if (noDown > 0.5) V.push(['easy', 'Zu leicht', `${pct(noDown)} der Runden ohne einen einzigen Down.`]);
+    if (lowShare < 0.03) V.push(['easy', 'Wenig Gefahr', `Nur ${pct(lowShare, 1)} der Spielzeit unter 25 % HP – kaum knappe Situationen.`]);
+    const wpnRate = rate('wpn', R), noneRate = rate('none', R);
+    if (wpnRate != null && noneRate != null && noneRate > 0 && wpnRate / noneRate < 0.3) V.push(['easy', 'Waffen = unverwundbar', `Mit laufender Waffe ${fmt(wpnRate, 2)} Downs/10 Min statt ${fmt(noneRate, 2)} ohne Waffe.`]);
+    const p15 = rate('post15', R);
+    if (p15 != null && noneRate != null && noneRate > 0 && p15 / noneRate > 1.5) V.push(['hard', 'Waffen-Kater', `Kurz nach der Waffe ${fmt(p15 / noneRate, 1)}× so viele Downs wie sonst.`]);
+    const autoShare = sum(Object.values(agg(R, 'auto'))) / Math.max(1, sum(Object.values(agg(R, 'pick'))));
+    if (autoShare > 0.25) V.push(['hard', 'Karten-Wahl', `${pct(autoShare)} der Karten werden automatisch gewählt (Zeit abgelaufen).`]);
+    html += sec('Wie schwer ist das Spiel?', 'Automatische Einschätzung aus den Zahlen unten – Schwellen sind Faustwerte.', `<ul class="verdict">${V.map(([c, t, s]) => `<li class="${c}"><span class="tag">${t}</span>${esc(s)}</li>`).join('')}</ul>`);
+
+    // ---- weapons and death
+    const states = ['wpn', 'post15', 'post60', 'slot', 'none'];
+    const expo = agg(R, 'expo'), expoD = agg(R, 'expoDowns');
+    const since = downs.filter((d) => d.sinceWpn != null && d.state !== 'wpn').map((d) => d.sinceWpn);
+    const hist = [[0, 5], [5, 15], [15, 30], [30, 60], [60, 120], [120, 1e9]].map(([a, b]) => ({ label: b > 1e8 ? `> ${a} s` : `${a}–${b} s`, value: since.filter((s) => s >= a && s < b).length }));
+    html += sec('Stirbt man mit Waffe – oder kurz danach?', 'Downs pro 10 Minuten, die Spieler in diesem Zustand verbracht haben. Fair verglichen: mehr Zeit im Zustand = mehr Gelegenheit.',
+      `<div class="grid2"><div>${bars(states.map((s) => ({ label: WSTATE[s], value: per10(expoD[s] || 0, (expo[s] || 0) / 60) || 0, text: fmt(per10(expoD[s] || 0, (expo[s] || 0) / 60), 2), tip: `${expoD[s] || 0} Downs in ${fmt((expo[s] || 0) / 60, 1)} Spieler-Minuten`, alt: s !== 'none' })), { note: 'Blau = ohne Waffe (Referenz). Werte mit wenig Spielzeit sind wackelig – Tooltip zeigt die Basis.' })}
+      <div class="tiles" style="margin-top:10px">${states.map((s) => tile(fmt((expo[s] || 0) / 60, 1) + ' min', WSTATE[s])).join('')}</div></div>
+      <div><b>Sekunden zwischen Waffen-Ende und Down</b>${bars(hist, { note: `${since.length} Downs nach mindestens einer Waffe in dieser Runde.` })}</div></div>`);
+
+    const kills = agg(R, 'kills'), dmg = agg(R, 'dmg'), shots = agg(R, 'shots'), wUsed = agg(R, 'wUsed'), wKills = agg(R, 'wKills'), wWasted = agg(R, 'wWasted');
+    const wGot = {}; for (const r of R) for (const k in r.wGot || {}) { const o = (wGot[k] = wGot[k] || { card: 0, crate: 0 }); o.card += r.wGot[k].card || 0; o.crate += r.wGot[k].crate || 0; }
+    const totalK = sum(Object.values(kills));
+    const srcRows = Object.keys(Object.assign({}, kills, dmg, shots)).map((k) => ({ k, kills: kills[k] || 0, dmg: dmg[k] || 0, shots: shots[k] || 0, used: wUsed[k] || 0, wk: wKills[k] || 0, got: wGot[k], unused: wWasted[k + ':unused'] || 0 }));
+    html += sec('Welche Waffen haben die meisten Kills?', 'Alle Kill-Quellen: Pistole, Waffenkarten/Kisten, Explosionen, Karten-Effekte.',
+      `<div class="grid2"><div>${bars(srcRows.filter((r) => r.kills).sort((a, b) => b.kills - a.kills).map((r) => ({ label: srcName(r.k), value: r.kills, text: fmt(r.kills) + ' · ' + pct(r.kills / totalK), tip: `${fmt(r.dmg)} Schaden` })))}</div>
+      <div>${table([
+        { h: 'Quelle', f: (r) => esc(srcName(r.k)), v: (r) => srcName(r.k) },
+        { h: 'Kills', f: (r) => fmt(r.kills), v: (r) => r.kills },
+        { h: 'Schaden', f: (r) => fmt(r.dmg), v: (r) => r.dmg },
+        { h: 'Schüsse', f: (r) => fmt(r.shots), v: (r) => r.shots },
+        { h: 'Kills/Schuss', f: (r) => (r.shots ? fmt(r.kills / r.shots, 2) : '–'), v: (r) => (r.shots ? r.kills / r.shots : -1), tip: 'Effizienz (Flammenwerfer: Brand separat)' },
+        { h: 'gezündet', f: (r) => (r.used ? fmt(r.used) : ''), v: (r) => r.used, tip: 'Waffe mit Q gestartet' },
+        { h: 'Kills/Einsatz', f: (r) => (r.used ? fmt(r.wk / r.used, 1) : ''), v: (r) => (r.used ? r.wk / r.used : -1), tip: 'alle Kills während die Waffe lief (30 s)' },
+        { h: 'Karte/Kiste', f: (r) => (r.got ? `${r.got.card}/${r.got.crate}` : ''), v: (r) => (r.got ? r.got.card + r.got.crate : -1) },
+        { h: 'verfallen', f: (r) => (r.unused ? fmt(r.unused) : ''), v: (r) => r.unused, tip: 'am Rundenende noch ungenutzt im Slot' },
+      ], srcRows)}</div></div>`);
+
+    // ---- cards
+    const offer = agg(R, 'offer'), pick = agg(R, 'pick'), auto = agg(R, 'auto');
+    // success: players who ended the round holding the card vs those without – downs per 10 min and kills per min
+    const cardIds = ZSim.CARDS.map((c) => c.id);
+    const cardRows = cardIds.map((id) => {
+      const w = P.filter((p) => p.cards && p.cards[id]), wo = P.filter((p) => p.cards && !p.cards[id]);
+      const m = (a) => sum(a.map((p) => p.alive || 0)) / 60;
+      const isW = CARD[id].w != null;
+      return {
+        id, name: CARD[id].name, isW, offer: offer[id] || 0, pick: pick[id] || 0, auto: auto[id] || 0,
+        rate: offer[id] ? (pick[id] || 0) / offer[id] : null,
+        dW: isW ? null : per10(sum(w.map((p) => p.dn || 0)), m(w)), dWo: isW ? null : per10(sum(wo.map((p) => p.dn || 0)), m(wo)),
+        kW: isW ? null : (m(w) ? sum(w.map((p) => p.k)) / m(w) : null), nW: w.length,
+        rDur: (() => { const rs = R.filter((r) => (r.picks || []).some((k) => k.c === id)); return rs.length ? sum(rs.map((r) => r.dur)) / rs.length : null; })(),
+      };
+    });
+    const avgPos = (() => { const a = agg(R, 'pickPos', true); const t = sum(a); return t ? a.map((x) => x / t) : null; })();
+    html += sec('Karten: beliebt & erfolgreich', 'Pick-Rate = gewählt ÷ angeboten. Erfolg = Downs und Kills der Spieler, die die Karte am Rundenende hatten, verglichen mit denen ohne.',
+      table([
+        { h: 'Karte', f: (r) => `${esc(r.name)}${r.isW ? ' <span style="color:var(--amber)">Waffe</span>' : ''}`, v: (r) => r.name },
+        { h: 'angeboten', f: (r) => fmt(r.offer), v: (r) => r.offer },
+        { h: 'gewählt', f: (r) => fmt(r.pick), v: (r) => r.pick },
+        { h: 'Pick-Rate', f: (r) => pct(r.rate), v: (r) => (r.rate == null ? -1 : r.rate) },
+        { h: 'auto', f: (r) => (r.pick ? pct(r.auto / r.pick) : '–'), v: (r) => (r.pick ? r.auto / r.pick : -1), tip: 'Anteil, der nach Ablauf der Zeit automatisch gewählt wurde' },
+        { h: 'Downs/10 min mit', f: (r) => fmt(r.dW, 2), v: (r) => (r.dW == null ? 1e9 : r.dW), tip: 'Spieler mit der Karte' },
+        { h: 'ohne', f: (r) => fmt(r.dWo, 2), v: (r) => (r.dWo == null ? 1e9 : r.dWo) },
+        { h: 'Kills/min mit', f: (r) => fmt(r.kW, 1), v: (r) => (r.kW == null ? -1 : r.kW) },
+        { h: 'Spieler mit', f: (r) => (r.isW ? '' : fmt(r.nW)), v: (r) => r.nW },
+        { h: 'Ø Rundendauer', f: (r) => mmss(r.rDur), v: (r) => (r.rDur == null ? -1 : r.rDur), tip: 'Runden, in denen die Karte gewählt wurde' },
+      ], cardRows, 3) + `<div class="note">Gewählte Position im Angebot: ${avgPos ? avgPos.map((x, i) => `#${i + 1} ${pct(x)}`).join(' · ') : '–'} (viel #1 = Spieler wählen blind die erste Karte).</div>`);
+
+    // ---- causes
+    const downCause = {}; for (const d of downs) add(downCause, d.cause);
+    const hurt = agg(R, 'hurtKind');
+    const zk = agg(R, 'killsKind');
+    html += `<div class="grid2">${sec('Wodurch geht man zu Boden?', 'Letzter Treffer vor dem Down.', bars(Object.entries(downCause).sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ label: srcName(k), value: n, text: fmt(n) + ' · ' + pct(n / downs.length) }))))}
+      ${sec('Schaden erlitten nach Quelle', 'Summe aller HP, die Spieler verloren haben.', bars(Object.entries(hurt).sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ label: srcName(k), value: n }))))}</div>`;
+    html += `<div class="grid2">${sec('Downs nach Welle', 'Downs pro 10 Spieler-Minuten in der jeweiligen Phase.', (() => { const e = agg(R, 'expoWave'), d = agg(R, 'downsWave'); return bars(Object.keys(e).sort().map((w) => ({ label: WAVE(w), value: per10(d[w] || 0, e[w] / 60) || 0, text: fmt(per10(d[w] || 0, e[w] / 60), 2), tip: `${d[w] || 0} Downs · ${fmt(e[w] / 60, 1)} Spieler-Min` }))); })())}
+      ${sec('Downs nach Team-Level', 'Wird man mit mehr Karten unverwundbar?', (() => { const e = agg(R, 'expoLvl'), d = agg(R, 'downsLvl'); const g = {}; const gd = {}; for (const l in e) { const b = l < 5 ? '1–4' : l < 10 ? '5–9' : l < 15 ? '10–14' : '15+'; add(g, b, e[l]); add(gd, b, d[l] || 0); } return bars(['1–4', '5–9', '10–14', '15+'].filter((b) => g[b]).map((b) => ({ label: 'Level ' + b, value: per10(gd[b], g[b] / 60) || 0, text: fmt(per10(gd[b], g[b] / 60), 2), tip: `${gd[b]} Downs · ${fmt(g[b] / 60, 1)} Spieler-Min` }))); })())}</div>`;
+
+    // ---- down situations
+    const dn = downs.length;
+    const avg = (f) => (dn ? sum(downs.map(f)) / dn : null);
+    const alone = downs.filter((d) => d.np > 1);
+    html += sec('Situation beim Down', 'Wo und wie stand man, als es passiert ist?', `<div class="tiles">
+      ${tile(fmt(avg((d) => d.near), 1), 'Ø Zombies im Umkreis 260 px')}
+      ${tile(dn ? pct(downs.filter((d) => d.inside).length / dn) : '–', 'in einem Gebäude')}
+      ${tile(alone.length ? pct(alone.filter((d) => d.mate == null || d.mate > 600).length / alone.length) : '–', 'Mehrspieler: kein Kumpel < 600 px')}
+      ${tile(dn ? pct(downs.filter((d) => d.out === 'death' || d.out === 'out').length / dn) : '–', 'ausgeblutet')}
+      ${tile(mmss(avg((d) => d.t)), 'Ø Zeitpunkt')}
+      ${tile(fmt(avg((d) => d.lvl), 1), 'Ø Team-Level')}
+      ${tile(R.filter((r) => r.firstDown != null).length ? mmss(sum(R.filter((r) => r.firstDown != null).map((r) => r.firstDown)) / R.filter((r) => r.firstDown != null).length) : '–', 'Ø erster Down')}
+      ${tile(R.filter((r) => r.firstHurt != null).length ? mmss(sum(R.filter((r) => r.firstHurt != null).map((r) => r.firstHurt)) / R.filter((r) => r.firstHurt != null).length) : '–', 'Ø erster Treffer')}
+    </div>`);
+
+    // ---- timeline
+    const tl = {}; for (const r of R) for (const row of r.tl || []) { const o = (tl[row[0]] = tl[row[0]] || { n: 0, z: 0, hp: 0, min: 0, k: 0, d: 0, near: 0 }); o.n++; o.z += row[1]; o.hp += row[2]; o.min += row[3]; o.k += row[4]; o.d += row[5]; o.near += row[8]; }
+    const ts = Object.keys(tl).map(Number).sort((a, b) => a - b).filter((t) => tl[t].n >= Math.max(1, R.length * 0.1));
+    const series = (f) => ts.map((t) => [t, f(tl[t]), tl[t].n]);
+    html += `<div class="grid2">${sec('Ø HP über die Rundenzeit', 'Durchschnitt der stehenden Spieler (nur Zeitpunkte, die ≥ 10 % der Runden erreichen).', line(series((o) => o.hp / o.n), { yMax: 1, fy: (y) => pct(y), title: 'HP' }))}
+      ${sec('Tiefster HP-Stand je 15 s', 'Knappe Momente: wie weit runter geht es?', line(series((o) => o.min / o.n), { yMax: 1, fy: (y) => pct(y), title: 'min HP' }))}
+      ${sec('Zombies in der Nähe', 'Ø Zombies im 260-px-Quadrat um einen Spieler.', line(series((o) => o.near / o.n), { unit: 'Zombies', title: 'Druck' }))}
+      ${sec('Downs pro Runde je 15 s', 'Wann passiert es?', line(series((o) => o.d / o.n), { fy: (y) => fmt(y, 2), unit: 'Downs', title: 'Downs' }))}</div>`;
+
+    // ---- events + rounds
+    const ev = agg(R, 'ev');
+    const EVN = { crate: 'Waffenkiste geöffnet', life: 'Extra-Leben aufgehoben', med: 'Medizin benutzt', alarm: 'Autoalarm', door: 'Tür-Aktionen', gen: 'Generator geschaltet', heli: 'Heli-Überflug', scream: 'Schreier-Schrei', spit: 'Spucker-Schuss', boom: 'Explosionen', revive: 'Wiederbelebungen', lvl: 'Level-ups', wpn: 'Waffe gezündet', restock: 'Apotheke/Kiste nachgefüllt', repaired: 'Truck repariert', stall: 'Truck liegengeblieben', runover: 'Zombie überfahren', built: 'Basis gebaut' };
+    html += sec('Was passiert pro Runde?', 'Ereignisse im Schnitt pro Runde.', bars(Object.keys(EVN).filter((k) => ev[k]).map((k) => ({ label: EVN[k], value: ev[k] / R.length, text: fmt(ev[k] / R.length, 1) })).sort((a, b) => b.value - a.value)));
+
+    html += sec('Runden', 'Neueste zuerst. Spalten zum Sortieren antippen.', table([
+      { h: 'Datum', f: (r) => new Date(r.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), v: (r) => r.at },
+      { h: 'Modus', f: (r) => (r.mode === 'escape' ? 'Flucht' : 'Überleben'), v: (r) => r.mode },
+      { h: 'Spieler', f: (r) => r.np, v: (r) => r.np },
+      { h: 'Host', f: (r) => esc(r.host), v: (r) => r.host },
+      { h: 'Dauer', f: (r) => mmss(r.dur), v: (r) => r.dur },
+      { h: 'Ende', f: (r) => ({ win: '🏁 Sieg', overrun: '💀 überrannt', quit: 'abgebrochen', closed: 'Tab zu', empty: 'leer' }[r.end] || r.end), v: (r) => r.end },
+      { h: 'Etappe', f: (r) => (r.mode === 'escape' ? ['Stadt', 'Straße', 'Basis'][r.stage] : r.horde ? 'Horde' : 'Welle ' + (r.wave + 1)), v: (r) => r.stage * 10 + r.wave },
+      { h: 'Level', f: (r) => r.lvl, v: (r) => r.lvl },
+      { h: 'Kills', f: (r) => fmt(sum(Object.values(r.kills || {}))), v: (r) => sum(Object.values(r.kills || {})) },
+      { h: 'Downs', f: (r) => (r.downs || []).length, v: (r) => (r.downs || []).length },
+      { h: 'Tode', f: (r) => r.deaths, v: (r) => r.deaths },
+      { h: 'Wetter', f: (r) => esc(r.weather || ''), v: (r) => r.weather || '' },
+    ], R, 0));
+
+    $('#main').innerHTML = html;
+  }
+
+  // sum of an object-valued field over rounds (arr = element-wise array sum)
+  function agg(R, key, arr) {
+    if (arr) { const out = []; for (const r of R) (r[key] || []).forEach((x, i) => (out[i] = (out[i] || 0) + x)); return out; }
+    const out = {}; for (const r of R) for (const k in r[key] || {}) add(out, k, r[key][k]); return out;
+  }
+  function rate(state, R) {
+    const e = agg(R, 'expo')[state] || 0, d = agg(R, 'expoDowns')[state] || 0;
+    return e > 120 ? (d / (e / 60)) * 10 : null; // need at least 2 player-minutes
+  }
+
+  for (const id of ['#f-time', '#f-mode', '#f-np', '#f-src', '#f-min']) $(id).addEventListener('change', render);
+  $('#export').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify({ rounds: rounds() }, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'zombimposter-stats.json'; a.click();
+  });
+  load();
+})();
+</script>
+</body>
+</html>

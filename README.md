@@ -151,6 +151,23 @@ Free-Plan: Der Server schläft nach ~15 Min ohne Spieler ein, der erste Aufruf b
 - **Belohnungs-Feedback**: Combo-Zähler (Kills innerhalb 2,6 s stapeln, +10 % XP pro Stufe bis +200 %), Ansagen (DOPPEL! → MASSAKER! → LEGENDE!), Kill-Töne steigen mit der Combo in der Tonhöhe, kritische Treffer (12 %, doppelter Schaden, „KRIT!“), XP-Funken fliegen in die XP-Leiste, schwebende +XP-Zahlen, Hit-Stop bei großen Momenten, Level-up-Fanfare. Ergebnis-Screen mit persönlichen Rekorden (Kills, Combo, Zeit, Level) pro Gerät.
 - **Solo testen** funktioniert komplett offline im Browser (gleiche Simulation wie der Server).
 
+## Spielstatistik
+
+Jede Runde schreibt eine anonyme Zusammenfassung (keine Namen) – egal ob Server, P2P-Host oder Solo:
+Kills/Schaden/Schüsse pro Waffe und Quelle, Karten angeboten/gewählt/automatisch, jeder Down mit Ursache,
+Waffenzustand (läuft / 0–15 s / 15–60 s danach / im Slot / keine), Level, Zombies in der Nähe, Abstand zum Kumpel,
+Spielzeit je Waffenzustand/Welle/Level (für faire Down-*Raten*), HP-Verlauf in 15-s-Schritten, Ereigniszähler.
+
+| Wo | Speicher |
+|---|---|
+| Cloudflare-Server | SQLite im Durable Object, `GET/POST /stats` |
+| Node-Server | `data/stats.jsonl`, `GET/POST /stats` |
+| Solo / P2P-Host | `localStorage` + POST an den Server aus `config.js` |
+
+Auswertung: **`stats.html`** (z. B. `https://pupi-93.github.io/zombimposter/stats.html`) – Filter nach Zeitraum,
+Modus, Solo/Team; Ampel „zu leicht / hart“, Waffen-Kills, Karten-Pick-Rate & Erfolg, Todesursachen, Verlauf, Rundenliste, JSON-Export.
+Code: `public/stats.js` (Sammler), Quellen-Tags in `sim.js` (`damageZombie`/`hurtPlayer`).
+
 ## Architektur
 
 ```

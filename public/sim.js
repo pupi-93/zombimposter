@@ -157,6 +157,9 @@
     p.crit = C.CRIT + 0.08 * n('luck');
   }
 
+  // explosion kinds → damage source names for the statistics
+  const BLAST_SRC = ['bloater', 'barrel', 'pump'];
+
   // what a zombie is doing right now (sent to clients so they can animate the telegraph)
   const ACT = { NONE: 0, SPIT: 1, FUSE: 2, SCREAM: 3 };
 
@@ -1192,7 +1195,9 @@
       if (p.inputs.length > 6) p.inputs.splice(0, p.inputs.length - 6);
     }
 
-    emit(e) { this.events.push(e); }
+    // every event also goes to an optional tracker (round statistics, see stats.js) – never sent to clients
+    emit(e) { this.events.push(e); if (this.tracker) this.tracker(e, this); }
+    track(e) { if (this.tracker) this.tracker(e, this); }
 
     // difficulty: the city ramps up over the round; the highway and the landing zone have their own curves
     // balance reference is solo (tuned by hand, felt right); every extra player still in the game
@@ -1573,8 +1578,8 @@
         if (!p.offer) continue;
         const pick = batch.reduce((v, b) => b.pick || v, 0);
         if (multi) p.offerT -= dt;
-        if (pick && pick <= p.offer.length) this.takeCard(p, p.offer[pick - 1]);
-        else if (p.offerT <= 0) this.takeCard(p, p.offer[0]);
+        if (pick && pick <= p.offer.length) { this.track({ t: 'pick', id: p.id, c: p.offer[pick - 1], o: p.offer }); this.takeCard(p, p.offer[pick - 1]); }
+        else if (p.offerT <= 0) { this.track({ t: 'pick', id: p.id, c: p.offer[0], o: p.offer, auto: 1 }); this.takeCard(p, p.offer[0]); }
       }
       return true;
     }
@@ -1704,7 +1709,7 @@
       p.fireCd = C.FIRE_CD * p.fireMul;
       const a = p.a + (this.rnd() - 0.5) * 2 * C.SPREAD;
       const mx = p.x + Math.cos(p.a) * 22, my = p.y + Math.sin(p.a) * 22;
-      this.bullets.push({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * C.BULLET_SPEED, vy: Math.sin(a) * C.BULLET_SPEED, life: C.BULLET_LIFE, owner: p.id, dmg: p.dmg });
+      this.bullets.push({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * C.BULLET_SPEED, vy: Math.sin(a) * C.BULLET_SPEED, life: C.BULLET_LIFE, owner: p.id, dmg: p.dmg, src: 'pistol' });
       this.emit({ t: 'shot', id: p.id, x: mx, y: my, a });
       // noise attracts the undead
       const hear = C.Z_SHOT_HEAR * (this.map.weather === 'rain' || this.map.weather === 'storm' ? 0.7 : 1); // rain muffles shots
@@ -1721,7 +1726,7 @@
       const W = WEAPONS[p.wpn], a0 = p.a, mx = p.x + Math.cos(a0) * 22, my = p.y + Math.sin(a0) * 22;
       p.fireCd = W.cd * Math.sqrt(p.fireMul);
       const dmg = p.dmg;
-      const bullet = (a, sp, life, d, extra) => this.bullets.push(Object.assign({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, owner: p.id, dmg: d, pierce: p.pierce }, extra));
+      const bullet = (a, sp, life, d, extra) => this.bullets.push(Object.assign({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, owner: p.id, dmg: d, pierce: p.pierce, src: W.id }, extra));
       if (W.id === 'minigun') bullet(a0 + (this.rnd() - 0.5) * 0.16, C.BULLET_SPEED * 1.1, C.BULLET_LIFE, 1.3 * dmg, { pierce: p.pierce + 1 });
       else if (W.id === 'shotgun') for (let i = 0; i < 9; i++) bullet(a0 + (i - 4) * 0.075 + (this.rnd() - 0.5) * 0.05, C.BULLET_SPEED * (0.85 + this.rnd() * 0.25), 0.32, 2.2 * dmg, { kb: 1 });
       else if (W.id === 'flamer') bullet(a0 + (this.rnd() - 0.5) * 0.36, 560 + this.rnd() * 120, 0.42, 0.6 * dmg, { fl: 1, pierce: 99 });
@@ -1751,7 +1756,7 @@
     railShot(p, x, y, a, dmg) {
       const L = 1500, dx = Math.cos(a) * L, dy = Math.sin(a) * L, t = this.wallT(x, y, dx, dy);
       const hit = this.zombies.filter((z) => { const u = segCircle(x, y, dx, dy, z.x, z.y, z.r + 6); return u >= 0 && u <= t; });
-      for (const z of hit) { this.emit({ t: 'hit', id: z.id, x: Math.round(z.x), y: Math.round(z.y), a, by: p.id }); this.damageZombie(z, dmg, a, p.id); }
+      for (const z of hit) { this.emit({ t: 'hit', id: z.id, x: Math.round(z.x), y: Math.round(z.y), a, by: p.id }); this.damageZombie(z, dmg, a, p.id, 'rail'); }
       this.emit({ t: 'rail', id: p.id, x: Math.round(x), y: Math.round(y), x2: Math.round(x + dx * t), y2: Math.round(y + dy * t), n: hit.length });
     }
     teslaShot(p, x, y, a, dmg) {
@@ -1767,7 +1772,7 @@
       for (let k = 0; k < 7 && cur; k++) {
         done.add(cur); pts.push([Math.round(cur.x), Math.round(cur.y)]);
         const from = cur;
-        this.damageZombie(cur, dmg * (k ? 0.85 : 1), Math.atan2(cur.y - y, cur.x - x), p.id);
+        this.damageZombie(cur, dmg * (k ? 0.85 : 1), Math.atan2(cur.y - y, cur.x - x), p.id, 'tesla');
         cur = null; bd = 210;
         for (const z of this.zombies) { if (done.has(z)) continue; const d = Math.hypot(z.x - from.x, z.y - from.y); if (d < bd) { bd = d; cur = z; } }
       }
@@ -1781,14 +1786,14 @@
         if (z.burnAcc >= 0.33) {
           z.burnAcc -= 0.33;
           for (const o of this.zombies) if (o !== z && !(o.burnT > 0) && Math.hypot(o.x - z.x, o.y - z.y) < z.r + o.r + 10 && this.rnd() < 0.5) { o.burnT = 2.5; o.burnBy = z.burnBy; }
-          this.damageZombie(z, 0.8, z.a + Math.PI, z.burnBy);
+          this.damageZombie(z, 0.8, z.a + Math.PI, z.burnBy, 'burn');
         }
       }
     }
     // chain-reaction card: a small pop that only hurts zombies
     pop(x, y, by) {
       this.emit({ t: 'boom', x: Math.round(x), y: Math.round(y), r: 80, k: 3 });
-      for (const o of this.zombies.filter((o) => Math.hypot(o.x - x, o.y - y) < 80 + o.r)) this.damageZombie(o, 3, Math.atan2(o.y - y, o.x - x), by);
+      for (const o of this.zombies.filter((o) => Math.hypot(o.x - x, o.y - y) < 80 + o.r)) this.damageZombie(o, 3, Math.atan2(o.y - y, o.x - x), by, 'chain');
     }
 
     stepBullets(dt) {
@@ -1838,17 +1843,20 @@
       if (z.state !== 1 && shooter && !shooter.dead) { z.state = 1; z.target = shooter.id; z.lx = shooter.x; z.ly = shooter.y; this.emit({ t: 'alert', id: z.id, x: z.x, y: z.y, k: z.kind }); }
       if (b.fl) { // flames: no crits, light them up
         z.burnT = 3; z.burnBy = b.owner;
-        this.damageZombie(z, b.dmg || 0.5, a, b.owner);
+        this.damageZombie(z, b.dmg || 0.5, a, b.owner, b.src || 'flamer');
         return;
       }
       const crit = this.rnd() < (shooter && shooter.crit != null ? shooter.crit : C.CRIT);
       this.emit(crit ? { t: 'hit', id: z.id, x: hx, y: hy, a, cr: 1, by: b.owner } : { t: 'hit', id: z.id, x: hx, y: hy, a, by: b.owner });
-      this.damageZombie(z, (b.dmg || 1) * (crit ? 2 : 1), a, b.owner);
+      this.damageZombie(z, (b.dmg || 1) * (crit ? 2 : 1), a, b.owner, b.src);
+      if (crit) this.track({ t: 'crit', by: b.owner, s: b.src });
       if (b.kb && z.hp > 0) { z.x += Math.cos(a) * 14; z.y += Math.sin(a) * 14; collideCircle(z, z.r); }
     }
 
-    damageZombie(z, dmg, a, by) {
+    // src: what did it – pistol, a weapon id, burn, chain, bloater/barrel/pump, fire, truck, mg
+    damageZombie(z, dmg, a, by, src) {
       if (z.hp <= 0) return;
+      if (this.tracker) this.track({ t: 'zdmg', by, s: src || '?', n: Math.min(dmg, z.hp) });
       z.hp -= dmg;
       const push = KINDS[z.kind].push * Math.min(3, dmg);
       z.x += Math.cos(a) * push; z.y += Math.sin(a) * push;
@@ -1870,7 +1878,7 @@
         this.gainXp(shooter, xp);
         if (shooter.vamp && standing(shooter)) shooter.hp = Math.min(shooter.maxHp, shooter.hp + shooter.vamp);
       }
-      this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by, k: z.kind, cb, xp: Math.round(xp * (shooter ? shooter.xpMul : 1) * 10) / 10 });
+      this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by, k: z.kind, s: src || '?', cb, xp: Math.round(xp * (shooter ? shooter.xpMul : 1) * 10) / 10 });
       if (z.kind === 5) this.explode(z, by);
       else if (shooter && shooter.chainP && this.rnd() < shooter.chainP) this.pop(z.x, z.y, by);
     }
@@ -1880,15 +1888,16 @@
 
     // any explosion: hurts players in the open, tears zombies apart, sets off barrels and car alarms
     blast(x, y, R, pdmg, zdmg, by, kind) {
+      const src = BLAST_SRC[kind] || 'boom';
       this.emit({ t: 'boom', x: Math.round(x), y: Math.round(y), r: R, k: kind });
       const d = this.diff();
       for (const p of this.players.values()) {
         if (p.dead) continue;
         const dist = Math.hypot(p.x - x, p.y - y);
-        if (dist < R && lineOfSight(x, y, p.x, p.y)) this.hurtPlayer(p, Math.round(pdmg * (1 - 0.6 * dist / R) * (0.8 + 0.2 * d.dmg)), d);
+        if (dist < R && lineOfSight(x, y, p.x, p.y)) this.hurtPlayer(p, Math.round(pdmg * (1 - 0.6 * dist / R) * (0.8 + 0.2 * d.dmg)), d, src);
       }
       const victims = this.zombies.filter((o) => Math.hypot(o.x - x, o.y - y) < R + o.r);
-      for (const o of victims) this.damageZombie(o, zdmg, Math.atan2(o.y - y, o.x - x), by);
+      for (const o of victims) this.damageZombie(o, zdmg, Math.atan2(o.y - y, o.x - x), by, src);
       for (const s of MAP.barrels) if (!s.gone && rectDist(x, y, s) < R * 0.75) this.blowBarrel(s, by);
       for (const s of MAP.junk) if (!s.gone && rectDist(x, y, s) < R * 0.8) this.hitJunk(s, 99);
       const tr = this.truck;
@@ -1922,8 +1931,8 @@
       if (this.fireT <= 0 && this.fires.length) {
         this.fireT = 0.5;
         for (const f of this.fires) {
-          for (const p of this.players.values()) if (standing(p) && Math.hypot(p.x - f.x, p.y - f.y) < WORLD.FIRE_R + C.PR) this.hurtPlayer(p, 8, d);
-          for (const z of this.zombies.filter((o) => Math.hypot(o.x - f.x, o.y - f.y) < WORLD.FIRE_R + o.r)) this.damageZombie(z, 1, 0, 0);
+          for (const p of this.players.values()) if (standing(p) && Math.hypot(p.x - f.x, p.y - f.y) < WORLD.FIRE_R + C.PR) this.hurtPlayer(p, 8, d, 'fire');
+          for (const z of this.zombies.filter((o) => Math.hypot(o.x - f.x, o.y - f.y) < WORLD.FIRE_R + o.r)) this.damageZombie(z, 1, 0, 0, 'fire');
         }
       }
       if (this.has(FLAGS.HELI) && !this.over && this.stage === 0) this.stepHeli(dt);
@@ -1954,17 +1963,21 @@
       if (h.life <= 0) this.heli = null;
     }
 
-    hurtPlayer(p, dmg, d) {
+    // src: z0…z6 (zombie kind, melee), spit, bloater, barrel, pump, fire
+    hurtPlayer(p, dmg, d, src) {
       if (!standing(p) || p.inv > 0 || dmg <= 0) return;
       if (p.seat === 0 || p.seat === 1) dmg = Math.max(1, Math.round(dmg * 0.6)); // the cab protects
+      const hp0 = p.hp;
       p.hp -= dmg;
+      p.lastHit = src || '?';
       this.emit({ t: 'phurt', id: p.id, x: p.x, y: p.y });
+      this.track({ t: 'pdmg', id: p.id, s: src || '?', n: Math.min(dmg, hp0) });
       if (p.hp <= 0) { // down, not out: a teammate can still pull you back up
         p.hp = 0; p.down = true; p.bleedT = C.BLEED; p.revP = 0; p.reloadT = 0;
         p.useTgt = null; p.useP = 0;
         p.combo = 0; p.comboT = 0;
         this.dropCarry(p);
-        this.emit({ t: 'pdown', id: p.id, x: p.x, y: p.y });
+        this.emit({ t: 'pdown', id: p.id, x: p.x, y: p.y, s: p.lastHit });
       }
     }
 
@@ -1977,7 +1990,7 @@
         for (const p of this.players.values()) {
           if (standing(p) && Math.hypot(p.x - s.x, p.y - s.y) < C.PR + 7) { hit = p; break; }
         }
-        if (hit) { this.hurtPlayer(hit, Math.round(Z.SPIT_DMG * d.dmg), d); this.emit({ t: 'acid', x: Math.round(s.x), y: Math.round(s.y), p: 1 }); continue; }
+        if (hit) { this.hurtPlayer(hit, Math.round(Z.SPIT_DMG * d.dmg), d, 'spit'); this.emit({ t: 'acid', x: Math.round(s.x), y: Math.round(s.y), p: 1 }); continue; }
         if (s.life <= 0 || pointBlocked(s.x, s.y, 3)) { this.emit({ t: 'acid', x: Math.round(s.x), y: Math.round(s.y) }); continue; }
         out.push(s);
       }
@@ -2062,7 +2075,7 @@
             } else if (act === ACT.FUSE) {
               z.hp = 0;
               this.zombies.splice(this.zombies.indexOf(z), 1);
-              this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a: z.a, by: 0, k: z.kind });
+              this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a: z.a, by: 0, k: z.kind, s: 'fuse' });
               this.explode(z, 0);
               continue;
             } else if (act === ACT.SCREAM) {
@@ -2117,7 +2130,7 @@
         if (z.state === 1 && best && z.act === ACT.NONE && K.dmg > 0 && bd < C.PR + z.r + 8 && z.atkCd <= 0) {
           z.atkCd = C.Z_ATK_CD;
           this.emit({ t: 'zatk', id: z.id, k: z.kind });
-          this.hurtPlayer(best, Math.round(K.dmg * d.dmg), d);
+          this.hurtPlayer(best, Math.round(K.dmg * d.dmg), d, 'z' + z.kind);
         }
       }
       // separation (no zombie stacking) + walls
@@ -2331,10 +2344,10 @@
           if (z.kind === 2) {
             tr.v *= 0.15; this.damageTruck(14);
             this.emit({ t: 'crash', x: Math.round(z.x), y: Math.round(z.y), v: Math.round(speed), z: 1 });
-            this.damageZombie(z, 4, dir, drv ? drv.id : 0);
+            this.damageZombie(z, 4, dir, drv ? drv.id : 0, 'truck');
           } else {
             this.emit({ t: 'runover', x: Math.round(z.x), y: Math.round(z.y), id: drv ? drv.id : 0 });
-            this.damageZombie(z, 8, dir + side * 0.6, drv ? drv.id : 0);
+            this.damageZombie(z, 8, dir + side * 0.6, drv ? drv.id : 0, 'truck');
             tr.v *= 0.95;
           }
           if (z.hp > 0) { const a = Math.atan2(z.y - tr.y, z.x - tr.x); z.x += Math.cos(a) * (z.r - dd + 2); z.y += Math.sin(a) * (z.r - dd + 2); }
@@ -2404,7 +2417,7 @@
         bd.cd = ESC.MG_CD;
         const a = Math.atan2(best.y - bd.y, best.x - bd.x) + (this.rnd() - 0.5) * 0.08;
         const mx = bd.x + Math.cos(a) * 22, my = bd.y + Math.sin(a) * 22;
-        this.bullets.push({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * C.BULLET_SPEED, vy: Math.sin(a) * C.BULLET_SPEED, life: C.BULLET_LIFE, owner: bd.by, dmg: 1 });
+        this.bullets.push({ id: this.nextId++, x: mx, y: my, vx: Math.cos(a) * C.BULLET_SPEED, vy: Math.sin(a) * C.BULLET_SPEED, life: C.BULLET_LIFE, owner: bd.by, dmg: 1, src: 'mg' });
         this.emit({ t: 'shot', id: 'mg' + bd.id, x: Math.round(mx), y: Math.round(my), a: Math.round(a * 100) / 100 });
         bd.a = a;
       }
