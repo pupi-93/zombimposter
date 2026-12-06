@@ -17,6 +17,22 @@ zunehmend gezielt auf euch zukommen.
 | Platzer | Welle 4 | bläht sich neben dir auf und platzt – aus der Distanz abgeschossen reißt er seine Nachbarn mit (Kettenreaktion) | Bei 0:00 kommt **die Horde**: alle
 Gefallenen kommen ein letztes Mal zurück, danach kein Respawn – wer zuletzt fällt, beendet die Runde (Ergebnis-Screen).
 
+## Flucht-Modus (Standard)
+
+Drei Teile, ein Ziel: raus hier.
+
+| Teil | Was passiert |
+|---|---|
+| **1 · Stadt** ☀️ Tag | Ein kaputter Pickup steht auf der Hauptstraße. **Batterie** (Polizei), **Reifen** (Supermarkt) und **Benzinkanister** (Tankstelle) liegen in den Gebäuden – drüberlaufen nimmt sie auf (macht langsamer), am Truck **E halten** baut sie ein. Läuft der Truck: **E** = einsteigen. Wer zuerst einsteigt, **fährt** (linker Stick / WASD lenkt, Stick nach hinten = rückwärts) und kann nicht schießen. Beifahrerfenster + 4 Plätze auf der Ladefläche: nur zielen und schießen. Ausfahrt im Osten. Die Horde um 5:00 kommt trotzdem. |
+| **2 · Landstraße** 🌅 Sonnenuntergang | Neue Karte, Stadt → Land: erst Vorortstraße mit Einfamilienhäusern und durchgestrichenem Ortsschild, dann Felder, Weidezäune, Höfe mit Scheune, Silo und Heuballen, am Ende dichter Wald. Zombie-Rudel auf der Fahrbahn (überfahren gibt Kills, **Brecher stoppen den Truck**), Wracks zum Ausweichen, **Straßensperren** (Fässer wegschießen oder durchrammen), Renner jagen hinterher. Der Truck hat HP – bei 0 bleibt er liegen: **E halten** repariert (auch von der Ladefläche), die anderen halten die Zombies fern. Wer stirbt, steigt beim Respawn wieder auf. |
+| **3 · Landeplatz** 🌙 Nacht | Umzäuntes Gelände mit Helipad. **60 s Aufbau**: Bauplätze mit **E halten** (Sandsäcke hinter den Toren, 4 Flutlichter, 2 Selbstschussanlagen – deren Kills zählen für den, der sie gebaut hat), Tore schließen/verbarrikadieren. Dann **letzte Welle** (2:30), danach landet der Heli: **alle, die noch stehen, aufs Helipad = gerettet.** |
+
+Die Tageszeit wandert mit: Tag in der Stadt (kaum Taschenlampen nötig, Vögel), goldrot-violetter Sonnenuntergang auf der Landstraße (Grillen, Scheinwerfer), Nacht an der Base (Flutlichter zählen).
+
+**Balancing:** Referenz ist **Solo** (von Hand getestet, fühlt sich richtig an). Jeder weitere Spieler bringt **+75 % Zombies und Spawnrate** (Landstraßen-Rudel ebenso), und der gemeinsame XP-Topf füllt sich im Solo-Tempo – zu zweit ist es also nicht halb so schwer. Stellschraube: `C.CROWD` in `public/sim.js`.
+
+Ausschalten unter **⚙ Optionen → Flucht-Modus**: dann klassisch „Überleben bis zur Horde“.
+
 ## Die Stadt
 
 Jede Runde wird eine **neue Stadt** aus einem Zufalls-Seed gebaut. Straßen verschieben sich, Park, Supermarkt und
@@ -32,10 +48,19 @@ Tankstelle wandern, und alle Spieler bekommen denselben Plan, weil nur der Seed 
 - **Apotheke**: Ein Medizinschrank heilt (+60), der Vorrat ist pro Runde begrenzt.
 - **Wetter**: klar, Regen (dämpft Schüsse), Nebel (Zombies sehen schlechter, du auch) oder Gewitter mit Blitzen.
 - **Hubschrauber**: Er überfliegt ab und zu die Stadt. Sein Suchscheinwerfer zieht Zombies hinter sich her.
+- **Eingänge**: Jede Tür hat ein Vordach in den Farben des Gebäudes (Supermarkt rot, Apotheke grün, Polizei blau, Tankstelle blau-gelb) und eine Fußmatte – offene Türen sind als dunkle Öffnung erkennbar.
+- **Verwilderung**: Gras in Rissen und Bordsteinkanten, Moos und Büsche auf Gehwegen und Brachflächen, Moos und Efeu auf Dächern – die Natur holt sich die Stadt zurück.
 - **Atmosphäre**: Wände werfen Schatten in den Taschenlampen-Kegel, brennende Wracks qualmen.
 
 Alles lässt sich unter **⚙ Optionen** einzeln abschalten. Im Raum entscheidet der Host für alle.
 Gebäudeschatten sind eine Grafik-Option pro Gerät.
+
+## Titelbild & Menü
+
+- **Intro** (`public/title.js`): Pixel-Panorama über eine verlassene, zugewachsene Kleinstadt kurz vor Sonnenuntergang – Wolken, Krähen, Rauch, schlurfende Zombies. Beliebige Taste / Tippen → Hauptmenü.
+- **Hauptmenü:** zwei Kacheln **SOLO** und **ONLINE**, darunter Name und ⚙ Optionen.
+- **Solo:** Spiel starten oder Optionen. **Online:** Name, Live-Raumliste, Raum erstellen, per Code beitreten, Optionen.
+- Optionen kehren dorthin zurück, wo man sie geöffnet hat; Esc geht eine Ebene zurück. Nach einem Spiel landet man wieder im Solo- bzw. Online-Menü.
 
 ## Starten
 
@@ -43,6 +68,7 @@ Gebäudeschatten sind eine Grafik-Option pro Gerät.
 npm install
 npm start          # http://localhost:3000
 npm test           # Headless-Tests der Simulation
+npm run test:touch # Touch-Test auf emulierten Handys (braucht playwright + chromium), Screenshots → test/screens/
 ```
 
 Im gleichen WLAN mitspielen: `http://<deine-LAN-IP>:3000` auf dem Handy öffnen.
@@ -118,7 +144,9 @@ Free-Plan: Der Server schläft nach ~15 Min ohne Spieler ein, der erste Aufruf b
 - **Atmosphäre**: Lightmap mit Taschenlampen-Kegeln, flackernden/kaputten Laternen, brennenden Fässern; rot glühende Augen = „du wurdest entdeckt“; Blut & Leichen bleiben liegen; synthetisierte Sounds (keine Assets); Haptik am Handy.
 - **Leben & Wiederbeleben**: jeder hat 3 Leben (max. 5). Bei 0 HP liegst du am Boden und blutest 20 s aus – ein Kumpel holt dich mit **E halten** (3 s) zurück, ohne dass ein Leben weg ist. Steht keiner mehr, bluten alle aus. Extra-Leben (❤) liegen in der Stadt; Runde vorbei, wenn alle keine Leben mehr haben.
 - **Apotheke als Camping-Spot**: der Medizinschrank füllt alle 30 s eine Dosis nach, alle 90 s liegt dort ein Extra-Leben.
-- **Level-up-Karten**: Kills geben Erfahrung (Brecher 4, Spucker/Platzer/Schreier 2, sonst 1). Pro Level 3 Karten zur Wahl (antippen oder 1–3), nach 6 s wird automatisch gewählt: Abzug, Sprinter, Zäh, Wucht, Trommel, Flinke Hände, Adrenalin, Schnell lernen, Sanitäter.
+- **Level-up-Karten**: Kills geben Erfahrung in einen gemeinsamen Team-Topf. Pro Level 3 echte Karten zur Wahl (antippen oder 1–3) – Pixel-Icon, Seltenheits-Rahmen (Gewöhnlich grau, Selten blau, Episch lila mit Glanz), werden ausgeteilt und fliegen beim Wählen weg. Upgrades: Abzug, Sprinter, Zäh, Wucht, Trommel, Flinke Hände, Adrenalin, Schnell lernen, Sanitäter, **Durchschlag** (Kugeln treffen +1 Zombie), **Kettenreaktion** (15 % Chance: Kill explodiert), **Vampir** (Kill heilt 2 HP), **Glück** (+8 % Krit).
+- **Waffenkarten (rot, 40 % Chance bei freiem Slot)**: Minigun, Schrotflinte, Flammenwerfer (Brennende stecken andere an), Railgun (durchschlägt alles in einer Linie), Tesla (Kettenblitz auf 7 Zombies). Die Karte wandert in den **Waffen-Slot** neben der XP-Leiste – **Q** bzw. der rote Button zündet sie für **30 s**: kein Nachladen, alles mäht. Die Strategie: mit der (bewusst zähen) Pistole kiten und Zombies zu einem großen Haufen stapeln, dann zünden und abernten. Große Combos zahlen bis zu **×3 XP** (Anzeige unter dem Combo-Zähler, neue Ansagen bis APOKALYPSE!/UNSTERBLICH!). Level-ups während die Waffe läuft werden gesammelt und danach als Karten-Serie ausgeteilt – keine Pause mitten in der Ernte.
+- **Belohnungs-Feedback**: Combo-Zähler (Kills innerhalb 2,6 s stapeln, +10 % XP pro Stufe bis +200 %), Ansagen (DOPPEL! → MASSAKER! → LEGENDE!), Kill-Töne steigen mit der Combo in der Tonhöhe, kritische Treffer (12 %, doppelter Schaden, „KRIT!“), XP-Funken fliegen in die XP-Leiste, schwebende +XP-Zahlen, Hit-Stop bei großen Momenten, Level-up-Fanfare. Ergebnis-Screen mit persönlichen Rekorden (Kills, Combo, Zeit, Level) pro Gerät.
 - **Solo testen** funktioniert komplett offline im Browser (gleiche Simulation wie der Server).
 
 ## Architektur
