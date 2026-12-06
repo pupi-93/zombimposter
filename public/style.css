@@ -147,7 +147,7 @@ input:focus { box-shadow: inset var(--px) var(--px) 0 #000, inset 0 0 0 calc(var
 @media (orientation: portrait) and (max-width: 600px) {
   body.playing .rotate {
     display: block; position: fixed; left: 50%; top: calc(64px + var(--safe-t)); transform: translateX(-50%);
-    font-size: 18px; color: var(--mute); background: rgba(0, 0, 0, 0.6); padding: 6px 10px; z-index: 3; pointer-events: none;
+    width: max-content; max-width: 90vw; text-align: center; line-height: 1; font-size: 18px; color: var(--mute); background: rgba(0, 0, 0, 0.6); padding: 6px 10px; z-index: 3; pointer-events: none;
     animation: fade 1s 5s forwards;
   }
 }

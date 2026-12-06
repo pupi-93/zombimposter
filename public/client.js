@@ -2769,10 +2769,33 @@
     ctx.fillStyle = '#0a0a0e'; ctx.fillText(str, Math.round(x) + Math.max(1, U), Math.round(y) + Math.max(1, U));
     ctx.fillStyle = color; ctx.fillText(str, Math.round(x), Math.round(y));
   }
+  // canvas text that never runs off the screen: centred text wraps at word gaps and is nudged inside the edges.
+  // returns the height it used (so a line below can follow)
   function txt(str, x, y, size, color, align) {
     ctx.font = `${size}px ${TXT_FONT}`; ctx.textAlign = align || 'left'; ctx.textBaseline = 'top';
-    ctx.fillStyle = '#0a0a0e'; ctx.fillText(str, Math.round(x) + 1, Math.round(y) + 1);
-    ctx.fillStyle = color; ctx.fillText(str, Math.round(x), Math.round(y));
+    let lines = [str];
+    if (align === 'center') {
+      const maxW = W - 16;
+      if (ctx.measureText(str).width > maxW) {
+        lines = [];
+        let cur = '';
+        for (const w of str.split(' ')) {
+          const next = cur ? cur + ' ' + w : w;
+          if (cur && ctx.measureText(next).width > maxW) { lines.push(cur.trim()); cur = w; } else cur = next;
+        }
+        lines.push(cur.trim());
+        lines = lines.filter((l) => l && l !== '·' && l !== '–');
+      }
+    }
+    const lh = Math.round(size * 1.1);
+    lines.forEach((l, i) => {
+      let lx = x;
+      if (align === 'center') { const hw = ctx.measureText(l).width / 2; lx = clamp(x, hw + 8, W - hw - 8); }
+      const ly = y + i * lh;
+      ctx.fillStyle = '#0a0a0e'; ctx.fillText(l, Math.round(lx) + 1, Math.round(ly) + 1);
+      ctx.fillStyle = color; ctx.fillText(l, Math.round(lx), Math.round(ly));
+    });
+    return lines.length * lh;
   }
 
   function drawNames(myId) {
@@ -3112,8 +3135,8 @@
     if (hintT > 0 && !banner) {
       hintT -= 1 / 60;
       ctx.globalAlpha = clamp(hintT, 0, 1);
-      txt(usingTouch ? 'LINKS laufen  ·  RECHTS zielen – weiter ziehen = feuern' : 'WASD laufen · Maus zielen · Klick feuern · R nachladen · E benutzen', W / 2, H * 0.24, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
-      txt(curTod() === TODS.day ? 'Such die Teile für den Truck. Sie hören Schüsse.' : 'Bleib im Licht. Sie hören Schüsse.', W / 2, H * 0.24 + Math.max(20, 12 * U), Math.max(16, Math.round(9 * U)), '#8b8f98', 'center');
+      const hh = txt(usingTouch ? 'LINKS laufen  ·  RECHTS zielen – weiter ziehen = feuern' : 'WASD laufen · Maus zielen · Klick feuern · R nachladen · E benutzen', W / 2, H * 0.24, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
+      txt(curTod() === TODS.day ? 'Such die Teile für den Truck. Sie hören Schüsse.' : 'Bleib im Licht. Sie hören Schüsse.', W / 2, H * 0.24 + Math.max(hh + 4, 12 * U), Math.max(16, Math.round(9 * U)), '#8b8f98', 'center');
       ctx.globalAlpha = 1;
     }
     if (me && me.dn) {
