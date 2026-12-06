@@ -174,7 +174,7 @@
   let usingTouch = isTouch;
   let reloadReq = false;
   let useHeld = false;
-  let pickReq = 0; // level-up card chosen this tick (1–3)
+  let pickReq = 0; // level-up card chosen this tick (1–3, the imposter 1–6)
 
   // safe-area insets (notch, home bar) in px – a CSS var holding env() can't be read directly
   const safeProbe = document.createElement('div');
@@ -232,7 +232,7 @@
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
     keys.add(e.code); usingTouch = false; Sfx.init();
-    if (/^Digit[123]$/.test(e.code)) pickReq = +e.code[5];
+    if (/^Digit[1-6]$/.test(e.code)) pickReq = +e.code[5];
     if (e.code === 'KeyR') reloadReq = true;
     if (e.code === 'Escape' && session) togglePause();
   });
@@ -295,7 +295,7 @@
     ents.p.clear(); ents.z.clear();
     bullets = []; particles = []; flashes = []; markers = [];
     spits = []; dying = []; rings = []; booms = []; smoke = []; heli = null; lightning = 0; roofA = new Map();
-    snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0; banner = null;
+    snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0; banner = null; roleShown = false; lastIc = '';
     if (!worldClean.width || worldClean.width !== world.width) buildStatic();
     else { wctx.globalCompositeOperation = 'copy'; wctx.drawImage(worldClean, 0, 0); wctx.globalCompositeOperation = 'source-over'; }
   }
@@ -311,7 +311,9 @@
     startWeather();
   }
 
-  function applySnapshot(s, myId) {
+  // priv: what only this player gets (card offer, imposter role) – merged into a copy of my entry,
+  // never into the snapshot itself (the P2P host hands the same object to everybody)
+  function applySnapshot(s, myId, priv) {
     snap = s;
     if (s.g && s.g.sd != null) ensureMap(s.g.sd, s.g.f);
     ZSim.useMap(MAP);
@@ -334,8 +336,29 @@
     }
     for (const id of ents.z.keys()) if (!seenZ.has(id)) ents.z.delete(id);
     bullets = s.b; spits = s.s || []; pickups = s.pk || []; bulletsAt = performance.now();
-    updateCards(s.p.find((p) => p.id === myId));
+    const mine = s.p.find((p) => p.id === myId);
+    const me = mine ? Object.assign({}, mine, priv || {}) : null;
+    updateCards(me);
+    updateRole(s, me);
     for (const ev of s.e) handleEvent(ev, myId);
+  }
+
+  // imposter mode: tell everybody at the start of the round; the imposter learns their role
+  let roleShown = false, lastIc = '';
+  function updateRole(s, me) {
+    if (!me) return;
+    if (!roleShown && s.g && s.g.im) {
+      roleShown = true;
+      banner = me.im
+        ? { title: 'DU BIST DER IMPOSTER', sub: 'Beim Level-up gibt es rote Sabotage-Karten. Bleib unauffällig.', t: 6, red: 1 }
+        : { title: 'EIN IMPOSTER IST UNTER EUCH', sub: 'Jemand sabotiert heimlich. Achtet darauf, was sich verändert.', t: 6, red: 1 };
+    }
+    const ic = me.ic || '';
+    if (lastIc && ic !== lastIc) {
+      const i = [...ic].findIndex((v, k) => +v > +(lastIc[k] || 0));
+      if (i >= 0) toast(`Sabotage: ${ZSim.SABOTAGE[i].name}`);
+    }
+    lastIc = ic;
   }
 
   function vol(x, y) {
@@ -533,6 +556,10 @@
       case 'card':
         if (ev.id === myId) { const c = ZSim.CARDS[ev.c]; if (c) toast(`${c.name}: ${c.desc}`); }
         break;
+      case 'sab': // the imposter sabotaged something – nobody is told what or who
+        toast('Etwas stimmt nicht…', 2600);
+        Sfx.growl(0.5, 0.6);
+        break;
       case 'reload': if (ev.id === myId) { reloadStart = performance.now(); Sfx.reload(); } break;
       case 'reloaded': if (ev.id === myId) Sfx.click(); break;
     }
@@ -550,12 +577,20 @@
     cardsEl.classList.toggle('hidden', !key);
     if (!key) return;
     Sfx.lvl();
-    const box = cardsEl.querySelector('.cards-row');
-    box.innerHTML = me.of.map((ci, i) => {
-      const c = ZSim.CARDS[ci], n = cardN(me, c.id);
-      return `<button class="card" data-i="${i + 1}"><b>${c.name}</b><span>${c.desc}</span><i>${'▮'.repeat(n + 1)}${'▯'.repeat(Math.max(0, c.max - n - 1))}</i></button>`;
-    }).join('');
-    cardsEl.querySelector('.cards-title').textContent = `LEVEL ${me.l} – wähle eine Karte`;
+    const box = cardsEl.querySelector('.cards-row:not(.sab-row)');
+    // the imposter's offer: 3 normal cards, then up to 3 red sabotage cards
+    const sabN = (i) => +(me.ic || '')[i] || 0;
+    const cardHtml = (ci, i) => {
+      const sab = ci >= ZSim.SAB_BASE, c = sab ? ZSim.SABOTAGE[ci - ZSim.SAB_BASE] : ZSim.CARDS[ci];
+      const n = sab ? sabN(ci - ZSim.SAB_BASE) : cardN(me, c.id);
+      return `<button class="card${sab ? ' sab' : ''}" data-i="${i + 1}"><b>${c.name}</b><span>${c.desc}</span><i>${'▮'.repeat(n + 1)}${'▯'.repeat(Math.max(0, c.max - n - 1))}</i></button>`;
+    };
+    const normal = me.of.map((ci, i) => [ci, i]).filter(([ci]) => ci < ZSim.SAB_BASE), sabs = me.of.map((ci, i) => [ci, i]).filter(([ci]) => ci >= ZSim.SAB_BASE);
+    box.innerHTML = normal.map(([ci, i]) => cardHtml(ci, i)).join('');
+    const sabBox = cardsEl.querySelector('.cards-row.sab-row');
+    sabBox.innerHTML = sabs.map(([ci, i]) => cardHtml(ci, i)).join('');
+    sabBox.classList.toggle('hidden', !sabs.length);
+    cardsEl.querySelector('.cards-title').textContent = sabs.length ? `LEVEL ${me.l} – Karte oder Sabotage` : `LEVEL ${me.l} – wähle eine Karte`;
   }
   cardsEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation(); e.preventDefault();
@@ -981,7 +1016,7 @@
       this.game = new ZSim.Game({ flags, seed: flags & ZSim.FLAGS.RANDOM ? 1 + Math.floor(Math.random() * 2147483646) : ZSim.DEFAULT_SEED });
       const p = this.game.addPlayer(1, name, 0);
       this.me = { x: p.x, y: p.y, px: p.x, py: p.y };
-      applySnapshot(this.game.snapshot(), this.myId);
+      applySnapshot(this.game.snapshot(), this.myId, this.game.privateOf(1));
     }
     tick(inp) {
       if (this.paused) return;
@@ -989,7 +1024,7 @@
       this.game.step(C.TICK);
       const p = this.game.players.get(1);
       this.me.px = this.me.x; this.me.py = this.me.y; this.me.x = p.x; this.me.y = p.y;
-      applySnapshot(this.game.snapshot(), this.myId);
+      applySnapshot(this.game.snapshot(), this.myId, this.game.privateOf(1));
     }
     leave() {}
   }
@@ -999,8 +1034,8 @@
       this.myId = myId; this.local = false; this.predictsShots = true;
       this.seq = 0; this.pending = []; this.me = null; this.fireCd = 0;
     }
-    onSnap(s) {
-      applySnapshot(s, this.myId);
+    onSnap(s, priv) {
+      applySnapshot(s, this.myId, priv);
       const sp = s.p.find((p) => p.id === this.myId);
       if (!sp) return;
       if (!this.me || sp.d || sp.dn) { this.me = { x: sp.x, y: sp.y, px: sp.x, py: sp.y, spd: sp.sp }; this.pending = []; return; }
@@ -1108,7 +1143,7 @@
 
   // ============================================================ options menu
   // feature switches: stored per device; in a room the host's choice counts for everybody
-  const myFlags = () => { const v = localStorage.getItem('zi-flags'); return v == null ? ZSim.ALL_FLAGS : (+v >>> 0) & ZSim.ALL_FLAGS; };
+  const myFlags = () => { const v = localStorage.getItem('zi-flags'); return v == null ? ZSim.DEFAULT_FLAGS : (+v >>> 0) & ZSim.ALL_FLAGS; };
   const gfx = { shadows: localStorage.getItem('zi-shadows') !== '0' };
   const GFX = [{ key: 'shadows', label: 'Gebäudeschatten', desc: 'Wände werfen Schatten in den Taschenlampen-Kegel (kostet Leistung)' }];
   let optsMode = 'menu';
@@ -1140,9 +1175,12 @@
   $('#btn-opts').addEventListener('click', () => openOpts('menu'));
   $('#btn-room-opts').addEventListener('click', () => openOpts('room'));
   $('#btn-opts-back').addEventListener('click', () => show(optsMode === 'room' && room ? 'screen-room' : 'screen-menu'));
-  function optsSummary(f) {
-    const off = ZSim.FLAG_LIST.filter((o) => !(f & o.bit)).map((o) => o.label);
-    return off.length ? `Aus: ${off.join(', ')}` : 'Alle Features an';
+  // n: players in the room (the imposter mode needs IMPOSTER_MIN)
+  function optsSummary(f, n) {
+    const off = ZSim.FLAG_LIST.filter((o) => o.bit !== ZSim.FLAGS.IMPOSTER && !(f & o.bit)).map((o) => o.label);
+    let txt = off.length ? `Aus: ${off.join(', ')}` : 'Alle Features an';
+    if (f & ZSim.FLAGS.IMPOSTER) txt += n != null && n < ZSim.IMPOSTER_MIN ? ` · Imposter-Modus: ab ${ZSim.IMPOSTER_MIN} Spielern` : ' · Imposter-Modus an';
+    return txt;
   }
 
   // ============================================================ networking + lobby
@@ -1199,7 +1237,7 @@
         case 'hello': this.id = m.id; break;
         case 'rooms': renderRooms(m.list); break;
         case 'room': onRoom(m); break;
-        case 'snap': if (session && !session.local) session.onSnap(m.s); break;
+        case 'snap': if (session && !session.local) session.onSnap(m.s, m.me); break;
         case 'error': toast(m.msg); break;
       }
     },
@@ -1321,7 +1359,7 @@
     const isHost0 = m.host === net.id;
     // a new room takes over the host's saved options once
     if (isHost0 && !optsSent.has(m.code)) { optsSent.add(m.code); if (m.f !== myFlags()) { net.send({ t: 'opts', f: myFlags() }); m.f = myFlags(); } }
-    $('#room-opts').textContent = optsSummary(m.f == null ? ZSim.ALL_FLAGS : m.f);
+    $('#room-opts').textContent = optsSummary(m.f == null ? ZSim.DEFAULT_FLAGS : m.f, m.players.length);
     if ($('#screen-opts').classList.contains('active') && optsMode === 'room') renderOpts();
     else if (!session) show('screen-room');
     $('#btn-code').textContent = m.code;

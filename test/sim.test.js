@@ -349,7 +349,7 @@ const entranceWithDoor = (gw) => { for (const it of gw.map.interiors) for (const
   const host = { id: 1, name: 'H', send: (m) => out.push(m) }, guest = { id: 2, name: 'G', send: () => {} };
   room.join(host); room.join(guest);
   room.handle(guest, { t: 'opts', f: 0 });
-  assert.strictEqual(room.flags, Sim.ALL_FLAGS, 'only the host changes options');
+  assert.strictEqual(room.flags, Sim.DEFAULT_FLAGS, 'only the host changes options');
   room.handle(host, { t: 'opts', f: Sim.ALL_FLAGS & ~Sim.FLAGS.HELI });
   assert.strictEqual(out[out.length - 1].f, Sim.ALL_FLAGS & ~Sim.FLAGS.HELI, 'options broadcast');
   room.start(); const s1 = room.game.seed; room.stop();
@@ -451,6 +451,60 @@ assert.ok(json.length < 9000, 'snapshot size with horde ' + json.length);
   const z = g.spawnZombie(p.x + 100, p.y, 2); const xp0 = p.xp + p.lvl * 1000;
   g.damageZombie(z, 99, 0, p.id);
   assert.ok(p.xp + p.lvl * 1000 > xp0, 'kills give XP');
+}
+
+// imposter mode: 3 normal + 3 sabotage cards, private offer, sabotage hardens the round, vague hint
+{
+  const g = new Game({ seed: 77, flags: Sim.ALL_FLAGS }); g.spawnWaves = () => {};
+  const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B'); g.addPlayer(3, 'C');
+  g.setImposter(1);
+  g.gainXp(a, Sim.xpNeed(1)); g.gainXp(b, Sim.xpNeed(1));
+  assert.ok(a.offer.length === 6 && a.offer.slice(0, 3).every((c) => c < Sim.SAB_BASE) && a.offer.slice(3).every((c) => c >= Sim.SAB_BASE), 'imposter: 3 normal then 3 sabotage');
+  assert.ok(b.offer.length === 3 && b.offer.every((c) => c < Sim.SAB_BASE), 'survivor: only normal cards');
+  const sn = g.snapshot();
+  assert.ok(sn.g.im === 1 && sn.p.every((p) => p.of === undefined), 'offers are not in the shared snapshot');
+  const pa = g.privateOf(1), pb = g.privateOf(2);
+  assert.ok(pa.im === 1 && pa.of.length === 6 && pb.im === undefined && pb.ic === undefined && pb.of.length === 3, 'private parts');
+  // survivors can't pick sabotage
+  g.takeCard(b, Sim.SAB_BASE); assert.ok(g.sab.every((v) => v === 0), 'survivor cannot sabotage');
+  // a stacking one: Horde raises the zombie target, Verseucht their HP
+  const zm = Sim.SABOTAGE.findIndex((c) => c.id === 'zmore'), zh = Sim.SABOTAGE.findIndex((c) => c.id === 'zhp');
+  const t0d = g.diff().target;
+  a.offer = [0, 1, 2, Sim.SAB_BASE + zm]; g.pushInput(1, { pick: 4 }); g.step();
+  assert.ok(!a.offer && g.sab[zm] === 1 && g.diff().target === t0d + 8, 'Horde picked via input 4');
+  assert.ok(!g.snapshot().e.some((e) => e.t === 'card' && e.id === 1), 'no public card event for sabotage');
+  g.takeSabotage(a, zh); g.takeSabotage(a, zh); g.takeSabotage(a, zh); g.takeSabotage(a, zh);
+  assert.ok(g.sab[zh] === 3, 'stacks at most 3 times');
+  assert.ok(g.spawnZombie(a.x + 900, a.y, 0).hp >= Math.ceil(Sim.KINDS[0].hp * 1.75), 'zombies get tougher');
+  // instant: crawlers appear, the others get a vague hint later
+  const cr = Sim.SABOTAGE.findIndex((c) => c.id === 'crawl'), n0 = g.zombies.filter((z) => z.kind === 3).length;
+  g.takeSabotage(a, cr);
+  assert.ok(g.zombies.filter((z) => z.kind === 3).length === n0 + 3, 'Kriecher: 3 crawlers');
+  let hints = 0;
+  for (let i = 0; i < 30 * 25; i++) { for (const id of [1, 2, 3]) g.pushInput(id, {}); g.step(); hints += g.snapshot().e.filter((e) => e.t === 'sab').length; }
+  assert.ok(hints === g.sab.reduce((x, y) => x + y, 0), 'one vague hint per sabotage');
+  // auto-pick never chooses a sabotage card
+  g.gainXp(a, Sim.xpNeed(a.lvl)); const s0 = g.sab.join('');
+  for (let i = 0; i < 30 * (C.CARD_T + 1); i++) { for (const id of [1, 2, 3]) g.pushInput(id, {}); g.step(); }
+  assert.ok(g.sab.join('') === s0, 'auto-pick takes a normal card');
+}
+
+// room: imposter only with the mode on and 3+ players; snapshot carries a private part per player
+{
+  const { Room } = require('../public/lobby.js');
+  const mk = (id) => { const m = { id, name: 'P' + id, inbox: [], send: (x) => m.inbox.push(x) }; return m; };
+  const room = new Room('IMPO'); const [h, g2, g3] = [mk(1), mk(2), mk(3)];
+  room.join(h); room.join(g2);
+  room.handle(h, { t: 'opts', f: Sim.DEFAULT_FLAGS | Sim.FLAGS.IMPOSTER });
+  room.start(); assert.strictEqual(room.game.imposter, null, 'no imposter with 2 players'); room.stop();
+  room.join(g3);
+  room.start(); assert.ok([1, 2, 3].includes(room.game.imposter), 'imposter with 3 players');
+  room.tick();
+  const snaps = [h, g2, g3].map((m) => m.inbox.filter((x) => x.t === 'snap').pop());
+  assert.ok(snaps.every((x) => x.me) && snaps.filter((x) => x.me.im).length === 1, 'exactly one player learns they are the imposter');
+  room.stop();
+  room.handle(h, { t: 'opts', f: Sim.DEFAULT_FLAGS });
+  room.start(); assert.strictEqual(room.game.imposter, null, 'mode off: no imposter'); room.stop();
 }
 
 // multi-player soak: no NaN

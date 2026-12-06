@@ -177,3 +177,8 @@ h2.over { font-size: 22px; color: var(--blood); text-shadow: 3px 3px 0 #000; tex
 .cards-bar { width: 60%; height: 5px; background: #0a0a0e; }
 .cards-time { height: 100%; width: 100%; background: #ffd27a; transition: width 0.3s linear; }
 .cards.hidden { display: none; }
+/* imposter: red sabotage cards in a second row */
+.cards-row.hidden { display: none; }
+.card.sab { border-color: #ff3b3b; }
+.card.sab b, .card.sab i { color: #ff6b6b; }
+.card.sab:active, .card.sab.picked { background: #2a1414; }
