@@ -692,6 +692,8 @@
       R(g, x - 3, y - 2, 7, 4, '#0e0e12'); R(g, x - 2, y - 1, 5, 2, l.broken ? '#2a2a30' : '#efe2a8');
       if (l.broken) for (let i = 0; i < 10; i++) R(g, x + (rnd() - 0.5) * 16, y + (rnd() - 0.5) * 16, 1, 1, '#8fa6b8');
     }
+    // neon sign plates (they light up in the glow pass while powered)
+    for (const l of MAP.lights) if (l.kind === 'neon') R(g, a(l.sx) - 1, a(l.sy) - 1, Math.max(2, a(l.sw)) + 2, Math.max(2, a(l.sh)) + 2, '#141418');
     buildMinimap();
     worldClean.width = AW; worldClean.height = AH;
     worldClean.getContext('2d').drawImage(world, 0, 0);
@@ -1617,8 +1619,13 @@
     for (const l of MAP.lights) {
       if (l.kind !== 'fire' && !ZSim.lampOn(MAP, l)) continue;
       const f = l.kind === 'fire' ? 0.85 + (ft % 3) * 0.06 : l.flicker ? flicker(t, l.x) : 1;
-      const r = l.r * A * 0.85 * fog;
-      glow(B, ap(l.x), ap(l.y), r, l.kind === 'fire' ? 0.2 * f : 0.09 * f, l.kind === 'fire' ? '255,110,30' : l.green ? '120,255,170' : '255,190,110');
+      const r = l.r * A * 0.85 * fog, k = l.i == null ? 1 : l.i;
+      if (l.kind === 'neon') {
+        glow(B, ap(l.x), ap(l.y), r, 0.2 * f * k, l.col);
+        if (f > 0.5) { B.fillStyle = `rgb(${l.col})`; B.fillRect(ap(l.sx), ap(l.sy), Math.max(1, Math.round(l.sw * A)), Math.max(1, Math.round(l.sh * A))); }
+        continue;
+      }
+      glow(B, ap(l.x), ap(l.y), r, (l.kind === 'fire' ? 0.2 : 0.09) * f * k, l.kind === 'fire' ? '255,110,30' : l.green ? '120,255,170' : l.col || '255,190,110');
     }
     for (const [, kx, ky] of pickups) glow(B, ap(kx), ap(ky), 26, 0.35 + 0.15 * Math.sin(t * 4), '255,80,110');
     for (const pf of pumpFires()) { const r = 120; glow(B, ap(pf.x), ap(pf.y), r, 0.22, '255,110,30'); }
@@ -1963,7 +1970,7 @@
     for (const l of MAP.lights) {
       if (l.kind === 'fire') { pool(l.x, l.y, l.r * fogK * (0.92 + (Math.floor(t * 12) % 3) * 0.04), 0.95); continue; }
       if (!ZSim.lampOn(MAP, l)) continue;
-      pool(l.x, l.y, l.r * fogK, 0.88 * (l.flicker ? flicker(t, l.x) : 1));
+      pool(l.x, l.y, l.r * fogK, 0.88 * (l.i == null ? 1 : l.i) * (l.flicker ? flicker(t, l.x) : 1));
     }
     for (const pf of pumpFires()) pool(pf.x, pf.y, 260 * (0.92 + (Math.floor(t * 12) % 3) * 0.04), 0.95);
     if (heli) pool(heli[2], heli[3], 150, 0.98);

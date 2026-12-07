@@ -497,6 +497,56 @@
       lights.push({ x: a.x, y: a.y, r: 210, kind: 'fire' }); S(a.x - 15, a.y - 15, 30, 30, 'barrel');
     }
 
+    // ---- night life: busy quarters are brightly lit, residential ones stay dim
+    // (own RNG so the rest of the map stays the same for a given seed)
+    const lrnd = mulberry32((seed ^ 0x5bd1e995) >>> 0);
+    for (const c of cells) {
+      const ash = c.j < 2; // touches the 4-lane Ash Street
+      c.life = !ash ? (lrnd() < 0.2 ? 1 : 0) : c.i === 1 ? 2 : lrnd() < 0.4 ? 2 : lrnd() < 0.6 ? 1 : 0;
+      if (c === parkCell) c.life = 0;
+      else if (c === lotCell) c.life = Math.min(c.life, 1);
+      else if (c === gasCell) c.life = Math.max(c.life, 1);
+    }
+    const cellAt = (x, y) => cells.find((c) => x > c.x0 - SW && x < c.x1 + SW && y > c.y0 - SW && y < c.y1 + SW);
+    const LIFE = [ // per level: lamp radius, brightness, extra broken / repaired share, colour
+      { r: 190, i: 0.5, brk: 0.05, fix: 0, col: '205,190,155' },
+      { r: 235, i: 0.85, brk: 0, fix: 0.2, col: '255,190,110' },
+      { r: 300, i: 1, brk: 0, fix: 0.75, col: '255,205,140' },
+    ];
+    for (const l of lights) {
+      if (l.kind !== 'lamp' || l.inner || l.post) continue;
+      const c = cellAt(l.x + (l.dx || 0) * 150, l.y + (l.dy || 0) * 150), lv = c ? c.life : 1, P = LIFE[lv];
+      l.lv = lv; l.r = P.r; l.i = P.i; l.col = P.col;
+      if (l.broken && lrnd() < P.fix) l.broken = false;
+      else if (!l.broken && lrnd() < P.brk) l.broken = true;
+      if (lv === 2 && l.flicker && lrnd() < 0.6) l.flicker = false;
+    }
+    // shop signs and lit windows on the street side of the buildings
+    const NEON = ['255,60,170', '60,220,255', '170,90,255', '255,170,40', '90,255,140'];
+    const facades = solids.filter((s) => s.kind === 'building').concat(interiors);
+    for (const b of facades) {
+      const c = cellAt(b.x + b.w / 2, b.y + b.h / 2);
+      if (!c) continue;
+      const sides = [['n', b.x + b.w / 2, b.y - 120], ['s', b.x + b.w / 2, b.y + b.h + 120], ['w', b.x - 120, b.y + b.h / 2], ['e', b.x + b.w + 120, b.y + b.h / 2]]
+        .filter(([, x, y]) => onStreet(x, y));
+      if (!sides.length) continue;
+      const [sd] = sides[Math.floor(lrnd() * sides.length)], hor = sd === 'n' || sd === 's';
+      const spot = (f, out) => {
+        const a = hor ? b.x + b.w * f : b.y + b.h * f;
+        return hor ? { x: a, y: sd === 'n' ? b.y - out : b.y + b.h + out } : { x: sd === 'w' ? b.x - out : b.x + b.w + out, y: a };
+      };
+      for (let n = c.life === 2 ? 1 + (lrnd() < 0.5) : 0; n > 0; n--) {
+        const p = spot(0.25 + lrnd() * 0.5, 18), len = 40 + Math.round(lrnd() * 50);
+        const sg = hor ? { sx: p.x - len / 2, sy: sd === 'n' ? b.y - 4 : b.y + b.h, sw: len, sh: 4 } : { sx: sd === 'w' ? b.x - 4 : b.x + b.w, sy: p.y - len / 2, sw: 4, sh: len };
+        lights.push(Object.assign({ x: p.x, y: p.y, r: 150, kind: 'neon', i: 0.9, col: NEON[Math.floor(lrnd() * NEON.length)], flicker: lrnd() < 0.15 }, sg));
+      }
+      const wins = c.life === 2 ? 2 : c.life === 1 ? (lrnd() < 0.5 ? 1 : 0) : lrnd() < 0.3 ? 1 : 0;
+      for (let k = 0; k < wins; k++) {
+        const p = spot(0.15 + lrnd() * 0.7, 14);
+        lights.push({ x: p.x, y: p.y, r: c.life === 2 ? 130 : 75, kind: 'win', i: c.life === 2 ? 0.7 : 0.35, col: '255,215,150' });
+      }
+    }
+
     // ---- explosive barrels
     const barrels = pumps.slice();
     if (has(FLAGS.BARRELS)) {
@@ -538,7 +588,7 @@
       pts.forEach((p, i) => { if (Math.hypot(p.x - spawn.x, p.y - spawn.y) < Math.hypot(pts[nearest].x - spawn.x, pts[nearest].y - spawn.y)) nearest = i; });
       pts.forEach((p, i) => gens.push(S(Math.round(p.x - 22), Math.round(p.y - 16), 44, 32, 'gen', { gi: i, on: i === nearest || rnd() < 0.4 ? 1 : 0 })));
       for (const l of lights) {
-        if (l.kind !== 'lamp') continue;
+        if (l.kind === 'fire') continue;
         let bi = 0, bd = 1e9;
         gens.forEach((g, i) => { const d = Math.hypot(g.x - l.x, g.y - l.y); if (d < bd) { bd = d; bi = i; } });
         l.gen = bi;
