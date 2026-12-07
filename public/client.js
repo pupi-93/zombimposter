@@ -1922,7 +1922,7 @@
       clearTimeout(this.wakeT);
       this.wakeT = setTimeout(() => { if (ws.readyState === 0) this.status('', 'Server wacht auf… (bis 1 Min)'); }, 3500);
       ws.onopen = () => {
-        clearTimeout(this.wakeT); this.everOpen = true; this.ok = true; this.retry = 0; this.lastMsg = performance.now();
+        clearTimeout(this.wakeT); this.everOpen = true; this.ok = true; this.retry = 0; this.lastMsg = performance.now(); this.pongOk = false;
         this.status('ok', 'Server');
         this.send({ t: 'name', name: playerName() });
         this.ping();
@@ -1964,7 +1964,8 @@
       const now = performance.now(), ws = this.ws;
       if (this.rejoin && now - this.rejoinT > 20000) this.giveUp('Verbindung verloren');
       if (!ws) return;
-      if (ws.readyState === 1 && now - this.lastMsg > 6000) return this.lost(ws);
+      // judge silence only once the server has answered a ping (an old server ignores pings outside a room)
+      if (ws.readyState === 1 && this.pongOk && now - this.lastMsg > 6000) return this.lost(ws);
       if (ws.readyState === 0 && this.rejoin && now - this.connT > 6000) return this.lost(ws);
       if (ws.readyState === 1) this.send({ t: 'ping', c: Math.round(now) });
     },
@@ -1996,7 +1997,7 @@
           if (this.rejoin) { this.rejoin = null; if (session && !session.local && m.state === 'game') toast('Wieder verbunden'); }
           onRoom(m); break;
         case 'snap': if (session && !session.local) session.onSnap(m.s, m.me); break;
-        case 'pong': if (m.c != null) { const r = performance.now() - m.c; this.rtt = this.rtt ? this.rtt * 0.7 + r * 0.3 : r; } break;
+        case 'pong': this.pongOk = true; if (m.c != null) { const r = performance.now() - m.c; this.rtt = this.rtt ? this.rtt * 0.7 + r * 0.3 : r; } break;
         case 'error':
           if (this.rejoin && m.code === 'noroom') { this.giveUp('Raum gibt es nicht mehr'); break; }
           toast(m.msg); break;
