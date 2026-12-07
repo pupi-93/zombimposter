@@ -313,7 +313,7 @@
       return;
     }
     keys.add(e.code); usingTouch = false; Sfx.init();
-    if (/^Digit[123]$/.test(e.code)) { pickReq = +e.code[5]; const b = cardsEl.querySelector(`.card[data-i="${pickReq}"]`); if (b) { b.classList.add('picked'); cardsEl.classList.add('chosen'); } }
+    if (/^Digit[1-6]$/.test(e.code)) { pickReq = +e.code[5]; const b = cardsEl.querySelector(`.card[data-i="${pickReq}"]`); if (b) { b.classList.add('picked'); cardsEl.classList.add('chosen'); } }
     if (e.code === 'KeyQ') wpnReq = true;
     if (e.code === 'KeyR') reloadReq = true;
     if (e.code === 'Escape' && session) togglePause();
@@ -413,7 +413,9 @@
     startWeather();
   }
 
-  function applySnapshot(s, myId) {
+  // priv: what only this player gets (card offer, imposter role) – merged into a copy of my entry,
+  // never into the snapshot itself (the P2P host hands the same object to everybody)
+  function applySnapshot(s, myId, priv) {
     snap = s;
     if (s.g && s.g.sd != null) ensureMap(s.g.sd, s.g.f, s.g.st);
     ZSim.useMap(MAP);
@@ -443,7 +445,29 @@
       Object.assign(truckE, { tx: x, ty: y, ta: a100 / 100, v, hp, parts, ready: fl & 1, stall: fl & 2, parked: fl & 4, rep });
     } else truckE = null;
     for (const ev of s.e) handleEvent(ev, myId);
-    updateCards(s.p.find((p) => p.id === myId), s);
+    const mine = s.p.find((p) => p.id === myId);
+    const me = mine ? Object.assign({}, mine, priv || {}) : null;
+    updateCards(me, s);
+    updateRole(s, me);
+  }
+
+  // imposter mode: everybody is told at the start of the round; the imposter learns their role
+  let roleShown = false, lastIc = '';
+  function updateRole(s, me) {
+    if (!me || !s.g) return;
+    if (s.t < 1) { roleShown = false; lastIc = ''; } // a new round
+    if (!roleShown && s.g.im) {
+      roleShown = true;
+      banner = me.im
+        ? { title: 'DU BIST DER IMPOSTER', sub: 'Beim Level-up gibt es rote Sabotage-Karten. Bleib unauffällig.', t: 6, red: 1 }
+        : { title: 'EIN IMPOSTER IST UNTER EUCH', sub: 'Jemand sabotiert heimlich. Achtet darauf, was sich verändert.', t: 6, red: 1 };
+    }
+    const ic = me.ic || '';
+    if (lastIc && ic !== lastIc) {
+      const i = [...ic].findIndex((v, k) => +v > +(lastIc[k] || 0));
+      if (i >= 0) toast(`Sabotage: ${ZSim.SABOTAGE[i].name}`);
+    }
+    lastIc = ic;
   }
 
   function vol(x, y) {
@@ -703,6 +727,10 @@
         }
         break;
       }
+      case 'sab': // the imposter sabotaged something – nobody is told what or who
+        toast('Etwas stimmt nicht…', 2600);
+        Sfx.growl(0.5, 0.6);
+        break;
       case 'card':
         if (ev.id === myId) { const c = ZSim.CARDS[ev.c]; lastCard = c ? c.name : ''; if (c && !(snap && snap.g.pz)) toast(`${c.name}: ${c.desc}`); }
         break;
@@ -818,7 +846,7 @@
   let lastCard = '';
   function updateCards(me, s) {
     const paused = !!(s && s.g.pz);
-    const wait = paused && me && !me.of ? s.p.filter((p) => p.of).map((p) => p.n) : null;
+    const wait = paused && me && !me.of ? s.p.filter((p) => p.ch).map((p) => p.n) : null;
     const key = me && me.of ? me.of.join(',') + '|' + me.l : wait ? 'w|' + wait.join(',') : '';
     const bar = cardsEl.querySelector('.cards-bar');
     if (me && me.of) {
@@ -831,7 +859,8 @@
     cardsEl.classList.toggle('hidden', !key);
     cardsEl.classList.remove('chosen');
     if (!key) return;
-    const box = cardsEl.querySelector('.cards-row');
+    const box = cardsEl.querySelector('.cards-row:not(.sab-row)'), sabBox = cardsEl.querySelector('.sab-row');
+    sabBox.innerHTML = ''; sabBox.classList.add('hidden');
     if (wait) {
       bar.style.visibility = 'hidden';
       box.innerHTML = '';
@@ -839,13 +868,24 @@
       return;
     }
     if (!wasCards) Sfx.lvl();
-    box.innerHTML = me.of.map((ci, i) => {
+    // the imposter's offer: the normal cards, then up to 3 red sabotage cards in their own row
+    const sabs = me.of.map((ci, i) => [ci, i]).filter(([ci]) => ci >= ZSim.SAB_BASE);
+    if (sabs.length) {
+      sabBox.innerHTML = sabs.map(([ci, i]) => {
+        const c = ZSim.SABOTAGE[ci - ZSim.SAB_BASE], n = +(me.ic || '')[ci - ZSim.SAB_BASE] || 0;
+        return `<button class="card sab" data-i="${i + 1}" style="--d:${i}"><small>SABOTAGE</small><b>${c.name}</b><span class="desc">${c.desc}</span>` +
+          `<i>${'<u class="on"></u>'.repeat(n + 1)}${'<u></u>'.repeat(Math.max(0, c.max - n - 1))}</i><kbd>${i + 1}</kbd></button>`;
+      }).join('');
+      sabBox.classList.remove('hidden');
+    }
+    cardsEl.classList.toggle('imp', sabs.length > 0);
+    box.innerHTML = me.of.filter((ci) => ci < ZSim.SAB_BASE).map((ci, i) => {
       const c = ZSim.CARDS[ci], n = cardN(me, c.id), wpn = c.w != null;
       const foot = wpn ? `<em>${ZSim.C.WPN_T} s · Q zünden</em>` : `<i>${'<u class="on"></u>'.repeat(n + 1)}${'<u></u>'.repeat(Math.max(0, c.max - n - 1))}</i>`;
       return `<button class="card r${c.r || 0}${wpn ? ' wpn' : ''}" data-i="${i + 1}" style="--d:${i}"><small>${RARITY[c.r || 0]}</small>` +
         `<span class="art"><img src="${iconCanvas(c.id).url}" alt=""></span><b>${c.name}</b><span class="desc">${c.desc}</span>${foot}<kbd>${i + 1}</kbd></button>`;
     }).join('');
-    cardsEl.querySelector('.cards-title').textContent = `LEVEL ${me.l} – wähle eine Karte`;
+    cardsEl.querySelector('.cards-title').textContent = sabs.length ? `LEVEL ${me.l} – Karte oder Sabotage` : `LEVEL ${me.l} – wähle eine Karte`;
   }
   cardsEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation(); e.preventDefault();
@@ -1470,7 +1510,7 @@
       this.stats = window.ZStats ? ZStats.attach(this.game, { host: 'solo', build: ZStats.build(), onDone: ZStats.send }) : null;
       const p = this.game.addPlayer(1, name, 0);
       this.me = { x: p.x, y: p.y, px: p.x, py: p.y };
-      applySnapshot(this.game.snapshot(), this.myId);
+      applySnapshot(this.game.snapshot(), this.myId, this.game.privateOf(this.myId));
     }
     tick(inp) {
       if (this.paused) return;
@@ -1478,7 +1518,7 @@
       this.game.step(C.TICK);
       const p = this.game.players.get(1);
       this.me.px = this.me.x; this.me.py = this.me.y; this.me.x = p.x; this.me.y = p.y;
-      applySnapshot(this.game.snapshot(), this.myId);
+      applySnapshot(this.game.snapshot(), this.myId, this.game.privateOf(this.myId));
     }
     leave() { if (this.stats) this.stats.finish('quit'); }
   }
@@ -1488,8 +1528,8 @@
       this.myId = myId; this.local = false; this.predictsShots = true;
       this.seq = 0; this.pending = []; this.me = null; this.fireCd = 0;
     }
-    onSnap(s) {
-      applySnapshot(s, this.myId);
+    onSnap(s, priv) {
+      applySnapshot(s, this.myId, priv);
       const sp = s.p.find((p) => p.id === this.myId);
       if (!sp) return;
       if (!this.me || sp.d || sp.dn || s.g.pz || sp.vs >= 0 || this.wasSeated) { this.me = { x: sp.x, y: sp.y, px: sp.x, py: sp.y, spd: sp.sp }; this.pending = []; this.wasSeated = sp.vs >= 0; return; }
@@ -1623,7 +1663,7 @@
   // feature switches: stored per device; in a room the host's choice counts for everybody
   if (localStorage.getItem('zi-flags') != null && localStorage.getItem('zi-flags-v') !== '2') localStorage.setItem('zi-flags', String((+localStorage.getItem('zi-flags') >>> 0) | ZSim.FLAGS.ESCAPE));
   localStorage.setItem('zi-flags-v', '2');
-  const myFlags = () => { const v = localStorage.getItem('zi-flags'); return v == null ? ZSim.ALL_FLAGS : (+v >>> 0) & ZSim.ALL_FLAGS; };
+  const myFlags = () => { const v = localStorage.getItem('zi-flags'); return v == null ? ZSim.DEFAULT_FLAGS : (+v >>> 0) & ZSim.ALL_FLAGS; };
   const myLevel = () => { const v = localStorage.getItem('zi-level'); return v != null && ZSim.LEVELS[+v] ? +v : ZSim.DEFAULT_LEVEL; };
   const gfx = { shadows: localStorage.getItem('zi-shadows') !== '0', glow: localStorage.getItem('zi-glow') !== '0' };
   const GFX = [
@@ -1686,7 +1726,7 @@
   document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => show('screen-menu')));
   const levelName = (lv) => (ZSim.LEVELS[lv] || ZSim.LEVELS[ZSim.DEFAULT_LEVEL]).name;
   function optsSummary(f, lv) {
-    const off = ZSim.FLAG_LIST.filter((o) => !(f & o.bit)).map((o) => o.label);
+    const off = ZSim.FLAG_LIST.filter((o) => o.bit !== ZSim.FLAGS.IMPOSTER && !(f & o.bit)).map((o) => o.label);
     return `Stufe: ${levelName(lv)} · ` + (off.length ? `Aus: ${off.join(', ')}` : 'Alle Features an');
   }
 
@@ -1745,7 +1785,7 @@
         case 'hello': this.id = m.id; break;
         case 'rooms': renderRooms(m.list); break;
         case 'room': onRoom(m); break;
-        case 'snap': if (session && !session.local) session.onSnap(m.s); break;
+        case 'snap': if (session && !session.local) session.onSnap(m.s, m.me); break;
         case 'error': toast(m.msg); break;
       }
     },
@@ -1874,7 +1914,7 @@
       optsSent.add(m.code);
       if (m.f !== myFlags() || m.lv !== myLevel()) { net.send({ t: 'opts', f: myFlags(), lv: myLevel() }); m.f = myFlags(); m.lv = myLevel(); }
     }
-    $('#room-opts').textContent = optsSummary(m.f == null ? ZSim.ALL_FLAGS : m.f, m.lv);
+    $('#room-opts').textContent = optsSummary(m.f == null ? ZSim.DEFAULT_FLAGS : m.f, m.lv);
     if ($('#screen-opts').classList.contains('active') && optsMode === 'room') renderOpts();
     else if (!session) show('screen-room');
     $('#btn-code').textContent = m.code;
@@ -1892,7 +1932,19 @@
       ? m.players.length < 2 ? 'Lade Freunde mit dem Code ein – oder starte allein.' : allReady ? 'Alle bereit.' : 'Warte auf die anderen…'
       : 'Warte auf den Host…';
     if (isHost && net.mode === 'p2p') $('#room-hint').textContent += ' Du bist Host: lass das Spiel offen und im Vordergrund.';
+    // imposter mode: switched on/off right here before the round (host only), everybody sees the state
+    const imp = !!((m.f == null ? ZSim.DEFAULT_FLAGS : m.f) & ZSim.FLAGS.IMPOSTER), ib = $('#btn-imposter');
+    ib.classList.toggle('on', imp);
+    ib.disabled = !isHost;
+    ib.textContent = `🕵 Imposter: ${imp ? 'AN' : 'AUS'}` + (imp && m.players.length < ZSim.IMPOSTER_MIN ? ` (ab ${ZSim.IMPOSTER_MIN} Spielern)` : '');
   }
+  $('#btn-imposter').addEventListener('click', () => {
+    if (!room || room.host !== net.id || room.state !== 'lobby') return;
+    const f = (room.f == null ? myFlags() : room.f) ^ ZSim.FLAGS.IMPOSTER;
+    localStorage.setItem('zi-flags', String(f));
+    room.f = f; net.send({ t: 'opts', f });
+    onRoom(room);
+  });
 
   function joinCode(code) {
     code = String(code || '').toUpperCase().trim();

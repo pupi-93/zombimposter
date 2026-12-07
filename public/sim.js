@@ -140,6 +140,21 @@
     { id: 'tesla', name: 'TESLA', cd: 0.24, col: '#b88aff' },
   ];
   const WEAPON_CARDS = CARDS.map((c, i) => (c.w != null ? i : -1)).filter((i) => i >= 0);
+  // imposter mode (online, 3+ players, host switches it on before the round): one player is secretly the
+  // imposter and gets 3 sabotage cards on top of the normal ones at every level-up. Sabotage makes the round
+  // harder for everybody; the others only notice it indirectly (effects + a vague "something is wrong").
+  // Offer entries ≥ SAB_BASE are sabotage cards. `need` = only offered when the effect can happen.
+  const SAB_BASE = 100;
+  const IMPOSTER_MIN = 3; // players in the room
+  const SABOTAGE = [
+    { id: 'zhp', name: 'Verseucht', desc: 'Neue Zombies +25 % Leben', max: 3 },
+    { id: 'zspd', name: 'Hetzjagd', desc: 'Zombies +7 % Tempo', max: 3 },
+    { id: 'zdmg', name: 'Blutrausch', desc: 'Zombies +15 % Schaden', max: 3 },
+    { id: 'zmore', name: 'Horde', desc: '+8 Zombies, schnellerer Nachschub', max: 3 },
+    { id: 'alarm', name: 'Autoalarm', desc: 'Ein Auto nahe eines Überlebenden geht los', max: 3, need: (g) => g.has(FLAGS.ALARMS) && (g.map.cars || []).some((c) => !c.burning && !c.alarmed) },
+    { id: 'dark', name: 'Stromausfall', desc: 'Ein laufender Generator geht aus', max: 3, need: (g) => g.has(FLAGS.GENERATORS) && g.map.gens.some((q) => q.on) },
+    { id: 'crawl', name: 'Kriecher', desc: '3 Kriecher legen sich nahe eines Überlebenden hin', max: 3 },
+  ];
   const xpNeed = (lvl) => 5 + 4 * (lvl - 1); // XP for the next level
   // stats of a player from their cards
   function applyCards(p) {
@@ -244,8 +259,9 @@
 
   // ---------------------------------------------------------------- options
   // feature switches, chosen in the options menu (host decides for a room)
-  const FLAGS = { INTERIORS: 1, DOORS: 2, ALARMS: 4, BARRELS: 8, GENERATORS: 16, PHARMACY: 32, RANDOM: 64, WEATHER: 128, HELI: 256, ESCAPE: 512 };
+  const FLAGS = { INTERIORS: 1, DOORS: 2, ALARMS: 4, BARRELS: 8, GENERATORS: 16, PHARMACY: 32, RANDOM: 64, WEATHER: 128, HELI: 256, ESCAPE: 512, IMPOSTER: 1024 };
   const FLAG_LIST = [
+    ['IMPOSTER', 'Imposter-Modus', 'Nur online ab 3 Spielern: einer ist heimlich der Imposter und sabotiert beim Level-up'],
     ['ESCAPE', 'Flucht-Modus', 'Truck reparieren, aus der Stadt fliehen, Landeplatz halten – aus: Überleben bis zur Horde'],
     ['INTERIORS', 'Begehbare Gebäude', 'Supermarkt, Polizeiwache, Wohnhäuser, Tankstellen-Shop'],
     ['DOORS', 'Türen & Barrikaden', 'Türen öffnen, schließen, verbarrikadieren – Zombies brechen sie auf'],
@@ -258,6 +274,7 @@
     ['HELI', 'Hubschrauber', 'Suchscheinwerfer über der Stadt lockt Zombies an'],
   ].map(([key, label, desc]) => ({ key, bit: FLAGS[key], label, desc }));
   const ALL_FLAGS = FLAG_LIST.reduce((a, f) => a | f.bit, 0);
+  const DEFAULT_FLAGS = ALL_FLAGS & ~FLAGS.IMPOSTER; // the imposter mode is opt-in
   const DEFAULT_SEED = 4242;
   const WEATHERS = ['clear', 'rain', 'fog', 'storm'];
 
@@ -1116,7 +1133,7 @@
 
   function sanitizeInput(i) {
     const n = (v) => (typeof v === 'number' && isFinite(v) ? clamp(v, -1, 1) : 0);
-    return { mx: n(i && i.mx), my: n(i && i.my), ax: n(i && i.ax), ay: n(i && i.ay), fire: !!(i && i.fire), reload: !!(i && i.reload), use: !!(i && i.use), wpn: !!(i && i.wpn), pick: clamp((i && i.pick) | 0, 0, 3), seq: (i && i.seq) | 0 };
+    return { mx: n(i && i.mx), my: n(i && i.my), ax: n(i && i.ax), ay: n(i && i.ay), fire: !!(i && i.fire), reload: !!(i && i.reload), use: !!(i && i.use), wpn: !!(i && i.wpn), pick: clamp((i && i.pick) | 0, 0, 6), seq: (i && i.seq) | 0 };
   }
 
   // ---------------------------------------------------------------- game
@@ -1138,7 +1155,7 @@
       this.over = false;
       this.rnd = opts.random || Math.random;
       this.seed = (opts.seed >>> 0) || DEFAULT_SEED;
-      this.flags = opts.flags == null ? ALL_FLAGS : opts.flags & ALL_FLAGS;
+      this.flags = opts.flags == null ? DEFAULT_FLAGS : opts.flags & ALL_FLAGS;
       this.level = [0, 1, 2].includes(opts.level) ? opts.level : DEFAULT_LEVEL;
       this.lv = LEVELS[this.level];
       this.stage = 0;
@@ -1161,6 +1178,9 @@
       this.pharmLifeT = WORLD.PHARM_LIFE * 0.5;
       this.lifeT = WORLD.LIFE_EVERY;
       this.pickups = [];
+      this.imposter = null; // player id, set by the room (online only)
+      this.sab = SABOTAGE.map(() => 0); // sabotage cards taken so far
+      this.sabHints = []; // countdowns until the others get a vague hint
       for (let i = 0; i < WORLD.LIFE_START; i++) this.dropLife();
       this.crates = []; this.crateT = WORLD.CRATE_EVERY; this.policeT = 0;
       for (let i = 0; i < WORLD.CRATE_START; i++) this.dropCrate();
@@ -1189,7 +1209,7 @@
       d = d || this.diff();
       const z = {
         id: this.nextId++, x, y, a: this.rnd() * Math.PI * 2, kind: kind || 0, r: K.r,
-        hp: K.hp + (kind === 0 ? d.hpBonus : 0),
+        hp: Math.ceil((K.hp + (kind === 0 ? d.hpBonus : 0)) * (d.zhp || 1)),
         state: 0, // 0 idle, 1 chase, 2 search
         target: null, lx: x, ly: y, searchT: 0, wanderT: 0, wx: 0, wy: 0,
         atkCd: 0, side: this.rnd() < 0.5 ? 1 : -1, speedMul: (0.85 + this.rnd() * 0.3) * K.speed,
@@ -1249,7 +1269,27 @@
         d.target = Math.round(d.target * e); d.spawnEvery /= e; d.dmg *= e;
         d.pressure = Math.max(1, Math.round(d.pressure * e)); d.calm /= e;
       }
+      // the imposter's sabotage
+      const n = (id) => (this.sab ? this.sab[SABOTAGE.findIndex((c) => c.id === id)] || 0 : 0);
+      if (this.imposter != null) {
+        d.zhp = 1 + 0.25 * n('zhp');
+        d.speed *= 1 + 0.07 * n('zspd');
+        d.dmg *= 1 + 0.15 * n('zdmg');
+        if (n('zmore')) { d.target += 8 * n('zmore'); d.spawnEvery *= Math.pow(0.85, n('zmore')); }
+      }
       return d;
+    }
+
+    // the room picks the imposter (online, enough players, mode switched on)
+    setImposter(id) { this.imposter = this.has(FLAGS.IMPOSTER) && this.players.has(id) ? id : null; }
+
+    // what only this player may see (sent to them alone, never in the shared snapshot)
+    privateOf(id) {
+      const p = this.players.get(id);
+      if (!p) return null;
+      const me = { of: p.offer || 0, ot: p.offer && this.players.size > 1 ? Math.ceil(p.offerT) : 0 };
+      if (id === this.imposter) { me.im = 1; me.ic = this.sab.join(''); }
+      return me;
     }
     baseDiff() {
       if (this.stage === 1) {
@@ -1269,6 +1309,7 @@
       MAP = this.map;
       // level-up cards: the whole round freezes until everybody has picked
       if (this.stepCards(dt)) return;
+      this.stepSabHints(dt);
       this.time += dt;
       this.stageT += dt;
       const d = this.diff();
@@ -1612,8 +1653,9 @@
         if (!p.offer) continue;
         const pick = batch.reduce((v, b) => b.pick || v, 0);
         if (multi) p.offerT -= dt;
-        if (pick && pick <= p.offer.length) { this.track({ t: 'pick', id: p.id, c: p.offer[pick - 1], o: p.offer }); this.takeCard(p, p.offer[pick - 1]); }
-        else if (p.offerT <= 0) { this.track({ t: 'pick', id: p.id, c: p.offer[0], o: p.offer, auto: 1 }); this.takeCard(p, p.offer[0]); }
+        const o = p.offer.filter((ci) => ci < SAB_BASE); // stats never see the sabotage cards
+        if (pick && pick <= p.offer.length) { if (p.offer[pick - 1] < SAB_BASE) this.track({ t: 'pick', id: p.id, c: p.offer[pick - 1], o }); this.takeCard(p, p.offer[pick - 1]); }
+        else if (p.offerT <= 0) { this.track({ t: 'pick', id: p.id, c: p.offer[0], o, auto: 1 }); this.takeCard(p, p.offer[0]); }
       }
       return true;
     }
@@ -1623,11 +1665,17 @@
       // a weapon card now and then – only while the slot is free and nothing is running
       if (p.weapon < 0 && p.wpn < 0 && this.rnd() < C.WPN_OFFER) offer.push(WEAPON_CARDS[Math.floor(this.rnd() * WEAPON_CARDS.length)]);
       while (offer.length < 3 && pool.length) offer.push(pool.splice(Math.floor(this.rnd() * pool.length), 1)[0]);
-      if (!offer.length) { p.pendLv = 0; return; }
       for (let i = offer.length - 1; i > 0; i--) { const j = Math.floor(this.rnd() * (i + 1)); [offer[i], offer[j]] = [offer[j], offer[i]]; }
+      // the imposter also gets 3 sabotage cards (after the normal ones, so the auto-pick stays inconspicuous)
+      if (p.id === this.imposter) {
+        const sab = SABOTAGE.map((c, i) => i).filter((i) => this.sab[i] < SABOTAGE[i].max && (!SABOTAGE[i].need || SABOTAGE[i].need(this)));
+        if (offer.length) for (let k = 0; k < 3 && sab.length; k++) offer.push(SAB_BASE + sab.splice(Math.floor(this.rnd() * sab.length), 1)[0]);
+      }
+      if (!offer.length) { p.pendLv = 0; return; }
       p.pendLv--; p.offer = offer; p.offerT = C.CARD_T;
     }
     takeCard(p, ci) {
+      if (ci >= SAB_BASE) return this.takeSabotage(p, ci - SAB_BASE);
       p.offer = null;
       if (CARDS[ci].w != null) { // weapon: into the slot
         p.weapon = CARDS[ci].w;
@@ -1641,6 +1689,46 @@
       if (p.maxHp > hp0 && !p.dead && !p.down) p.hp = Math.min(p.maxHp, p.hp + (p.maxHp - hp0));
       this.emit({ t: 'card', id: p.id, c: ci });
       if (p.pendLv > 0) this.offerCards(p);
+    }
+
+    // ---- imposter sabotage: no public event naming the card – the others only get a vague hint later
+    takeSabotage(p, si) {
+      p.offer = null;
+      const S = SABOTAGE[si];
+      if (S && p.id === this.imposter && this.sab[si] < S.max) {
+        this.sab[si]++;
+        this.sabotage(S.id, p);
+        this.sabHints.push(5 + this.rnd() * 15);
+      }
+      if (p.pendLv > 0) this.offerCards(p);
+    }
+    sabotage(id, imp) {
+      // instant ones strike near a random survivor (not the imposter: that would give them away)
+      const others = [...this.players.values()].filter((o) => o !== imp && !o.dead);
+      const victim = others.length ? others[Math.floor(this.rnd() * others.length)] : imp;
+      const dist = (o) => Math.hypot(o.x + (o.w || 0) / 2 - victim.x, o.y + (o.h || 0) / 2 - victim.y);
+      if (id === 'alarm') {
+        const cars = (MAP.cars || []).filter((c) => !c.burning && !c.alarmed).sort((a, b) => dist(a) - dist(b));
+        if (cars.length) this.carAlarm(cars[0]);
+      } else if (id === 'dark') {
+        const on = MAP.gens.filter((q) => q.on).sort((a, b) => dist(a) - dist(b));
+        if (on.length) this.toggleGen(on[0]);
+      } else if (id === 'crawl') {
+        // out of sight, but on the way: 250–700 px from the survivor
+        let pts = MAP.zombieSpawns.filter((q) => { const r = dist(q); return r > 250 && r < 700; });
+        if (pts.length < 3) pts = MAP.zombieSpawns.slice().sort((a, b) => dist(a) - dist(b)).slice(0, 12);
+        for (let k = 0; k < 3 && pts.length; k++) {
+          const q = pts.splice(Math.floor(this.rnd() * pts.length), 1)[0];
+          this.spawnZombie(q.x + (this.rnd() - 0.5) * 20, q.y + (this.rnd() - 0.5) * 20, 3);
+        }
+      }
+      // zhp / zspd / zdmg / zmore act through diff()
+    }
+    stepSabHints(dt) {
+      for (let i = this.sabHints.length - 1; i >= 0; i--) {
+        this.sabHints[i] -= dt;
+        if (this.sabHints[i] <= 0) { this.sabHints.splice(i, 1); this.emit({ t: 'sab' }); }
+      }
     }
 
     // ---- weapon crates: in buildings (police, shops, gas station, houses) and out on the street
@@ -2413,11 +2501,15 @@
           // shoot them off the flanks; only a few stand on the road to be run over
           const ux = pk.ux || 1, uy = pk.uy || 0, nx = -uy, ny = ux;
           for (let k = 0, n = Math.round(pk.n * this.crowd()); k < n; k++) {
-            let x, y, flank = false;
-            if (this.rnd() < ESC.FLANK) {
-              const side = this.rnd() < 0.5 ? -1 : 1, v = side * (ESC.FLANK_IN + this.rnd() * ESC.FLANK_OUT), u = -150 + this.rnd() * 650;
-              x = pk.x + ux * u + nx * v; y = pk.y + uy * u + ny * v; flank = true;
-            } else { const a = this.rnd() * Math.PI * 2, r = 40 + this.rnd() * 170; x = pk.x + Math.cos(a) * r; y = pk.y + Math.sin(a) * r; }
+            let x = 0, y = 0, flank = false;
+            if (this.rnd() < ESC.FLANK) { // a free spot beside the road (houses, trees and wrecks in the way: try again)
+              for (let t = 0; t < 6 && !flank; t++) {
+                const side = this.rnd() < 0.5 ? -1 : 1, v = side * (ESC.FLANK_IN + this.rnd() * ESC.FLANK_OUT), u = -150 + this.rnd() * 650;
+                x = pk.x + ux * u + nx * v; y = pk.y + uy * u + ny * v;
+                flank = !pointBlocked(x, y, 16);
+              }
+            }
+            if (!flank) { const a = this.rnd() * Math.PI * 2, r = 40 + this.rnd() * 170; x = pk.x + Math.cos(a) * r; y = pk.y + Math.sin(a) * r; }
             if (pointBlocked(x, y, 16)) continue;
             const q = this.rnd(), P = pk.p;
             const kind = q < 0.15 ? (flank ? 0 : 3) : P > 0.2 && q < 0.27 ? 4 : P > 0.3 && q < 0.45 ? 1 : P > 0.5 && q < 0.53 ? 2 : P > 0.45 && q < 0.61 ? 5 : 0;
@@ -2505,7 +2597,7 @@
       const r = (v) => Math.round(v * 10) / 10;
       const snap = {
         t: r(this.time),
-        g: Object.assign({ w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags, lv: this.level, pz: this.paused() ? 1 : 0, st: this.stage },
+        g: Object.assign({ w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags, lv: this.level, im: this.imposter != null ? 1 : 0, pz: this.paused() ? 1 : 0, st: this.stage },
           this.stage === 1 ? { pr: Math.round(pathProgress(this.map, this.truck.x, this.truck.y) * 1000) / 1000 } : null,
           this.stage === 2 && this.base ? { ph: this.base.phase, tl: Math.ceil(this.base.phase === 0 ? ESC.PREP - this.base.t : this.base.phase === 1 ? ESC.FINAL - this.base.t : this.base.phase === 2 ? ESC.LAND_T - this.base.t : 0) } : null),
         p: [...this.players.values()].map((p) => ({
@@ -2513,7 +2605,7 @@
           am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: p.lives > 0 ? Math.ceil(p.respawnT) : -1, k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack, cb: p.combo,
           u: p.useP ? Math.round(p.useP * 20) / 20 : 0,
           lv: p.lives, dn: p.down ? Math.ceil(p.bleedT) : 0, rv: p.revP ? Math.round(p.revP * 20) / 20 : 0,
-          l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, of: p.offer || 0, ot: p.offer && this.players.size > 1 ? Math.ceil(p.offerT) : 0,
+          l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, ch: p.offer ? 1 : 0, // still choosing (the offer itself is private: privateOf())
           cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: Math.round(p.spd * (p.slow || 1) * 1000) / 1000, fc: Math.round((p.wpn >= 0 ? WEAPONS[p.wpn].cd * Math.sqrt(p.fireMul) : C.FIRE_CD * p.fireMul) * 1000) / 1000,
           wp: p.weapon, wa: p.wpn, wt: p.wpn >= 0 ? Math.ceil(p.wpnT) : 0,
           vs: p.seat == null ? -1 : p.seat, ca: p.carry == null ? -1 : p.carry,
@@ -2559,7 +2651,7 @@
   const lampOn = (m, l) => !l.broken && (l.build != null ? !!m.builds[l.build].built : l.gen == null || !m.gens.length || !!m.gens[l.gen].on);
 
   return {
-    C, Z, ACT, KINDS, CARDS, WEAPONS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_SEED, LEVELS, DEFAULT_LEVEL, WEATHERS, WORLD, USE_R, ESC, SEATS, seatPos, truckDist, pathProgress,
+    C, Z, ACT, KINDS, CARDS, SABOTAGE, SAB_BASE, IMPOSTER_MIN, WEAPONS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_FLAGS, DEFAULT_SEED, LEVELS, DEFAULT_LEVEL, WEATHERS, WORLD, USE_R, ESC, SEATS, seatPos, truckDist, pathProgress,
     get MAP() { return MAP; }, buildMap, useMap, applyMapState, lampOn, interiorAt, interactAt, rectDist,
     difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp,
   };

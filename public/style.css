@@ -320,3 +320,23 @@ body:not(.titled) .title-art.glow { filter: brightness(0.66) saturate(1.7) contr
   .card .art { width: 54px; }
 }
 body:has(.cards:not(.hidden)) .rotate { display: none !important; }
+
+/* imposter mode: red sabotage cards in their own compact row under the normal cards */
+.cards-row.hidden { display: none; }
+.sab-row { gap: 8px; }
+.card.sab { --c: #ff3b3b; --c2: #5a0e0e; width: min(20vw, 120px); aspect-ratio: auto; padding: 6px 6px 8px; font-size: 14px; gap: 3px; }
+.card.sab b { color: #ff8a8a; }
+.btn.imp-toggle.on { border-color: #ff3b3b; color: #ff6b6b; box-shadow: 0 0 10px rgba(255, 59, 59, 0.45); }
+@media (orientation: portrait) {
+  .sab-row { flex-direction: row; }
+  .card.sab { display: flex; width: auto; flex: 1; text-align: center; justify-items: center; padding: 6px; font-size: 14px; }
+  .card.sab b { font-size: 9px; }
+}
+@media (orientation: landscape) {
+  /* six cards on a phone held sideways: the normal ones get smaller, the sabotage row stays compact */
+  .cards.imp { top: calc(8% + var(--safe-t)); gap: 6px; }
+  .cards.imp .cards-row:not(.sab-row) .card { width: min(17vw, 112px, 24vh); padding: 5px 5px 6px; font-size: 13px; gap: 3px; }
+  .cards.imp .card.sab { width: min(17vw, 112px); font-size: 12px; padding: 4px 5px 6px; }
+  .cards.imp .card .art { width: 50%; }
+}
+@media (orientation: landscape) { .cards.imp .card b { font-size: 7px; white-space: nowrap; } }

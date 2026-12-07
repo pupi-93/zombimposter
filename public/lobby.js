@@ -31,7 +31,7 @@
       this.onEmpty = opts.onEmpty || (() => {});
       this.onStats = opts.onStats || null; // round summary (stats.js) → storage
       this.statsMeta = opts.statsMeta || {};
-      this.flags = Sim.ALL_FLAGS; // feature switches, set by the host in the options menu
+      this.flags = Sim.DEFAULT_FLAGS; // feature switches, set by the host in the options menu
       this.level = Sim.DEFAULT_LEVEL; // difficulty, also the host's choice
     }
 
@@ -116,6 +116,11 @@
       this.game = new Sim.Game({ seed, flags: this.flags, level: this.level });
       this.stats = Stats && this.onStats ? Stats.attach(this.game, Object.assign({}, this.statsMeta, { onDone: this.onStats })) : null;
       for (const m of this.members.values()) { m.ready = false; this.game.addPlayer(m.id, m.name, m.ci); }
+      // imposter mode: one secret imposter, only with enough players (drop-ins never become one)
+      if (this.flags & Sim.FLAGS.IMPOSTER && this.members.size >= Sim.IMPOSTER_MIN) {
+        const ids = [...this.members.keys()];
+        this.game.setImposter(ids[Math.floor(Math.random() * ids.length)]);
+      }
       this.loop = setInterval(() => this.tick(), Sim.C.TICK * 1000);
       this.broadcast();
       this.onChange();
@@ -124,8 +129,9 @@
     tick() {
       if (!this.game) return;
       this.game.step(Sim.C.TICK);
-      const msg = { t: 'snap', s: this.game.snapshot() };
-      for (const m of this.members.values()) m.send(msg);
+      // one shared snapshot + each player's private part (card offer, imposter role)
+      const s = this.game.snapshot();
+      for (const m of this.members.values()) m.send({ t: 'snap', s, me: this.game.privateOf(m.id) });
       // overrun → show results for a moment, then everybody goes back to the lobby
       if (this.game.over && !this.endT) {
         this.endT = setTimeout(() => { this.endT = null; if (this.state === 'game') { this.stop(); this.broadcast(); this.onChange(); } }, RESULTS_MS);
