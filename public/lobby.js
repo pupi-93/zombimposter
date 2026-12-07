@@ -11,7 +11,8 @@
   const MAX_PLAYERS = 6;
   const RESULTS_MS = 12000; // results screen before returning to the lobby
   const GRACE_MS = 20000; // a dropped player's seat is kept this long for a reconnect
-  const VIEW_R = 1150; // zombies farther than this from a player are not sent to them (view ≈ 880 units wide)
+  const VIEW_R = 1150;
+  const SNAP_HZ = 15; // snapshots per second sent to players (the simulation itself runs at 30 Hz) // zombies farther than this from a player are not sent to them (view ≈ 880 units wide)
 
   function makeCode(taken) {
     const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -24,6 +25,7 @@
     constructor(code, opts) {
       opts = opts || {};
       this.code = code;
+      this.snapHz = opts.snapHz || SNAP_HZ;
       this.members = new Map();
       this.host = null;
       this.state = 'lobby';
@@ -143,6 +145,7 @@
     }
 
     start() {
+      this.roundT = 0;
       this.state = 'game';
       // a new city every round (unless the host wants the same one)
       const seed = this.flags & Sim.FLAGS.RANDOM ? 1 + Math.floor(Math.random() * 2147483646) : Sim.DEFAULT_SEED;
@@ -164,6 +167,10 @@
       const t0 = Date.now();
       this.game.step(Sim.C.TICK);
       this.tickN = (this.tickN || 0) + 1;
+      // send only snapHz times a second (events pile up in between and go out with the next one)
+      const per = 30 / this.snapHz;
+      this.roundT = (this.roundT || 0) + 1;
+      if (this.roundT > 1 && Math.floor(this.tickN / per) === Math.floor((this.tickN - 1) / per) && !this.game.over) return this.measure(t0);
       // one shared snapshot + each player's private part (card offer, imposter role);
       // zombies are culled per player to what they can see (the biggest part of a snapshot)
       const s = this.game.snapshot();
@@ -207,5 +214,5 @@
     }
   }
 
-  return { Room, makeCode, MAX_PLAYERS, RESULTS_MS, VIEW_R, GRACE_MS };
+  return { Room, makeCode, MAX_PLAYERS, RESULTS_MS, VIEW_R, GRACE_MS, SNAP_HZ };
 });

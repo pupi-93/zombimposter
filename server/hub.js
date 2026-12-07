@@ -16,7 +16,7 @@ function createHub(opts) {
 
   function newRoom() {
     const code = makeCode((c) => rooms.has(c));
-    const room = new Room(code, { onChange: broadcastList, onEmpty: () => rooms.delete(code), onStats: opts.onStats, statsMeta: { host: opts.host || 'server' } });
+    const room = new Room(code, { onChange: broadcastList, onEmpty: () => rooms.delete(code), onStats: opts.onStats, snapHz: opts.snapHz, statsMeta: { host: opts.host || 'server' } });
     rooms.set(code, room);
     return room;
   }

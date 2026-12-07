@@ -16,7 +16,7 @@ function saveRound(s) {
 function readRounds() {
   try { return fs.readFileSync(STATS_FILE, 'utf8').split('\n').filter(Boolean).slice(-20000).reverse(); } catch (e) { return []; }
 }
-const hub = createHub({ host: 'server', onStats: saveRound });
+const hub = createHub({ host: 'server', onStats: saveRound, snapHz: Number(process.env.SNAP_HZ) || undefined });
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type' };
 
 const server = http.createServer((req, res) => {
