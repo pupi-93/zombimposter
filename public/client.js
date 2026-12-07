@@ -424,8 +424,23 @@
 
   // priv: what only this player gets (card offer, imposter role) – merged into a copy of my entry,
   // never into the snapshot itself (the P2P host hands the same object to everybody)
+  // velocity from the last two snapshots (s.k = server tick): between snapshots others keep moving
+  // instead of stopping and catching up – needed because snapshots come only 20 times a second
+  const snapAt = { t: 0 };
+  function setVel(e, k, x, y) {
+    if (k == null) { e.vx = e.vy = 0; return; }
+    const dk = e.k0 != null ? k - e.k0 : 0;
+    if (dk > 0 && dk < 12) {
+      const vx = (x - e.x0) / (dk * C.TICK), vy = (y - e.y0) / (dk * C.TICK);
+      if (Math.hypot(vx, vy) < 600) { e.vx = vx; e.vy = vy; } else e.vx = e.vy = 0; // teleport / respawn
+    } else e.vx = e.vy = 0;
+    e.k0 = k; e.x0 = x; e.y0 = y;
+  }
+  function aheadOf(e) { const t = Math.min(0.12, (performance.now() - snapAt.t) / 1000); return [e.tx + (e.vx || 0) * t, e.ty + (e.vy || 0) * t]; }
+
   function applySnapshot(s, myId, priv) {
     snap = s;
+    snapAt.t = performance.now();
     if (s.g && s.g.sd != null) ensureMap(s.g.sd, s.g.f, s.g.st);
     ZSim.useMap(MAP);
     ZSim.applyMapState(MAP, s.m);
@@ -436,6 +451,7 @@
       let e = ents.p.get(p.id);
       if (!e) { e = { x: p.x, y: p.y, a: p.a }; ents.p.set(p.id, e); }
       Object.assign(e, { tx: p.x, ty: p.y, ta: p.a, data: p });
+      setVel(e, p.d || p.dn ? null : s.k, p.x, p.y);
       if (p.d || p.dn) { e.x = p.x; e.y = p.y; }
     }
     for (const id of ents.p.keys()) if (!seenP.has(id)) ents.p.delete(id);
@@ -444,6 +460,7 @@
       let e = ents.z.get(id);
       if (!e) { e = { id, x, y, a: a100 / 100, hitT: 0, atkT: 0, phase: Math.random() * 10 }; ents.z.set(id, e); }
       e.tx = x; e.ty = y; e.ta = a100 / 100; e.s = st; e.k = k; e.act = act || 0; e.burn = burn || 0;
+      setVel(e, s.k, x, y);
     }
     for (const id of ents.z.keys()) if (!seenZ.has(id)) ents.z.delete(id);
     bullets = s.b; spits = s.s || []; pickups = s.pk || []; crates = s.cr || []; bulletsAt = performance.now();
@@ -2285,9 +2302,10 @@
       const k = 1 - Math.exp(-dt * 16);
       for (const [id, e] of ents.p) {
         if (id === myId) { e.x = mp.x; e.y = mp.y; e.a = lastAim(e); continue; }
-        e.x = lerp(e.x, e.tx, k); e.y = lerp(e.y, e.ty, k); e.a += ZSim.angDiff(e.ta, e.a) * k;
+        const [ax, ay] = aheadOf(e);
+        e.x = lerp(e.x, ax, k); e.y = lerp(e.y, ay, k); e.a += ZSim.angDiff(e.ta, e.a) * k;
       }
-      for (const z of ents.z.values()) { z.x = lerp(z.x, z.tx, k); z.y = lerp(z.y, z.ty, k); z.a += ZSim.angDiff(z.ta, z.a) * k; z.hitT -= dt; z.atkT -= dt; }
+      for (const z of ents.z.values()) { const [ax, ay] = aheadOf(z); z.x = lerp(z.x, ax, k); z.y = lerp(z.y, ay, k); z.a += ZSim.angDiff(z.ta, z.a) * k; z.hitT -= dt; z.atkT -= dt; }
       if (truckE) {
         truckE.x = lerp(truckE.x, truckE.tx, k); truckE.y = lerp(truckE.y, truckE.ty, k); truckE.a += ZSim.angDiff(truckE.ta, truckE.a) * k;
         for (const e of ents.p.values()) if (e.data && e.data.vs >= 0) { const sp = ZSim.seatPos(truckE, e.data.vs); e.x = sp.x; e.y = sp.y; if (e.data.vs === 0) e.a = truckE.a; }
