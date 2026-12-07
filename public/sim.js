@@ -90,7 +90,7 @@
     CARRY_SLOW: 0.8, INSTALL_T: 1.5, BOARD_R: 70, BOARD_V: 70,
     L: 190, W: 92, HP: 220, SPEED: 420, REVERSE: 170, ACCEL: 280, BRAKE: 600, COAST: 260, TURN: 2.1,
     RUNOVER_V: 130, CRASH_V: 230, REPAIR_T: 4, REPAIR_HP: 0.55,
-    BUILD_T: 3, PREP: 60, FINAL: 150, PAD_R: 150, LAND_T: 7,
+    BUILD_T: 3, PREP: 60, FINAL: 150, PAD_R: 150, LAND_T: 7, LIFT_T: 6,
     MG_R: 560, MG_CD: 0.2, JUNK_HP: 12,
     FLANK: 0.75, FLANK_IN: 190, FLANK_OUT: 260, // road packs: share that comes from the roadside, how far out
     RUNOVER_SLOW: 0.88, // speed kept per zombie run over (ploughing through a crowd costs momentum)
@@ -155,6 +155,8 @@
     { id: 'dark', name: 'Stromausfall', desc: 'Ein laufender Generator geht aus', max: 3, need: (g) => g.has(FLAGS.GENERATORS) && g.map.gens.some((q) => q.on) },
     { id: 'crawl', name: 'Kriecher', desc: '3 Kriecher legen sich nahe eines Überlebenden hin', max: 3 },
   ];
+  // after the round: the outro film (won rounds), then – in imposter rounds – everybody votes who it was
+  const POST = { FILM: 24, VOTE: 30, REVEAL: 7 };
   const xpNeed = (lvl) => 5 + 4 * (lvl - 1); // XP for the next level
   // stats of a player from their cards
   function applyCards(p) {
@@ -1137,7 +1139,7 @@
   }
 
   // ---------------------------------------------------------------- game
-  const standing = (p) => !p.dead && !p.down;
+  const standing = (p) => !p.dead && !p.down && !p.evac; // evac: already in the helicopter
   class Game {
     constructor(opts) {
       opts = opts || {};
@@ -1307,6 +1309,7 @@
     step(dt) {
       dt = dt || C.TICK;
       MAP = this.map;
+      if (this.over && this.post) { this.stepPost(dt); return; } // the round is over: film, vote, reveal
       // level-up cards: the whole round freezes until everybody has picked
       if (this.stepCards(dt)) return;
       this.stepSabHints(dt);
@@ -1341,7 +1344,45 @@
     }
     gameOver(win) {
       this.over = true; this.won = win;
+      // what comes after: the outro film for a win, the vote in imposter rounds
+      const film = win ? POST.FILM : 0;
+      this.post = { t: 0, film, roster: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci })), vote: this.imposter != null ? { open: film, votes: new Map(), result: null, doneT: 0 } : null };
       this.emit({ t: 'gameover', win: win ? 1 : 0, st: this.stage, time: Math.round(this.time), stats: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci, k: p.kills, d: p.deaths, b: p.bestCombo, l: p.lvl })) });
+    }
+
+    // ---- after the round
+    stepPost(dt) {
+      const P = this.post;
+      P.t += dt;
+      for (const p of this.players.values()) p.inputs.length = 0;
+      const v = P.vote;
+      if (v && !v.result && P.t >= v.open + POST.VOTE) this.resolveVote();
+    }
+    // the round is over and everything after it has played out: the room can go back to the lobby
+    finished() {
+      if (!this.over) return false;
+      const P = this.post;
+      if (!P) return true;
+      if (P.vote) return !!P.vote.result && P.t >= P.vote.doneT;
+      return P.t >= P.film;
+    }
+    voteOpen() { const P = this.post; return !!(P && P.vote && !P.vote.result && P.t >= P.vote.open); }
+    castVote(id, target) {
+      const v = this.post && this.post.vote;
+      if (!this.voteOpen() || !this.players.has(id) || !this.post.roster.some((r) => r.id === target) || id === target) return false;
+      v.votes.set(id, target);
+      if (v.votes.size >= this.players.size) this.resolveVote();
+      return true;
+    }
+    resolveVote() {
+      const v = this.post.vote, tally = new Map();
+      for (const t of v.votes.values()) tally.set(t, (tally.get(t) || 0) + 1);
+      let top = 0, tops = [];
+      for (const [id, n] of tally) { if (n > top) { top = n; tops = [id]; } else if (n === top) tops.push(id); }
+      // caught: the imposter alone got the most votes
+      v.result = { imp: this.imposter, caught: tops.length === 1 && tops[0] === this.imposter ? 1 : 0, tally: [...tally].sort((a, b) => b[1] - a[1]), votes: [...v.votes] };
+      v.doneT = this.post.t + POST.REVEAL;
+      this.emit({ t: 'reveal', imp: this.imposter, caught: v.result.caught });
     }
 
     spawnWaves(dt, d) {
@@ -1445,6 +1486,7 @@
       const inp = batch[batch.length - 1];
       p.last = inp;
       p.ack = inp.seq;
+      if (p.evac) { p.inv = 1; return; } // in the helicopter: safe, nothing to do
       if (p.dead && p.wpn >= 0) { p.wpn = -1; p.wpnT = 0; this.dealCards(); }
       if (p.dead) {
         if (p.lives <= 0) return; // out of lives: spectating
@@ -2538,7 +2580,20 @@
         this.noise(h.x, h.y, 500, 3);
       } else if (b.phase === 3) {
         const pad = this.map.pad, up = [...this.players.values()].filter(standing);
-        if (up.length && up.every((p) => Math.hypot(p.x - pad.x, p.y - pad.y) < pad.r)) this.gameOver(true);
+        if (up.length && up.every((p) => Math.hypot(p.x - pad.x, p.y - pad.y) < pad.r)) {
+          // everyone climbs in, the helicopter lifts off and flies out east
+          b.phase = 4; b.t = 0;
+          for (const p of up) { p.evac = true; p.x = pad.x; p.y = pad.y; p.useP = 0; }
+          this.emit({ t: 'liftoff', x: pad.x, y: pad.y });
+        }
+      } else if (b.phase === 4) {
+        const h = this.heli, pad = this.map.pad, f = Math.min(1, b.t / ESC.LIFT_T);
+        h.alt = Math.min(1, f * 1.6); // climbs first, then flies away
+        const e = Math.max(0, f - 0.25) / 0.75;
+        h.x = pad.x + e * e * 1400; h.y = pad.y - e * e * 500; h.bx = h.x; h.by = h.y;
+        for (const p of this.players.values()) if (p.evac) { p.x = h.x; p.y = h.y; }
+        this.noise(h.x, h.y, 500, 3);
+        if (f >= 1) this.gameOver(true);
       }
       // auto-guns: whoever built one gets the kills
       for (const bd of this.map.builds) {
@@ -2598,6 +2653,7 @@
       const snap = {
         t: r(this.time),
         g: Object.assign({ w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags, lv: this.level, im: this.imposter != null ? 1 : 0, pz: this.paused() ? 1 : 0, st: this.stage },
+          this.post ? { po: { t: Math.round(this.post.t * 10) / 10, f: this.post.film, r: this.post.roster, v: this.post.vote ? { o: this.post.vote.open, l: Math.max(0, Math.ceil(this.post.vote.open + POST.VOTE - this.post.t)), n: this.post.vote.votes.size, r: this.post.vote.result } : 0 } } : null,
           this.stage === 1 ? { pr: Math.round(pathProgress(this.map, this.truck.x, this.truck.y) * 1000) / 1000 } : null,
           this.stage === 2 && this.base ? { ph: this.base.phase, tl: Math.ceil(this.base.phase === 0 ? ESC.PREP - this.base.t : this.base.phase === 1 ? ESC.FINAL - this.base.t : this.base.phase === 2 ? ESC.LAND_T - this.base.t : 0) } : null),
         p: [...this.players.values()].map((p) => ({
@@ -2605,7 +2661,7 @@
           am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: p.lives > 0 ? Math.ceil(p.respawnT) : -1, k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack, cb: p.combo,
           u: p.useP ? Math.round(p.useP * 20) / 20 : 0,
           lv: p.lives, dn: p.down ? Math.ceil(p.bleedT) : 0, rv: p.revP ? Math.round(p.revP * 20) / 20 : 0,
-          l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, ch: p.offer ? 1 : 0, // still choosing (the offer itself is private: privateOf())
+          l: p.lvl, xp: Math.round((p.xp / xpNeed(p.lvl)) * 100) / 100, ch: p.offer ? 1 : 0, ev: p.evac ? 1 : 0, // still choosing (the offer itself is private: privateOf())
           cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: Math.round(p.spd * (p.slow || 1) * 1000) / 1000, fc: Math.round((p.wpn >= 0 ? WEAPONS[p.wpn].cd * Math.sqrt(p.fireMul) : C.FIRE_CD * p.fireMul) * 1000) / 1000,
           wp: p.weapon, wa: p.wpn, wt: p.wpn >= 0 ? Math.ceil(p.wpnT) : 0,
           vs: p.seat == null ? -1 : p.seat, ca: p.carry == null ? -1 : p.carry,
@@ -2625,7 +2681,7 @@
         },
         pk: this.pickups.map((k) => [k.id, k.x, k.y]),
         cr: this.crates.map((c) => [c.id, c.x, c.y, c.w]),
-        h: this.heli ? [Math.round(this.heli.x), Math.round(this.heli.y), Math.round(this.heli.bx), Math.round(this.heli.by), this.heli.evac ? 1 : 0] : 0,
+        h: this.heli ? [Math.round(this.heli.x), Math.round(this.heli.y), Math.round(this.heli.bx), Math.round(this.heli.by), this.heli.evac ? 1 : 0, Math.round((this.heli.alt || 0) * 100)] : 0,
         b: this.bullets.filter((b) => !b.fl).map((b) => ({ id: b.id, x: r(b.x), y: r(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) })),
         e: this.events,
       };
@@ -2651,7 +2707,7 @@
   const lampOn = (m, l) => !l.broken && (l.build != null ? !!m.builds[l.build].built : l.gen == null || !m.gens.length || !!m.gens[l.gen].on);
 
   return {
-    C, Z, ACT, KINDS, CARDS, SABOTAGE, SAB_BASE, IMPOSTER_MIN, WEAPONS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_FLAGS, DEFAULT_SEED, LEVELS, DEFAULT_LEVEL, WEATHERS, WORLD, USE_R, ESC, SEATS, seatPos, truckDist, pathProgress,
+    C, Z, ACT, KINDS, CARDS, POST, SABOTAGE, SAB_BASE, IMPOSTER_MIN, WEAPONS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_FLAGS, DEFAULT_SEED, LEVELS, DEFAULT_LEVEL, WEATHERS, WORLD, USE_R, ESC, SEATS, seatPos, truckDist, pathProgress,
     get MAP() { return MAP; }, buildMap, useMap, applyMapState, lampOn, interiorAt, interactAt, rectDist,
     difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp,
   };

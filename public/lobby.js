@@ -100,6 +100,9 @@
         case 'end':
           if (this.host === m.id && this.state === 'game') { this.stop(); this.broadcast(); this.onChange(); }
           break;
+        case 'vote':
+          if (this.game) this.game.castVote(m.id, msg.id | 0);
+          break;
         case 'in':
           if (this.game) this.game.pushInput(m.id, msg);
           break;
@@ -133,7 +136,7 @@
       const s = this.game.snapshot();
       for (const m of this.members.values()) m.send({ t: 'snap', s, me: this.game.privateOf(m.id) });
       // overrun → show results for a moment, then everybody goes back to the lobby
-      if (this.game.over && !this.endT) {
+      if (this.game.finished() && !this.endT) {
         this.endT = setTimeout(() => { this.endT = null; if (this.state === 'game') { this.stop(); this.broadcast(); this.onChange(); } }, RESULTS_MS);
       }
     }

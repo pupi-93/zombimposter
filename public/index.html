@@ -138,6 +138,21 @@
         </div>
       </div>
     </div>
+    <div id="vote" class="pause vote hidden">
+      <div class="panel small">
+        <h2 class="vote-title">Wer ist der Imposter?</h2>
+        <div id="vote-pick">
+          <p class="hint" id="vote-hint"></p>
+          <ul id="vote-list" class="vote-list"></ul>
+          <p class="hint" id="vote-status"></p>
+        </div>
+        <div id="vote-res" class="hidden">
+          <p class="vote-who" id="vote-who"></p>
+          <p class="vote-verdict" id="vote-verdict"></p>
+          <ul id="vote-tally" class="players"></ul>
+        </div>
+      </div>
+    </div>
     <div id="pause" class="pause hidden">
       <div class="panel small">
         <h2>Pause</h2>
@@ -159,6 +174,7 @@
   <script src="lobby.js"></script>
   <script src="sprites.js"></script>
   <script src="title.js"></script>
+  <script src="outro.js"></script>
   <script src="client.js"></script>
 </body>
 </html>

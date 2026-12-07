@@ -449,6 +449,7 @@
     const me = mine ? Object.assign({}, mine, priv || {}) : null;
     updateCards(me, s);
     updateRole(s, me);
+    updateVote(s, myId);
   }
 
   // imposter mode: everybody is told at the start of the round; the imposter learns their role
@@ -462,6 +463,7 @@
         ? { title: 'DU BIST DER IMPOSTER', sub: 'Beim Level-up gibt es rote Sabotage-Karten. Bleib unauffällig.', t: 6, red: 1 }
         : { title: 'EIN IMPOSTER IST UNTER EUCH', sub: 'Jemand sabotiert heimlich. Achtet darauf, was sich verändert.', t: 6, red: 1 };
     }
+    if (me.im && session) session.isImp = true;
     const ic = me.ic || '';
     if (lastIc && ic !== lastIc) {
       const i = [...ic].findIndex((v, k) => +v > +(lastIc[k] || 0));
@@ -654,7 +656,7 @@
         Sfx.horde(); shake = 12; vibrate([120, 60, 120, 60, 300]);
         break;
       case 'gameover':
-        showResults(ev, myId);
+        endFlow(ev, myId);
         break;
       case 'zatk': {
         const z = ents.z.get(ev.id); if (!z) break;
@@ -808,10 +810,16 @@
         break;
       case 'heli2': banner = { title: 'HELI IM ANFLUG', sub: 'Gleich ist es geschafft!', t: 3.5 }; Sfx.siren(); break;
       case 'landed':
-        banner = { title: 'ALLE AUFS HELIPAD!', sub: 'Der Heli wartet – jeder, der noch steht, muss drauf', t: 5 };
+        banner = { title: 'ALLE AUFS HELIPAD!', sub: 'Der Heli wartet – jeder, der noch steht, muss drauf', t: 3, y: 0.17 };
         Sfx.levelUp(); vibrate([60, 40, 60, 40, 200]);
         rings.push({ x: ev.x, y: ev.y, t: 0, dur: 1, r: 180, c: '#5dff9b' });
         break;
+      case 'liftoff':
+        banner = { title: 'ABFLUG!', sub: 'Alle an Bord – nichts wie weg hier', t: 4, y: 0.17 };
+        Sfx.siren(); vibrate([80, 40, 80, 40, 400]);
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 1.2, r: 220, c: '#dce6ff' });
+        break;
+      case 'reveal': Sfx.growl(0.8, 0.5); break;
       case 'reload': if (ev.id === myId) { reloadStart = performance.now(); Sfx.reload(); } break;
       case 'reloaded': if (ev.id === myId) Sfx.click(); break;
     }
@@ -1532,7 +1540,7 @@
       applySnapshot(s, this.myId, priv);
       const sp = s.p.find((p) => p.id === this.myId);
       if (!sp) return;
-      if (!this.me || sp.d || sp.dn || s.g.pz || sp.vs >= 0 || this.wasSeated) { this.me = { x: sp.x, y: sp.y, px: sp.x, py: sp.y, spd: sp.sp }; this.pending = []; this.wasSeated = sp.vs >= 0; return; }
+      if (!this.me || sp.d || sp.dn || sp.ev || s.g.pz || sp.vs >= 0 || this.wasSeated) { this.me = { x: sp.x, y: sp.y, px: sp.x, py: sp.y, spd: sp.sp }; this.pending = []; this.wasSeated = sp.vs >= 0; return; }
       this.me.spd = sp.sp;
       // reconcile: server position at last acked input + replay of unacked inputs
       this.pending = this.pending.filter((i) => i.seq > sp.ack);
@@ -1590,11 +1598,74 @@
   }
   function endSession() {
     Sfx.rain(false); updateCards(null);
+    endFlowReset();
     if (session) session.leave();
     session = null;
     sticks.L.id = sticks.R.id = null;
     hideResults();
   }
+
+  // ---------------------------------------------------------- after the round: outro film → imposter vote → results
+  // won: the helicopter flies off, then the short film; imposter rounds: everybody votes who it was
+  let endEv = null, endTimers = [], voteState = null;
+  function endFlowReset() {
+    endTimers.forEach(clearTimeout); endTimers = []; endEv = null; voteState = null;
+    if (window.ZOutro) ZOutro.stop();
+    $('#vote').classList.add('hidden');
+  }
+  function endFlow(ev, myId) {
+    endFlowReset();
+    endEv = ev;
+    $('#pause').classList.add('hidden'); cardsEl.classList.add('hidden');
+    const imp = !!(snap && snap.g.im);
+    const afterFilm = () => { if (endEv !== ev) return; if (imp) openVote(myId); else showResults(ev, myId); };
+    if (ev.win && window.ZOutro) {
+      const roster = ev.stats.map((p) => ({ id: p.id, n: p.n, c: C.COLORS[p.c] }));
+      endTimers.push(setTimeout(() => ZOutro.play({ players: roster, twist: imp, sfx: Sfx }, afterFilm), 1200));
+    } else endTimers.push(setTimeout(afterFilm, ev.win ? 2000 : 1500));
+  }
+  function openVote(myId) {
+    voteState = { myId, pick: 0 };
+    $('#vote').classList.remove('hidden');
+    $('#vote-res').classList.add('hidden');
+    $('#vote-pick').classList.remove('hidden');
+    if (snap) updateVote(snap, myId, true);
+  }
+  function updateVote(s, myId, force) {
+    if (!voteState || !s.g.po || !s.g.po.v) return;
+    const po = s.g.po, v = po.v, name = (id) => (po.r.find((r) => r.id === id) || { n: '?' }).n, col = (id) => C.COLORS[(po.r.find((r) => r.id === id) || { c: 0 }).c];
+    const key = JSON.stringify([v.n, v.l, !!v.r, voteState.pick]);
+    if (key === voteState.key && !force) return;
+    voteState.key = key;
+    const amImp = !!(session && session.isImp);
+    if (!v.r) {
+      $('#vote-hint').textContent = amImp ? 'Du warst der Imposter – stimm unauffällig ab.' : 'Einer von euch hat sabotiert. Wer war es?';
+      $('#vote-list').innerHTML = po.r.filter((r) => r.id !== myId).map((r) => `<li><button class="btn vote-btn${voteState.pick === r.id ? ' on' : ''}" data-id="${r.id}"><span class="swatch" style="color:${C.COLORS[r.c]}"></span>${esc(r.n)}</button></li>`).join('');
+      $('#vote-status').textContent = `${v.n}/${po.r.length} abgestimmt · noch ${v.l} s` + (voteState.pick ? ' · deine Stimme: ' + name(voteState.pick) : '');
+      return;
+    }
+    // the reveal
+    if (!voteState.revealed) {
+      voteState.revealed = true;
+      $('#vote-pick').classList.add('hidden');
+      const box = $('#vote-res'); box.classList.remove('hidden');
+      $('#vote-who').innerHTML = `<span style="color:${col(v.r.imp)}">${esc(name(v.r.imp))}</span> war der Imposter`;
+      const big = $('#vote-verdict'); big.textContent = v.r.caught ? 'GEFASST!' : 'ENTKOMMEN!'; big.classList.toggle('caught', !!v.r.caught);
+      $('#vote-tally').innerHTML = po.r.map((r) => [r, (v.r.tally.find((t) => t[0] === r.id) || [0, 0])[1]]).sort((a, b) => b[1] - a[1])
+        .map(([r, n]) => `<li${r.id === v.r.imp ? ' class="imp"' : ''}><span class="swatch" style="color:${C.COLORS[r.c]}"></span>${esc(r.n)}<span class="state">${'▮'.repeat(n) || '–'}</span></li>`).join('');
+      Sfx.record(); vibrate([200, 100, 200]);
+      endTimers.push(setTimeout(() => { $('#vote').classList.add('hidden'); if (endEv) showResults(endEv, myId); }, (ZSim.POST.REVEAL - 1) * 1000));
+    }
+  }
+  $('#vote-list').addEventListener('click', (e) => {
+    const b = e.target.closest('.vote-btn');
+    if (!b || !voteState || voteState.revealed) return;
+    voteState.pick = +b.dataset.id;
+    if (session && session.local) session.game.castVote(session.myId, voteState.pick);
+    else net.send({ t: 'vote', id: voteState.pick });
+    vibrate(20); Sfx.click();
+    if (snap) updateVote(snap, voteState.myId, true);
+  });
 
   // ---------------------------------------------------------- results after being overrun
   const fmtTime = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -1632,7 +1703,7 @@
       clearInterval(resultsTimer); tick(); resultsTimer = setInterval(tick, 1000);
     }
     $('#pause').classList.add('hidden'); cardsEl.classList.add('hidden');
-    setTimeout(() => { $('#results').classList.remove('hidden'); if (newRec || ev.win) setTimeout(() => Sfx.record(), 350); }, ev.win ? 2000 : 1200); // let the last bite land
+    setTimeout(() => { $('#results').classList.remove('hidden'); if (newRec || ev.win) setTimeout(() => Sfx.record(), 350); }, 250);
     vibrate([200, 100, 400]);
   }
   $('#btn-again').addEventListener('click', () => {
@@ -2084,9 +2155,16 @@
         if (mate) { focus = mate; fx = mate.x; fy = mate.y; }
       }
       focusX = fx; focusY = fy;
-      const la = focus ? focus.a : 0;
-      const ck = 1 - Math.exp(-dt * 6);
-      cam.x = lerp(cam.x, fx + Math.cos(la) * 60, ck); cam.y = lerp(cam.y, fy + Math.sin(la) * 60, ck);
+      let la = focus ? focus.a : 0, look = 60, ck = 1 - Math.exp(-dt * 6);
+      const ph = snap && snap.g.st === 2 ? snap.g.ph : -1;
+      if (heli && (ph === 4 || (meData && meData.ev) || (snap && snap.g.o && ph >= 3))) { // aboard: the camera rides along
+        fx = heli[0]; fy = heli[1]; look = 0; ck = 1 - Math.exp(-dt * 2.2);
+      } else if (heli && (ph === 2 || ph === 3)) { // landing: swing over so the helicopter is in the picture, keep me on screen
+        const dx = heli[0] - fx, dy = heli[1] - fy, d = Math.hypot(dx, dy), lim = Math.min(BW, BH) / A * 0.3;
+        const k2 = d > 1 ? Math.min(0.5, lim / d) : 0;
+        fx += dx * k2; fy += dy * k2; look = 25; ck = 1 - Math.exp(-dt * 3);
+      }
+      cam.x = lerp(cam.x, fx + Math.cos(la) * look, ck); cam.y = lerp(cam.y, fy + Math.sin(la) * look, ck);
     } else {
       cam.x = 3000 + Math.sin(t * 0.03) * 2600; cam.y = 1700 + Math.sin(t * 0.05) * 60;
     }
@@ -2164,7 +2242,7 @@
     if (live) {
       const draw = [];
       for (const z of ents.z.values()) draw.push(['z', z]);
-      for (const [id, e] of ents.p) if (e.data && !e.data.d) draw.push(['p', e, id]);
+      for (const [id, e] of ents.p) if (e.data && !e.data.d && !e.data.ev) draw.push(['p', e, id]);
       // death animations: tip over, then get baked into the ground as a corpse
       dying = dying.filter((d) => {
         d.t += dt;
@@ -2230,7 +2308,7 @@
     }
     drawDoors(B, dt);
     drawSmoke(B, dt, t);
-    if (heli) { pellipse(B, ap(heli[0]) + 30, ap(heli[1]) + 40, 22, 9, 'rgba(0,0,0,0.35)'); }
+    if (heli) { const al = (heli[5] || 0) / 100; pellipse(B, ap(heli[0]) + 30 + al * 90, ap(heli[1]) + 40 + al * 120, 22 * (1 - al * 0.4), 9 * (1 - al * 0.4), `rgba(0,0,0,${0.35 * (1 - al * 0.6)})`); }
 
     // ---- lighting: darkness with stepped light pools
     buildLight(t);
@@ -2609,8 +2687,8 @@
   // helicopter seen from above, rotor spinning
   function drawHeli(B, t) {
     if (!heli) return;
-    const x = ap(heli[0]), y = ap(heli[1]);
-    if (heli[4]) { B.save(); B.translate(x, y); B.scale(2.2, 2.2); B.translate(-x, -y); }
+    const x = ap(heli[0]), y = ap(heli[1]), sc = (heli[4] ? 2.2 : 1) * (1 + (heli[5] || 0) / 100 * 0.9); // climbing: closer to the camera
+    if (sc !== 1) { B.save(); B.translate(x, y); B.scale(sc, sc); B.translate(-x, -y); }
     R(B, x - 10, y - 5, 20, 10, '#0b0b0e'); R(B, x - 9, y - 4, 18, 8, '#2a3038'); R(B, x + 4, y - 3, 4, 6, '#3a5068');
     R(B, x - 24, y - 1, 14, 2, '#1a1e24'); R(B, x - 25, y - 4, 2, 8, '#1a1e24');
     const ra = t * 22;
@@ -2620,7 +2698,7 @@
     }
     B.fillStyle = Math.floor(t * 2) % 2 ? '#ff3a22' : '#401010'; B.fillRect(x - 25, y - 1, 2, 2);
     if (Math.floor(t * 1.5) % 2) { B.fillStyle = '#5dff9b'; B.fillRect(x + 9, y - 1, 1, 1); }
-    if (heli[4]) B.restore();
+    if (sc !== 1) B.restore();
     // rotor thump
     heliRotor = (heliRotor || 0) - 1 / 60;
     if (heliRotor <= 0) { heliRotor = 0.11; Sfx.rotor(vol(heli[0], heli[1]) * 0.9 + 0.05); }
@@ -2987,7 +3065,7 @@
 
   function drawNames(myId) {
     for (const [id, e] of ents.p) {
-      if (id === myId || !e.data || e.data.d) continue;
+      if (id === myId || !e.data || e.data.d || e.data.ev) continue;
       const s = worldToScreen(e.x, e.y);
       txt(e.data.n, s.x, s.y - 20 * U, Math.max(14, Math.round(8 * U)), C.COLORS[e.data.c], 'center');
       if (e.data.dn && Math.floor(gameTime * 3) % 3) pixText(`HILFE ${e.data.dn}`, s.x, s.y - 32 * U, Math.round(6 * U), '#ff3b3b', 'center');
@@ -2996,7 +3074,7 @@
 
   function drawOffscreenMates(myId) {
     for (const [id, e] of ents.p) {
-      if (id === myId || !e.data || e.data.d) continue;
+      if (id === myId || !e.data || e.data.d || e.data.ev) continue;
       const s = worldToScreen(e.x, e.y);
       if (s.x > 0 && s.x < W && s.y > 0 && s.y < H) continue;
       const m = 14 * U, x = clamp(s.x, m, W - m), y = clamp(s.y, m + 30, H - m);
@@ -3136,7 +3214,7 @@
       txt(`Landeplatz ${Math.round((g.pr || 0) * 100)} %`, W / 2, cy, small, '#8b8f98', 'center'); cy += small;
     } else {
       const lines = [['BASE AUSBAUEN', `Heli in ${fmtTime((g.tl || 0) + ZSim.ESC.FINAL + ZSim.ESC.LAND_T)} · Bauplätze mit E halten`, '#9be33a'],
-        ['LETZTE WELLE', `Heli in ${fmtTime((g.tl || 0) + ZSim.ESC.LAND_T)}`, '#ff3b3b'], ['HELI IM ANFLUG', 'Haltet durch!', '#ffd27a'], ['ALLE AUFS HELIPAD!', 'Jeder, der noch steht, muss drauf', '#5dff9b']][g.ph || 0];
+        ['LETZTE WELLE', `Heli in ${fmtTime((g.tl || 0) + ZSim.ESC.LAND_T)}`, '#ff3b3b'], ['HELI IM ANFLUG', 'Haltet durch!', '#ffd27a'], ['ALLE AUFS HELIPAD!', 'Jeder, der noch steht, muss drauf', '#5dff9b'], ['ABFLUG', 'In Sicherheit…', '#dce6ff']][Math.min(4, g.ph || 0)];
       if (g.ph !== 3 || blink) pixText(lines[0], W / 2, cy, big, lines[2], 'center');
       cy += 11 * U;
       txt(lines[1], W / 2, cy, small, '#e8e6df', 'center'); cy += small;
@@ -3358,8 +3436,9 @@
       if (banner.t <= 0) banner = null;
       else {
         ctx.globalAlpha = clamp(banner.t, 0, 1);
-        pixText(banner.title, W / 2, H * 0.3, Math.round(13 * U), banner.red ? '#ff3b3b' : '#9be33a', 'center');
-        txt(banner.sub, W / 2, H * 0.3 + 18 * U, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
+        const by = H * (banner.y || 0.3);
+        pixText(banner.title, W / 2, by, Math.round(13 * U), banner.red ? '#ff3b3b' : '#9be33a', 'center');
+        txt(banner.sub, W / 2, by + 18 * U, Math.max(18, Math.round(11 * U)), '#e8e6df', 'center');
         ctx.globalAlpha = 1;
       }
     }

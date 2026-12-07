@@ -613,7 +613,14 @@ const difficulty1 = (g) => { const solo = new Game({ flags: 0, seed: g.seed }); 
   assert.strictEqual(g.base.phase, 3, 'heli landed');
   g.zombies = [];
   const pad = g.map.pad; a.x = pad.x; a.y = pad.y; b.x = pad.x + 40; b.y = pad.y; idle();
-  assert.ok(g.over && g.won, 'everyone on the pad: rescued');
+  assert.ok(g.base.phase === 4 && a.evac && b.evac && !g.over, 'everyone on the pad: they climb in, liftoff');
+  const hz = g.spawnZombie(pad.x + 30, pad.y, 2), hp0 = a.hp;
+  for (let i = 0; i < 30 * (Sim.ESC.LIFT_T + 0.3); i++) idle();
+  assert.ok(g.over && g.won, 'rescued after the liftoff');
+  assert.ok(a.hp === hp0 && g.heli.alt === 1 && g.heli.x > pad.x + 1000, 'safe in the air, flown away');
+  assert.ok(!g.finished() && g.snapshot().g.po.f === Sim.POST.FILM, 'outro film runs before the room ends');
+  for (let i = 0; i < 30 * (Sim.POST.FILM + 0.2); i++) g.step();
+  assert.ok(g.finished(), 'no imposter: done after the film');
   const snap = g.snapshot();
   assert.ok(JSON.stringify(snap).length < 20000, 'snapshot size');
 }
@@ -776,6 +783,37 @@ for (const e of [...g5.players.values(), ...g5.zombies]) assert.ok(isFinite(e.x)
   }
   assert.ok(all > 20 && side / all >= 0.55, `most come from the roadside (${side}/${all})`);
   assert.ok(rush, 'flankers rush the truck');
+}
+
+// imposter vote after the round: open after the film, no self-vote, majority catches the imposter
+{
+  const g = new Game({ seed: 3, flags: Sim.DEFAULT_FLAGS | Sim.FLAGS.IMPOSTER });
+  for (const id of [1, 2, 3]) g.addPlayer(id, 'P' + id);
+  g.setImposter(2);
+  g.gameOver(true);
+  assert.ok(!g.voteOpen() && !g.castVote(1, 2), 'no vote during the film');
+  for (let i = 0; i < 30 * (Sim.POST.FILM + 0.1); i++) g.step();
+  assert.ok(g.voteOpen(), 'vote opens after the film');
+  assert.ok(!g.castVote(1, 1), 'no self vote');
+  g.castVote(1, 2); g.castVote(3, 2); assert.ok(!g.post.vote.result, 'waits for everybody');
+  g.castVote(2, 1);
+  const r = g.snapshot().g.po.v.r;
+  assert.ok(r && r.imp === 2 && r.caught === 1 && r.tally[0][0] === 2 && r.tally[0][1] === 2, 'imposter caught ' + JSON.stringify(r));
+  assert.ok(!g.finished(), 'reveal is shown for a moment');
+  for (let i = 0; i < 30 * (Sim.POST.REVEAL + 0.2); i++) g.step();
+  assert.ok(g.finished(), 'then done');
+  // a tie or a lost round: the imposter gets away; time runs out without votes
+  const g2 = new Game({ seed: 3, flags: Sim.DEFAULT_FLAGS | Sim.FLAGS.IMPOSTER });
+  for (const id of [1, 2, 3]) g2.addPlayer(id, 'P' + id);
+  g2.setImposter(3); g2.gameOver(false);
+  assert.ok(g2.voteOpen(), 'lost round: vote at once');
+  g2.castVote(1, 2); g2.castVote(2, 1); g2.castVote(3, 1);
+  assert.ok(g2.post.vote.result.caught === 0, 'wrong guess: imposter escapes');
+  const g3 = new Game({ seed: 3, flags: Sim.DEFAULT_FLAGS | Sim.FLAGS.IMPOSTER });
+  for (const id of [1, 2, 3]) g3.addPlayer(id, 'P' + id);
+  g3.setImposter(1); g3.gameOver(false);
+  for (let i = 0; i < 30 * (Sim.POST.VOTE + 0.2); i++) g3.step();
+  assert.ok(g3.post.vote.result && g3.post.vote.result.caught === 0, 'time out resolves the vote');
 }
 
 console.log(`sim ok – round: ${seen.over ? 'overrun at ' + seen.over.time + 's' : 'survived'}, max zombies ${maxZ}, slowest tick ${worst.toFixed(1)}ms, snapshot ${json.length}B, ${Date.now() - t0}ms total`);

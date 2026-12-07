@@ -340,3 +340,38 @@ body:has(.cards:not(.hidden)) .rotate { display: none !important; }
   .cards.imp .card .art { width: 50%; }
 }
 @media (orientation: landscape) { .cards.imp .card b { font-size: 7px; white-space: nowrap; } }
+
+/* imposter vote after the round */
+.vote { background: rgba(4, 4, 8, 0.82); z-index: 8; }
+.vote .panel { gap: 10px; }
+.vote-title { color: #ff3b3b; text-align: center; font-size: 14px; }
+.vote-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.vote-btn { width: 100%; justify-content: flex-start; display: flex; align-items: center; gap: 10px; }
+.vote-btn.on { border-color: #ff3b3b; color: #ff8a8a; box-shadow: 0 0 10px rgba(255, 59, 59, 0.5); }
+.vote-who { font: 400 11px/1.6 var(--pix); text-align: center; margin: 4px 0; }
+.vote-verdict { font: 400 22px var(--pix); text-align: center; margin: 4px 0; color: #ff3b3b; text-shadow: 3px 3px 0 #000; animation: title-pop 0.5s cubic-bezier(.2,1.6,.4,1) both; }
+.vote-verdict.caught { color: #9be33a; }
+#vote-tally li.imp { outline: 2px solid #ff3b3b; }
+/* results on a phone held sideways: two columns so nothing is cut off */
+@media (orientation: landscape) and (max-height: 500px) {
+  .panel.small.results { width: min(640px, 100%); display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; row-gap: 6px; padding: 12px 14px; }
+  .results h2, .results .res-time, .results #res-sub { grid-column: 1 / -1; margin: 0; }
+  .results .res-time { font-size: 14px; }
+  .results #res-list { grid-column: 1; }
+  .results #res-best { grid-column: 2; grid-row: span 2; }
+  .results #res-hint, .results .row { grid-column: 1; }
+}
+/* outro film: the pixel canvas scaled up, black around it */
+#outro { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; align-items: center; justify-content: center; animation: outro-in 0.8s ease both; }
+#outro canvas { width: 100vw; height: 100vh; object-fit: contain; image-rendering: pixelated; }
+#outro .outro-skip { position: absolute; right: calc(12px + var(--safe-r, 0px)); bottom: calc(10px + var(--safe-b, 0px)); background: none; border: 0; color: #6a6a74; font: 400 8px var(--pix); padding: 8px; opacity: 0; animation: outro-in 0.5s ease 2.5s forwards; cursor: pointer; }
+@keyframes outro-in { from { opacity: 0; } to { opacity: 1; } }
+.vote .hidden { display: none; }
+.vote-btn .swatch { display: inline-block; width: 12px; height: 12px; background: currentColor; box-shadow: 2px 2px 0 #000; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .results #res-best { align-self: start; }
+  .results .best li { padding: 3px 4px; }
+  .results .players li { font-size: 18px; }
+  .vote .panel { width: min(560px, 100%); }
+  .vote-list { display: grid; grid-template-columns: 1fr 1fr; }
+}
