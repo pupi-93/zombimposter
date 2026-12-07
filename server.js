@@ -51,7 +51,7 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server });
 wss.on('connection', (ws) => {
-  const conn = hub.connect((msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); });
+  const conn = hub.connect((msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); }, () => ws.terminate());
   ws.isAlive = true;
   ws.on('pong', () => (ws.isAlive = true));
   ws.on('message', (raw) => {
@@ -63,7 +63,8 @@ wss.on('connection', (ws) => {
   ws.on('close', () => conn.close());
 });
 
-// drop dead connections
+// drop dead connections (silent clients → hub.sweep, broken TCP → ping/pong)
+setInterval(() => hub.sweep(15000), 5000);
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.isAlive) { ws.terminate(); continue; }
