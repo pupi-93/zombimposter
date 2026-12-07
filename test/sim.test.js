@@ -203,7 +203,7 @@ function run(ga, n, input, onEvent) {
     const d = Sim.difficulty(t);
     for (let i = 0; i < 1000; i++) { const k = Sim.pickKind(d, i / 1000); counts[k] = (counts[k] || 0) + 1; }
   }
-  for (let k = 0; k < Sim.KINDS.length; k++) assert.ok(counts[k] > 0, 'kind spawns: ' + k);
+  for (let k = 0; k < Sim.KINDS.length; k++) if (!Sim.KINDS[k].boss) assert.ok(counts[k] > 0, 'kind spawns: ' + k);
   assert.ok(Sim.pickKind(Sim.difficulty(10), 0.99) === 0 && Sim.pickKind(Sim.difficulty(10), 0.05) === 3, 'wave 1: walkers + crawlers');
 }
 
@@ -620,9 +620,97 @@ const difficulty1 = (g) => { const solo = new Game({ flags: 0, seed: g.seed }); 
   assert.ok(a.hp === hp0 && g.heli.alt === 1 && g.heli.x > pad.x + 1000, 'safe in the air, flown away');
   assert.ok(!g.finished() && g.snapshot().g.po.f === Sim.POST.FILM, 'outro film runs before the room ends');
   for (let i = 0; i < 30 * (Sim.POST.FILM + 0.2); i++) g.step();
-  assert.ok(g.finished(), 'no imposter: done after the film');
+  assert.ok(!g.finished() && !g.over && g.stage === 3 && !a.evac && !b.evac, 'no imposter: after the film the nest begins');
+  assert.ok(g.map.nest && a.hp === a.maxHp && !g.truck && g.snapshot().g.ns[0] === 0, 'crash landing: everyone healed, frenzy');
   const snap = g.snapshot();
   assert.ok(JSON.stringify(snap).length < 20000, 'snapshot size');
+}
+
+// level 3 – the nest: frenzy (double XP, loot rain) → the mother (phases, slam, charge, stun) → wipe → won
+{
+  const g = new Game({ random: Sim.mulberry32(21), flags: Sim.FLAGS.ESCAPE });
+  const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B');
+  g.setStage(2); g.gameOver(true);
+  for (let i = 0; i < 30 * (Sim.POST.FILM + 0.2); i++) g.step();
+  assert.strictEqual(g.stage, 3, 'nest');
+  const N = Sim.NEST;
+  a.inv = b.inv = 1e9;
+  const tick = (n, ia, ib) => { for (let i = 0; i < n; i++) { if (a.offer) g.takeCard(a, a.offer[0]); if (b.offer) g.takeCard(b, b.offer[0]); g.pushInput(1, ia || {}); g.pushInput(2, ib || {}); g.step(); } };
+  tick(30 * 6);
+  assert.ok(g.zombies.length >= 8, 'frenzy: the horde pours in: ' + g.zombies.length);
+  assert.ok(g.crates.length >= 2, 'loot rains down: ' + g.crates.length);
+  const xp0 = g.xp, lv0 = g.lvl; g.gainXp(a, 1);
+  assert.ok(g.lvl > lv0 || Math.abs(g.xp - xp0 - 2 / g.crowd()) < 1e-6, 'double XP in the frenzy');
+  g.nest.t = N.FRENZY; tick(1);
+  const m = g.nest.boss;
+  assert.ok(m && m.boss && g.zombies.includes(m) && m.hp === m.maxHp && g.snapshot().g.ns[2] === 1000, 'the mother wakes');
+  const hp1 = m.hp; g.damageZombie(m, 5, 0, 1); assert.strictEqual(m.hp, hp1, 'invulnerable during her entrance');
+  g.zombies = [m]; g.spawnNest = () => {};
+  tick(30 * 3);
+  // phases
+  m.boss.inv = 0; g.damageZombie(m, m.hp - m.maxHp * 0.6, 0, 1);
+  assert.ok(m.boss.ph === 2 && m.boss.mode === 'roar' && g.slowT > 0, 'phase 2 with a roar');
+  // slam: survivors close by get hurt and thrown back
+  a.inv = 0; a.x = m.x + 120; a.y = m.y; const ax = a.x, ahp = a.hp;
+  m.boss = Object.assign(m.boss, { mode: 'slam', t: 0, inv: 0 }); g.stepBoss(m, C.TICK, g.diff(), [a]);
+  assert.ok(a.hp < ahp && a.x > ax + 30, 'slam hurts and knocks back');
+  a.inv = 1e9; a.hp = a.maxHp;
+  // charge into a wall: stunned, takes double damage
+  const ar = g.map.arena; m.x = ar.x0 + 200; m.y = ar.y0 + 400; Object.assign(m.boss, { mode: 'dash', t: 2, dir: Math.PI, hit: [] });
+  for (let i = 0; i < 20 && m.boss.mode === 'dash'; i++) g.stepBoss(m, C.TICK, g.diff(), []);
+  assert.strictEqual(m.boss.mode, 'stun', 'charged into the wall: stunned');
+  const h2 = m.hp; g.damageZombie(m, 3, 0, 1); assert.strictEqual(h2 - m.hp, 6, 'stunned: double damage');
+  // acid fan
+  Object.assign(m.boss, { mode: 'spit', t: 0, vol: 1 }); g.spits = []; g.stepBoss(m, C.TICK, g.diff(), [a]);
+  assert.strictEqual(g.spits.length, N.FAN[2], 'fan of acid');
+  // the kill: no XP afterwards, the brood collapses, round won
+  g.brood(m.x, m.y, 5, 110);
+  m.boss.inv = 0; g.damageZombie(m, 1e6, 0, 1);
+  assert.ok(g.nest.phase === 2 && g.nest.killer === 1 && !g.zombies.includes(m), 'the mother is dead');
+  const lv2 = g.lvl, xp2 = g.xp; g.gainXp(a, 50); assert.ok(g.lvl === lv2 && g.xp === xp2, 'no more level-ups');
+  tick(30 * 7);
+  assert.ok(g.over && g.won && g.zombies.length === 0 && g.finished(), 'everything dies, legend status, room done');
+}
+
+// level 3 with an imposter: the traitor fights for the mother
+{
+  const g = new Game({ random: Sim.mulberry32(22), flags: Sim.FLAGS.ESCAPE | Sim.FLAGS.IMPOSTER });
+  const a = g.addPlayer(1, 'A'), b = g.addPlayer(2, 'B'), t = g.addPlayer(3, 'T');
+  g.imposter = 3;
+  g.setStage(2); g.gameOver(true);
+  for (let i = 0; i < 30 * (Sim.POST.FILM + 0.5); i++) g.step();
+  g.castVote(1, 3); g.castVote(2, 3); g.castVote(3, 1);
+  assert.ok(g.post.vote.result.caught === 1 && !g.finished(), 'caught – but the nest still follows');
+  for (let i = 0; i < 30 * (Sim.POST.REVEAL + 0.2); i++) g.step();
+  assert.ok(g.stage === 3 && t.traitor && g.traitor === 3 && t.maxHp === Sim.NEST.T_HP_CAUGHT, 'the imposter turns – weakened when caught');
+  assert.ok(Math.hypot(t.x - g.map.nest.x, t.y - g.map.nest.y) < 400 && t.y < a.y - 800, 'starts at the hive, far from the survivors');
+  g.zombies = []; g.spawnNest = () => {}; g.nest.lootT = 1e9; g.crates = [];
+  const z = g.spawnZombie(t.x + 30, t.y, 0); z.speedMul = 0;
+  const thp = t.hp; t.inv = 0;
+  for (let i = 0; i < 30; i++) { g.pushInput(3, {}); g.step(); }
+  assert.ok(t.hp === thp, 'zombies leave the traitor alone');
+  g.zombies = [];
+  // claws
+  a.inv = 0; a.x = t.x + 40; a.y = t.y; const ahp = a.hp;
+  g.pushInput(3, { ax: 1, fire: true }); g.step();
+  assert.ok(a.hp < ahp, 'claw hits a survivor');
+  // call the horde
+  t.callCd = 0; g.pushInput(3, { use: true }); g.step();
+  assert.ok(g.zombies.length >= 3 && g.zombies.every((q) => q.kind === 1), 'calls runners');
+  assert.ok(t.callCd > 10, 'call on cooldown');
+  g.zombies = [];
+  // survivors shoot him: no down state, he dies and comes back
+  t.inv = 0; t.hp = 5; a.x = t.x - 100; a.y = t.y; a.a = 0;
+  for (let i = 0; i < 30 && !t.dead; i++) { g.pushInput(1, { ax: 1, fire: true }); g.pushInput(3, {}); g.step(); }
+  assert.ok(t.dead && !t.down && t.respawnT > 0, 'traitor killed (no bleed-out)');
+  for (let i = 0; i < 30 * (Sim.NEST.T_RESPAWN + 1); i++) { g.pushInput(3, {}); g.step(); }
+  assert.ok(!t.dead && Math.hypot(t.x - g.map.nest.x, t.y - g.map.nest.y) < 400, 'back at the hive');
+  assert.ok(g.snapshot().p.find((q) => q.id === 3).tr === 1 && g.snapshot().g.ns[5] === 3, 'traitor in the snapshot');
+  // the survivors fall: the traitor wins
+  for (const p of [a, b]) { p.inv = 0; p.lives = 0; p.dead = true; }
+  g.step();
+  const go = g.snapshot().e.find((e) => e.t === 'gameover');
+  assert.ok(g.over && !g.won && go && go.tw === 3 && g.finished(), 'traitor wins');
 }
 
 // weapon crates: on the map from the start (one in the police station), hold E → weapon in the slot, loud; full slot swaps

@@ -64,6 +64,7 @@
     { name: 'Spucker', r: 14, hp: 4, speed: 0.85, dmg: 8, push: 8, xp: 2 },
     { name: 'Platzer', r: 19, hp: 5, speed: 0.7, dmg: 0, push: 3, xp: 2 },
     { name: 'Schreier', r: 13, hp: 3, speed: 1.15, dmg: 6, push: 11, xp: 2 },
+    { name: 'Die Mutter', r: 50, hp: 420, speed: 0.78, dmg: 40, push: 0, xp: 1, boss: 1 }, // the end boss of the nest (level 3)
   ];
   const Z = {
     SPIT_RANGE: 330, SPIT_WIND: 0.55, SPIT_CD: 2.6, SPIT_SPEED: 360, SPIT_LIFE: 1.3, SPIT_DMG: 16,
@@ -155,6 +156,17 @@
     { id: 'dark', name: 'Stromausfall', desc: 'Ein laufender Generator geht aus', max: 3, need: (g) => g.has(FLAGS.GENERATORS) && g.map.gens.some((q) => q.on) },
     { id: 'crawl', name: 'Kriecher', desc: '3 Kriecher legen sich nahe eines Überlebenden hin', max: 3 },
   ];
+  // level 3 – the nest: a crash landing in the middle of the hive. First a frenzy (waves of easy kills,
+  // double XP, loot raining down), then the mother of them all. In imposter rounds the imposter
+  // fights on her side as the traitor: a fast mutant with claws who can call the horde.
+  const NEST = {
+    FRENZY: 32, LOOT_EVERY: 7, LOOT_BOSS: 12,
+    BOSS_HP: 340, BOSS_PER: 0.5, // HP and + per extra survivor
+    SLAM_R: 270, SLAM_DMG: 28, SLAM_KB: 110, MELEE: 40,
+    CHARGE_V: 800, CHARGE_T: 0.8, CHARGE_DMG: 34, STUN: 1.9,
+    FAN: [0, 7, 7, 11], CD: [0, 2.6, 2.0, 1.35], ROAR: 2.2,
+    T_HP: 500, T_HP_CAUGHT: 300, T_CLAW: 22, T_CLAW_R: 74, T_CLAW_CD: 0.5, T_BULLET: 9, T_RESPAWN: 10, T_CALL_CD: 14, T_SPEED: 1.12,
+  };
   // after the round: the outro film (won rounds), then – in imposter rounds – everybody votes who it was
   const POST = { FILM: 24, VOTE: 30, REVEAL: 7 };
   const xpNeed = (lvl) => 5 + 4 * (lvl - 1); // XP for the next level
@@ -180,7 +192,7 @@
   const BLAST_SRC = ['bloater', 'barrel', 'pump'];
 
   // what a zombie is doing right now (sent to clients so they can animate the telegraph)
-  const ACT = { NONE: 0, SPIT: 1, FUSE: 2, SCREAM: 3 };
+  const ACT = { NONE: 0, SPIT: 1, FUSE: 2, SCREAM: 3, SLAM: 4, CHARGE: 5 };
 
   const WAVES = [
     { title: 'WELLE 1', sub: 'Bleib im Licht. Nicht jede Leiche ist tot.' },
@@ -291,6 +303,7 @@
     const has = (f) => !!(flags & f);
     if (has(FLAGS.ESCAPE) && stage === 1) return buildRoadMap(seed, flags);
     if (has(FLAGS.ESCAPE) && stage === 2) return buildBaseMap(seed, flags);
+    if (has(FLAGS.ESCAPE) && stage === 3) return buildNestMap(seed, flags);
     const W = C.W, H = C.H, SW = 90, T = WALL;
     const rnd = mulberry32(seed);
     const solids = [], lights = [], zones = [], alleys = [], interiors = [];
@@ -967,6 +980,64 @@
       barrels: [],
     });
   }
+  // level 3: the nest – a walled quarantine yard around the hive; the dead pour in through four gates
+  function buildNestMap(seed, flags) {
+    const W = C.W, H = C.H, T = 28, GATE = 170;
+    const rnd = mulberry32((seed ^ 0x4e57) >>> 0);
+    const solids = [], lights = [], decals = [], zombieSpawns = [];
+    const S = (x, y, w, h, kind, extra) => { const s2 = Object.assign({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), kind }, extra || {}); solids.push(s2); return s2; };
+    S(-200, -200, W + 400, 200, 'border'); S(-200, H, W + 400, 200, 'border'); S(-200, 0, 200, H, 'border'); S(W, 0, 200, H, 'border');
+    const X0 = 1800, X1 = 4200, Y0 = 800, Y1 = 3200, CX = 3000, CY = 2000;
+    // the wall with a gate in the middle of every side
+    S(X0, Y0, CX - GATE / 2 - X0, T, 'wall'); S(CX + GATE / 2, Y0, X1 - CX - GATE / 2, T, 'wall');
+    S(X0, Y1 - T, CX - GATE / 2 - X0, T, 'wall'); S(CX + GATE / 2, Y1 - T, X1 - CX - GATE / 2, T, 'wall');
+    S(X0, Y0, T, CY - GATE / 2 - Y0, 'wall'); S(X0, CY + GATE / 2, T, Y1 - CY - GATE / 2, 'wall');
+    S(X1 - T, Y0, T, CY - GATE / 2 - Y0, 'wall'); S(X1 - T, CY + GATE / 2, T, Y1 - CY - GATE / 2, 'wall');
+    const gates = [{ x: CX, y: Y0, ox: 0, oy: -1 }, { x: CX, y: Y1, ox: 0, oy: 1 }, { x: X0, y: CY, ox: -1, oy: 0 }, { x: X1, y: CY, ox: 1, oy: 0 }];
+    // cover: containers, barriers, a burnt-out truck, burning wrecks
+    S(CX - 700, CY - 420, 260, 90, 'container', { color: '#2f4a5a' }); S(CX + 440, CY - 420, 260, 90, 'container', { color: '#6a3a22' });
+    S(CX - 700, CY + 360, 260, 90, 'container', { color: '#3e5a43' }); S(CX + 440, CY + 360, 260, 90, 'container', { color: '#4a4a52' });
+    for (const [x, y, w, h] of [[CX - 980, CY - 40, 30, 120], [CX + 950, CY - 40, 30, 120], [CX - 140, CY + 760, 120, 30], [CX + 60, CY + 760, 120, 30], [CX - 360, CY - 820, 120, 30], [CX + 240, CY - 820, 120, 30]]) S(x, y, w, h, 'barrier');
+    const cols = ['#5b3a2e', '#38455c', '#6b6b63', '#702b2b'];
+    for (const [x, y, burning] of [[CX - 900, CY + 820, 1], [CX + 880, CY - 860, 1], [CX + 900, CY + 700, 0], [CX - 860, CY - 780, 0]]) {
+      S(x - 45, y - 22, 90, 44, 'car', { color: cols[(rnd() * cols.length) | 0], burning });
+      if (burning) lights.push({ x, y, r: 260, kind: 'fire', wreck: 1 });
+    }
+    // red barrels in clusters: chain them into the horde (or into the mother)
+    const xb = [];
+    for (const [x, y] of [[CX - 520, CY - 120], [CX + 520, CY + 80], [CX - 220, CY + 560], [CX + 260, CY - 600], [CX - 1000, CY + 450], [CX + 1000, CY - 450]]) {
+      for (let k = 0; k < 3; k++) xb.push(S(x + (k % 2) * 34 - 17, y + Math.floor(k / 2) * 34 - 17, 26, 26, 'xbarrel', { hp: 2 }));
+    }
+    // fire barrels and floodlights
+    for (const [x, y] of [[X0 + 90, Y0 + 90], [X1 - 90, Y0 + 90], [X0 + 90, Y1 - 90], [X1 - 90, Y1 - 90]]) lights.push({ x, y, r: 520, kind: 'lamp', post: 1, flood: 1 });
+    for (const [x, y] of [[CX - 300, CY - 300], [CX + 300, CY + 300], [CX - 300, CY + 300], [CX + 300, CY - 300]]) { lights.push({ x, y, r: 230, kind: 'fire' }); S(x - 15, y - 15, 30, 30, 'barrel'); }
+    // the hive in the north: slime, bones, blood
+    const NX = CX, NY = CY - 520;
+    lights.push({ x: NX, y: NY, r: 360, kind: 'lamp', post: 0, inner: 1, green: 1 });
+    for (let i = 0; i < 140; i++) { const a = rnd() * 6.28, r = rnd() * 330; decals.push({ x: NX + Math.cos(a) * r * 1.3, y: NY + Math.sin(a) * r, k: rnd() < 0.55 ? 'blood' : rnd() < 0.5 ? 'oil' : 'debris', r: 8 + rnd() * 30, a: rnd() * 6.28, s: rnd() }); }
+    for (let i = 0; i < 120; i++) decals.push({ x: X0 + rnd() * (X1 - X0), y: Y0 + rnd() * (Y1 - Y0), k: rnd() < 0.4 ? 'crack' : rnd() < 0.6 ? 'blood' : 'debris', r: 6 + rnd() * 22, a: rnd() * 6.28, s: rnd() });
+    // the dead come through the gates
+    for (const g of gates) for (let i = 0; i < 30; i++) {
+      const out = 120 + rnd() * 360, side = (rnd() - 0.5) * 320;
+      const x = g.x + g.ox * out + (g.ox ? 0 : side), y = g.y + g.oy * out + (g.oy ? 0 : side);
+      if (x > 60 && y > 60 && x < W - 60 && y < H - 60) zombieSpawns.push({ x: Math.round(x), y: Math.round(y), gate: gates.indexOf(g) });
+    }
+    // trees outside the wall
+    for (let i = 0; i < 4000; i++) {
+      const x = 40 + rnd() * (W - 80), y = 40 + rnd() * (H - 80);
+      if (x > X0 - 300 && x < X1 + 300 && y > Y0 - 300 && y < Y1 + 300) continue;
+      if (solids.some((q) => q.kind === 'tree' && Math.abs(q.x - x) < 110 && Math.abs(q.y - y) < 110)) continue;
+      if (solids.length > 420) break;
+      S(x - 18, y - 18, 36, 36, 'tree', { s: rnd() });
+    }
+    const playerSpawns = [[-60, 0], [60, 0], [-120, 60], [120, 60], [-30, 110], [30, 110]].map(([dx, dy]) => ({ x: CX + dx, y: Y1 - 330 + dy }));
+    return finishMap({
+      seed, flags, weather: 'clear', stage: 3, rural: 1, solids, lights, decals, roads: [], SW: 40, interiors: [], doors: [], builds: [],
+      zones: [{ kind: 'field', x: 0, y: 0, w: W, h: H }, { kind: 'yard', x: X0, y: Y0, w: X1 - X0, h: Y1 - Y0 }],
+      playerSpawns, zombieSpawns, spawn: playerSpawns[0], barrels: xb, gates, nest: { x: NX, y: NY }, arena: { x0: X0 + T, y0: Y0 + T, x1: X1 - T, y1: Y1 - T },
+    });
+  }
+
   // nearest point on a polyline: distance along it and the total length
   function pathNear(path, x, y) {
     let total = 0, best = 1e18, at = 0;
@@ -1294,6 +1365,7 @@
       return me;
     }
     baseDiff() {
+      if (this.stage === 3) return Object.assign(difficulty(C.ROUND * 0.8), { horde: false, target: 20, spawnEvery: 1.5, hunt: 1 });
       if (this.stage === 1) {
         const pr = this.truck ? pathProgress(this.map, this.truck.x, this.truck.y) : 0;
         return Object.assign(difficulty(C.ROUND * (0.5 + 0.45 * pr)), { horde: false, target: 50 + Math.round(30 * pr), spawnEvery: 1.4 - 0.7 * pr, hunt: 0.9 });
@@ -1310,6 +1382,7 @@
       dt = dt || C.TICK;
       MAP = this.map;
       if (this.over && this.post) { this.stepPost(dt); return; } // the round is over: film, vote, reveal
+      if (this.slowT > 0) { this.slowT -= dt; dt *= 0.35; } // slow motion: boss intro, phase changes, the kill
       // level-up cards: the whole round freezes until everybody has picked
       if (this.stepCards(dt)) return;
       this.stepSabHints(dt);
@@ -1328,14 +1401,15 @@
       this.stepSpits(dt, d);
       this.stepZombies(dt, d);
       if (this.truck) this.stepTruck(dt, d);
-      if (this.escape && !this.over) this.stepEscape(dt, d);
+      if (this.escape && !this.over && this.stage < 3) this.stepEscape(dt, d);
+      if (this.stage === 3 && !this.over) this.stepNest(dt, d);
       this.stepWorld(dt, d);
       if (!this.over) this.spawnWaves(dt, d);
       if (!this.over && (this.stage === 0 || (this.stage === 2 && this.base && (this.base.phase === 1 || this.base.phase === 2)))) this.direct(dt, d);
       if (!this.over) this.stepPickups(dt);
       if (!this.over) this.stepCrates(dt);
       // nobody left standing to help: everyone on the ground bleeds out at once
-      const all = [...this.players.values()];
+      const all = [...this.players.values()].filter((p) => !p.traitor); // the traitor doesn't count as a survivor
       if (all.some((p) => p.down) && !all.some(standing)) for (const p of all) if (p.down) this.bleedOut(p, d);
       // overrun: everyone is out of lives
       if (!this.over && all.length && all.every((p) => p.dead && p.lives <= 0)) {
@@ -1345,9 +1419,12 @@
     gameOver(win) {
       this.over = true; this.won = win;
       // what comes after: the outro film for a win, the vote in imposter rounds
-      const film = win ? POST.FILM : 0;
-      this.post = { t: 0, film, roster: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci })), vote: this.imposter != null ? { open: film, votes: new Map(), result: null, doneT: 0 } : null };
-      this.emit({ t: 'gameover', win: win ? 1 : 0, st: this.stage, time: Math.round(this.time), stats: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci, k: p.kills, d: p.deaths, b: p.bestCombo, l: p.lvl })) });
+      // escaped by helicopter: film, vote, then level 3 (the nest) follows; the nest itself ends the game
+      const nestNext = win && this.escape && this.stage === 2, inNest = this.stage === 3;
+      const film = win && !inNest ? POST.FILM : 0;
+      this.post = { t: 0, film, next: nestNext ? 3 : 0, roster: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci })), vote: this.imposter != null && !inNest ? { open: film, votes: new Map(), result: null, doneT: 0 } : null };
+      const tw = inNest && this.traitor != null && !win ? this.traitor : 0;
+      this.emit({ t: 'gameover', win: win ? 1 : 0, next: this.post.next, tw, tr: inNest ? this.traitor || 0 : 0, st: this.stage, time: Math.round(this.time), stats: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, c: p.ci, k: p.kills, d: p.deaths, b: p.bestCombo, l: p.lvl })) });
     }
 
     // ---- after the round
@@ -1357,12 +1434,14 @@
       for (const p of this.players.values()) p.inputs.length = 0;
       const v = P.vote;
       if (v && !v.result && P.t >= v.open + POST.VOTE) this.resolveVote();
+      if (P.next && (v ? v.result && P.t >= v.doneT : P.t >= P.film)) this.startNest(v && v.result ? v.result.caught : 0);
     }
     // the round is over and everything after it has played out: the room can go back to the lobby
     finished() {
       if (!this.over) return false;
       const P = this.post;
       if (!P) return true;
+      if (P.next) return false;
       if (P.vote) return !!P.vote.result && P.t >= P.vote.doneT;
       return P.t >= P.film;
     }
@@ -1387,6 +1466,7 @@
 
     spawnWaves(dt, d) {
       if (this.stage === 1) return this.spawnRoad(dt, d);
+      if (this.stage === 3) return this.spawnNest(dt, d);
       if (this.stage === 2 && this.base && this.base.phase === 3) return;
       this.spawnT -= dt;
       if (this.spawnT > 0 || this.zombies.length >= d.target) return;
@@ -1494,6 +1574,7 @@
         if (p.respawnT <= 0) {
           const sp = this.safeSpawn();
           Object.assign(p, { dead: false, hp: p.maxHp, ammo: p.mag, reloadT: 0, x: sp.x, y: sp.y, inv: C.SPAWN_INVULN, calmT: 0, dirT: 3 });
+          if (p.traitor) this.placeTraitor(p);
           if (this.stage === 1) this.seatPlayer(p);
           this.emit({ t: 'spawn', id: p.id, x: p.x, y: p.y });
         }
@@ -1522,13 +1603,14 @@
       }
       for (let i = this.pickups.length - 1; i >= 0; i--) {
         const k = this.pickups[i];
-        if (Math.hypot(k.x - p.x, k.y - p.y) > WORLD.PICK_R || p.lives >= this.lv.livesMax) continue;
+        if (p.traitor || Math.hypot(k.x - p.x, k.y - p.y) > WORLD.PICK_R || p.lives >= this.lv.livesMax) continue;
         this.pickups.splice(i, 1);
         p.lives++;
         this.emit({ t: 'life', id: p.id, x: k.x, y: k.y, n: p.lives });
       }
       const seated = p.seat != null;
       if (!seated) for (const b of batch) movePlayer(p, b.mx, b.my, dt);
+      if (p.traitor) return this.stepTraitor(p, inp, dt, d);
       this.usePlayer(p, inp.use, dt);
       const am = Math.hypot(inp.ax, inp.ay);
       if (p.seat === 0) { p.a = this.truck.a; return; } // the driver drives – no shooting
@@ -1670,10 +1752,12 @@
 
     // ---- level-up cards (the team shares one XP pool and level)
     gainXp(p, n) {
-      this.xp += (n * p.xpMul) / this.crowd();
+      if (p.traitor) return;
+      if (this.nest && this.nest.phase >= 2) return;
+      this.xp += (n * p.xpMul * (this.nest && this.nest.phase === 0 ? 2 : 1)) / this.crowd();
       while (this.xp >= xpNeed(this.lvl)) {
         this.xp -= xpNeed(this.lvl); this.lvl++;
-        for (const q of this.players.values()) q.pendLv++;
+        for (const q of this.players.values()) if (!q.traitor) q.pendLv++;
         this.emit({ t: 'lvl', id: p.id, l: this.lvl });
       }
       for (const q of this.players.values()) { q.lvl = this.lvl; q.xp = this.xp; }
@@ -1681,6 +1765,7 @@
     }
     // level-ups wait while anyone's weapon runs – no pause in the middle of the harvest
     dealCards() {
+      if (this.nest && this.nest.phase >= 2) return;
       for (const q of this.players.values()) if (q.wpn >= 0) return;
       for (const q of this.players.values()) if (!q.offer && q.pendLv > 0) this.offerCards(q);
     }
@@ -1805,7 +1890,7 @@
       else this.crates.splice(this.crates.indexOf(c), 1);
     }
     stepCrates(dt) {
-      if (this.stage === 1) return;
+      if (this.stage === 1 || this.stage === 3) return;
       if ((this.crateT -= dt) <= 0) {
         this.crateT = WORLD.CRATE_EVERY;
         if (this.crates.filter((c) => !c.pol).length < WORLD.CRATE_ON_MAP) this.dropCrate();
@@ -1977,8 +2062,22 @@
           const t = segCircle(b.x, b.y, dx, dy, z.x, z.y, z.r + (b.fl ? 8 : 2));
           if (t >= 0 && t < bestT) { bestT = t; hitZ = z; hitWall = false; }
         }
+        let hitT = null;
+        if (this.traitor != null) {
+          const tp = this.players.get(this.traitor);
+          if (tp && standing(tp) && tp.id !== b.owner && !(b.hits && b.hits.includes(-tp.id))) {
+            const t = segCircle(b.x, b.y, dx, dy, tp.x, tp.y, C.PR + 4);
+            if (t >= 0 && t < bestT) { bestT = t; hitT = tp; hitZ = null; hitWall = false; }
+          }
+        }
         if (bestT <= 1) {
           const hx = b.x + dx * bestT, hy = b.y + dy * bestT;
+          if (hitT) {
+            this.emit({ t: 'hit', id: -hitT.id, x: hx, y: hy, a: Math.atan2(b.vy, b.vx), by: b.owner });
+            this.hurtTraitor(hitT, Math.round((b.dmg || 1) * NEST.T_BULLET * (b.fl ? 0.5 : 1)), 'p' + b.owner, b.owner);
+            if (b.pierce > 0) { b.pierce--; (b.hits || (b.hits = [])).push(-hitT.id); b.x = hx; b.y = hy; b.life -= dt * bestT; if (b.life > 0) out.push(b); }
+            continue;
+          }
           if (hitZ) {
             this.hitZombie(hitZ, b, hx, hy);
             if (b.pierce > 0) { // keeps going: continue from the hit point next tick
@@ -2020,12 +2119,14 @@
     // src: what did it – pistol, a weapon id, burn, chain, bloater/barrel/pump, fire, truck, mg
     damageZombie(z, dmg, a, by, src) {
       if (z.hp <= 0) return;
+      if (z.boss) { dmg = this.bossDamage(z, dmg, by); if (dmg <= 0) return; }
       if (this.tracker) this.track({ t: 'zdmg', by, s: src || '?', n: Math.min(dmg, z.hp) });
       z.hp -= dmg;
       const push = KINDS[z.kind].push * Math.min(3, dmg);
       z.x += Math.cos(a) * push; z.y += Math.sin(a) * push;
       collideCircle(z, z.r);
-      if (z.act === ACT.SPIT) { z.act = ACT.NONE; z.abilityCd = 1; } // a hit interrupts the spit
+      if (z.act === ACT.SPIT && !z.boss) { z.act = ACT.NONE; z.abilityCd = 1; } // a hit interrupts the spit
+      if (z.boss) this.bossPhase(z);
       if (z.hp > 0) return;
       const i = this.zombies.indexOf(z);
       if (i >= 0) this.zombies.splice(i, 1);
@@ -2043,6 +2144,7 @@
         if (shooter.vamp && standing(shooter)) shooter.hp = Math.min(shooter.maxHp, shooter.hp + shooter.vamp);
       }
       this.emit({ t: 'zdie', id: z.id, x: z.x, y: z.y, a, by, k: z.kind, s: src || '?', cb, xp: Math.round(xp * (shooter ? shooter.xpMul : 1) * 10) / 10 });
+      if (z.boss) this.bossDown(z, by);
       if (z.kind === 5) this.explode(z, by);
       else if (shooter && shooter.chainP && this.rnd() < shooter.chainP) this.pop(z.x, z.y, by);
     }
@@ -2130,6 +2232,7 @@
     // src: z0…z6 (zombie kind, melee), spit, bloater, barrel, pump, fire
     hurtPlayer(p, dmg, d, src) {
       if (!standing(p) || p.inv > 0 || dmg <= 0) return;
+      if (p.traitor) return this.hurtTraitor(p, dmg, src);
       if (p.seat === 0 || p.seat === 1) dmg = Math.max(1, Math.round(dmg * 0.6)); // the cab protects
       const hp0 = p.hp;
       p.hp -= dmg;
@@ -2152,9 +2255,9 @@
         s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
         let hit = null;
         for (const p of this.players.values()) {
-          if (standing(p) && Math.hypot(p.x - s.x, p.y - s.y) < C.PR + 7) { hit = p; break; }
+          if (standing(p) && !p.traitor && Math.hypot(p.x - s.x, p.y - s.y) < C.PR + (s.big ? 12 : 7)) { hit = p; break; }
         }
-        if (hit) { this.hurtPlayer(hit, Math.round(Z.SPIT_DMG * d.dmg), d, 'spit'); this.emit({ t: 'acid', x: Math.round(s.x), y: Math.round(s.y), p: 1 }); continue; }
+        if (hit) { this.hurtPlayer(hit, Math.round((s.dmg || Z.SPIT_DMG) * d.dmg), d, s.big ? 'z7' : 'spit'); this.emit({ t: 'acid', x: Math.round(s.x), y: Math.round(s.y), p: 1 }); continue; }
         if (s.life <= 0 || pointBlocked(s.x, s.y, 3)) { this.emit({ t: 'acid', x: Math.round(s.x), y: Math.round(s.y) }); continue; }
         out.push(s);
       }
@@ -2162,10 +2265,11 @@
     }
 
     stepZombies(dt, d) {
-      const players = [...this.players.values()].filter(standing);
+      const players = [...this.players.values()].filter((p) => standing(p) && !p.traitor);
       const sight = C.Z_SIGHT * d.sight * (this.map.weather === 'fog' ? 0.75 : 1); // fog hides you
       for (const z of [...this.zombies]) {
         if (z.hp <= 0) continue; // burst by a chain explosion this tick
+        if (z.boss) { this.stepBoss(z, dt, d, players); continue; }
         const K = KINDS[z.kind];
         z.atkCd -= dt; z.abilityCd -= dt; z.rage -= dt;
         // ---- perception (crawlers lie low: they barely see, but hear and feel you up close)
@@ -2647,6 +2751,291 @@
       this.emit({ t: 'stage', n });
     }
 
+    // ================================================================ level 3: the nest
+    // after the vote: crash landing in the middle of the hive. Everyone back up, the imposter turns
+    startNest(caught) {
+      this.post = null; this.over = false; this.won = false;
+      this.stage = 3; this.stageT = 0;
+      this.map = buildMap(this.seed, this.flags, 3); MAP = this.map;
+      this.zombies = []; this.bullets = []; this.spits = []; this.pickups = []; this.fires = []; this.items = []; this.crates = []; this.packs = [];
+      this.heli = null; this.truck = null; this.base = null; this.medLeft = -1; this.horde = false; this.spawnT = 2.5; this.lifeT = WORLD.LIFE_EVERY;
+      const imp = this.imposter != null ? this.players.get(this.imposter) : null;
+      this.traitor = imp ? imp.id : null;
+      let i = 0;
+      for (const p of this.players.values()) {
+        Object.assign(p, { evac: false, dead: false, down: false, bleedT: 0, revP: 0, seat: null, carry: null, slow: 1, reloadT: 0, useP: 0, useTgt: null, useOn: false, offer: null, pendLv: 0, inv: 3, combo: 0, comboT: 0 });
+        p.lives = Math.max(1, Math.min(this.lv.livesMax, p.lives + 1));
+        if (p === imp) {
+          Object.assign(p, { traitor: true, maxHp: caught ? NEST.T_HP_CAUGHT : NEST.T_HP, spd: NEST.T_SPEED, weapon: -1, wpn: -1, wpnT: 0, clawCd: 0, callCd: 5, lives: 99, regenAcc: 0, caught: caught ? 1 : 0 });
+          p.hp = p.maxHp;
+          this.placeTraitor(p);
+        } else {
+          p.hp = p.maxHp; p.ammo = p.mag;
+          const sp = this.map.playerSpawns[i++ % this.map.playerSpawns.length];
+          p.x = sp.x; p.y = sp.y; p.a = -Math.PI / 2;
+        }
+      }
+      this.nest = { phase: 0, t: 0, lootT: 2, wipeT: 0, endT: 0, killer: 0 };
+      // a welcome present: a gun for everyone to start the frenzy with
+      for (const p of this.players.values()) if (!p.traitor) this.lootDrop(p);
+      this.emit({ t: 'stage', n: 3, tr: this.traitor || 0, ca: caught ? 1 : 0 });
+    }
+    placeTraitor(p) {
+      const N = this.map.nest;
+      for (let k = 0; k < 20; k++) {
+        const x = N.x + (this.rnd() - 0.5) * 260, y = N.y + 120 + this.rnd() * 160;
+        if (!pointBlocked(x, y, C.PR + 2)) { p.x = x; p.y = y; break; }
+      }
+      p.a = Math.PI / 2;
+    }
+    humans() { return [...this.players.values()].filter((p) => !p.traitor); }
+    // a weapon crate drops from the sky near a survivor (or onto a given one)
+    lootDrop(near) {
+      const A = this.map.arena, hs = this.humans().filter(standing);
+      const h = near || hs[Math.floor(this.rnd() * hs.length)];
+      if (!h || this.crates.length >= 6) return null;
+      for (let k = 0; k < 30; k++) {
+        const a = this.rnd() * Math.PI * 2, r = near ? 70 + this.rnd() * 60 : 180 + this.rnd() * 320;
+        const x = clamp(h.x + Math.cos(a) * r, A.x0 + 40, A.x1 - 40), y = clamp(h.y + Math.sin(a) * r, A.y0 + 40, A.y1 - 40);
+        if (pointBlocked(x, y, 20) || this.crates.some((c) => Math.hypot(c.x - x, c.y - y) < 120)) continue;
+        const c = { id: this.nextId++, x: Math.round(x), y: Math.round(y), w: Math.floor(this.rnd() * WEAPONS.length), pol: 0 };
+        this.crates.push(c);
+        this.emit({ t: 'loot', x: c.x, y: c.y });
+        return c;
+      }
+      return null;
+    }
+    stepNest(dt, d) {
+      const N = this.nest;
+      N.t += dt;
+      if (N.phase < 2 && (N.lootT -= dt) <= 0) { N.lootT = N.phase === 0 ? NEST.LOOT_EVERY : NEST.LOOT_BOSS; this.lootDrop(); }
+      if (N.phase === 0 && N.t >= NEST.FRENZY) this.wakeMother(d);
+      if (N.phase === 2) {
+        // the mother is dead: her brood collapses, one after another
+        if ((N.wipeT -= dt) <= 0 && this.zombies.length) {
+          N.wipeT = 0.07;
+          const b = this.map.nest;
+          this.zombies.sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y) - Math.hypot(q.x - b.x, q.y - b.y));
+          for (const z of this.zombies.slice(0, 2)) this.damageZombie(z, 999, 0, 0, 'wipe');
+        }
+        if ((N.endT -= dt) <= 0) this.gameOver(true);
+      }
+    }
+    wakeMother(d) {
+      const N = this.nest, nb = this.map.nest, n = Math.max(1, this.humans().length);
+      N.phase = 1; N.t = 0; N.lootT = 4;
+      const hp = Math.round(NEST.BOSS_HP * (1 + NEST.BOSS_PER * (n - 1)) * [0.6, 0.8, 1][this.level] * (1 + 0.03 * (this.lvl - 1)));
+      const z = this.spawnZombie(nb.x, nb.y, 7, d);
+      Object.assign(z, { hp, maxHp: hp, state: 1, a: Math.PI / 2 });
+      z.boss = { ph: 1, mode: 'intro', t: 2.6, cd: 1.5, inv: 2.6, sum: 10, acc: 0, dir: 0, hit: null, vol: 0 };
+      z.act = ACT.SCREAM;
+      N.boss = z;
+      this.slowT = 1.1;
+      this.emit({ t: 'boss', id: z.id, x: Math.round(z.x), y: Math.round(z.y), hp });
+    }
+    spawnNest(dt, d) {
+      const N = this.nest;
+      if (N.phase === 2) return;
+      this.spawnT -= dt;
+      const n = this.humans().length, f = [0.6, 0.8, 1][this.level];
+      const cap = N.phase === 0 ? Math.round((24 + 10 * n) * (0.7 + 0.3 * f)) : Math.round((8 + 3 * n) * f);
+      if (this.spawnT > 0 || this.zombies.length >= cap) return;
+      this.spawnT = N.phase === 0 ? 0.45 / (0.6 + 0.4 * f) : 2.4;
+      const hs = this.humans().filter(standing);
+      if (!hs.length) return;
+      const g = this.map.gates[Math.floor(this.rnd() * this.map.gates.length)];
+      const pts = this.map.zombieSpawns.filter((q) => q.gate === this.map.gates.indexOf(g));
+      for (let k = 0, m = N.phase === 0 ? 2 + Math.floor(this.rnd() * 3) : 1 + Math.floor(this.rnd() * 2); k < m && pts.length; k++) {
+        const q = pts[Math.floor(this.rnd() * pts.length)];
+        const r = this.rnd();
+        const kind = N.phase === 0 ? (r < 0.5 ? 0 : r < 0.82 ? 1 : r < 0.92 ? 5 : 2) : (r < 0.6 ? 1 : r < 0.85 ? 0 : 5);
+        const z = this.spawnZombie(q.x + (this.rnd() - 0.5) * 30, q.y + (this.rnd() - 0.5) * 30, kind, d);
+        const h = hs[Math.floor(this.rnd() * hs.length)];
+        z.state = 2; z.hunt = h.id; z.lx = h.x; z.ly = h.y; z.searchT = 30;
+      }
+    }
+
+    // ---- the mother: walks you down, slams the ground, spits acid fans, charges, screams for help
+    stepBoss(z, dt, d, players) {
+      const B = z.boss, K = KINDS[7];
+      B.t -= dt; B.cd -= dt; B.sum -= dt; z.atkCd -= dt;
+      if (B.inv > 0) B.inv -= dt;
+      if (B.acc > 0) { this.emit({ t: 'bdmg', n: Math.round(B.acc * 10) / 10, x: Math.round(z.x), y: Math.round(z.y - z.r), s: B.mode === 'stun' ? 1 : 0 }); B.acc = 0; }
+      let tgt = null, bd = 1e9;
+      for (const p of players) { const dd = Math.hypot(p.x - z.x, p.y - z.y); if (dd < bd) { bd = dd; tgt = p; } }
+      const turn = (a, k) => { z.a += angDiff(a, z.a) * Math.min(1, dt * k); };
+      const ta = tgt ? Math.atan2(tgt.y - z.y, tgt.x - z.x) : z.a;
+      const ph = B.ph, fast = 1 + 0.18 * (ph - 1);
+      const go = (mode, t, act) => { B.mode = mode; B.t = t; z.act = act || ACT.NONE; };
+      switch (B.mode) {
+        case 'intro': case 'roar': case 'stun':
+          if (B.t <= 0) { go('walk', 0); B.cd = B.mode === 'stun' ? 0.4 : 0.8; }
+          if (B.mode !== 'stun') turn(ta, 3);
+          break;
+        case 'walk': {
+          if (!tgt) break;
+          turn(ta, 4);
+          if (bd > z.r + C.PR + 4) {
+            const spd = C.Z_CHASE * K.speed * fast * (0.85 + 0.15 * d.speed);
+            z.x += Math.cos(z.a) * spd * dt; z.y += Math.sin(z.a) * spd * dt;
+            collideCircle(z, z.r);
+          }
+          if (bd < z.r + C.PR + NEST.MELEE && z.atkCd <= 0) {
+            z.atkCd = 1.2 / fast;
+            this.emit({ t: 'zatk', id: z.id, k: 7 });
+            this.hurtPlayer(tgt, Math.round(K.dmg * 0.6 * d.dmg), d, 'z7');
+            this.knock(tgt, ta, 60);
+          }
+          if (B.cd > 0) break;
+          const r = this.rnd(), los = lineOfSight(z.x, z.y, tgt.x, tgt.y);
+          if (bd < NEST.SLAM_R * 0.7 && r < 0.55) go('slam', ph === 3 ? 0.7 : 0.95, ACT.SLAM);
+          else if (B.sum <= 0 && r < 0.8) go('summon', 0.8, ACT.SCREAM);
+          else if (bd > 280 && los && r < 0.62) { go('aim', ph === 3 ? 0.6 : 0.8, ACT.CHARGE); B.dir = ta; }
+          else if (los) { go('spit', 0.55, ACT.SPIT); B.vol = ph === 3 ? 2 : 1; }
+          else B.cd = 0.3;
+          break;
+        }
+        case 'slam':
+          if (B.t > 0) break;
+          this.emit({ t: 'slam', id: z.id, x: Math.round(z.x), y: Math.round(z.y), r: NEST.SLAM_R });
+          for (const p of players) {
+            const dd = Math.hypot(p.x - z.x, p.y - z.y);
+            if (dd > NEST.SLAM_R) continue;
+            this.hurtPlayer(p, Math.round(NEST.SLAM_DMG * (1 - 0.5 * dd / NEST.SLAM_R) * d.dmg), d, 'z7');
+            this.knock(p, Math.atan2(p.y - z.y, p.x - z.x), NEST.SLAM_KB * (1 - 0.4 * dd / NEST.SLAM_R));
+          }
+          for (const o of this.zombies) if (o !== z && Math.hypot(o.x - z.x, o.y - z.y) < NEST.SLAM_R * 0.6) this.damageZombie(o, 4, Math.atan2(o.y - z.y, o.x - z.x), 0, 'slam');
+          for (const s of MAP.barrels) if (!s.gone && rectDist(z.x, z.y, s) < NEST.SLAM_R * 0.45) this.blowBarrel(s, 0);
+          go('walk', 0); B.cd = NEST.CD[ph];
+          break;
+        case 'aim':
+          if (B.t > 0.25 && tgt) B.dir += angDiff(ta, B.dir) * Math.min(1, dt * 6); // locks on, then commits
+          z.a = B.dir;
+          if (B.t <= 0) { go('dash', NEST.CHARGE_T, ACT.CHARGE); B.hit = []; this.emit({ t: 'charge', id: z.id, x: Math.round(z.x), y: Math.round(z.y), a: Math.round(B.dir * 100) / 100 }); }
+          break;
+        case 'dash': {
+          const v = NEST.CHARGE_V * (0.9 + 0.1 * fast), ox = z.x, oy = z.y;
+          z.x += Math.cos(B.dir) * v * dt; z.y += Math.sin(B.dir) * v * dt;
+          collideCircle(z, z.r);
+          for (const p of players) {
+            if (B.hit.includes(p.id) || Math.hypot(p.x - z.x, p.y - z.y) > z.r + C.PR + 6) continue;
+            B.hit.push(p.id);
+            this.hurtPlayer(p, Math.round(NEST.CHARGE_DMG * d.dmg), d, 'z7');
+            const side = angDiff(Math.atan2(p.y - z.y, p.x - z.x), B.dir) > 0 ? 1 : -1;
+            this.knock(p, B.dir + side * 1.2, 120);
+          }
+          for (const o of this.zombies) if (o !== z && Math.hypot(o.x - z.x, o.y - z.y) < z.r + o.r) this.damageZombie(o, 6, B.dir, 0, 'charge');
+          for (const s of MAP.barrels) if (!s.gone && rectDist(z.x, z.y, s) < z.r + 4) this.blowBarrel(s, 0);
+          // ran into a wall: stunned and wide open
+          if (Math.hypot(z.x - ox, z.y - oy) < v * dt * 0.45) {
+            go('stun', NEST.STUN);
+            this.emit({ t: 'bossstun', id: z.id, x: Math.round(z.x), y: Math.round(z.y) });
+          } else if (B.t <= 0) { go('walk', 0); B.cd = NEST.CD[ph] * 0.8; }
+          break;
+        }
+        case 'spit':
+          if (tgt) turn(ta, 6);
+          if (B.t > 0) break;
+          this.bossFan(z, NEST.FAN[ph], B.vol === 1 && ph === 3 ? 0.5 : 0);
+          if (--B.vol > 0) { B.t = 0.38; break; }
+          go('walk', 0); B.cd = NEST.CD[ph];
+          break;
+        case 'summon':
+          if (B.t > 0) break;
+          this.emit({ t: 'scream', id: z.id, x: Math.round(z.x), y: Math.round(z.y), boss: 1 });
+          this.brood(z.x, z.y, 3 + ph * 2, 110);
+          B.sum = 14 - ph * 2;
+          go('walk', 0); B.cd = NEST.CD[ph];
+          break;
+      }
+    }
+    // a fan of acid globs at the nearest survivor
+    bossFan(z, n, shift) {
+      const spread = 1.25, sp = Z.SPIT_SPEED * 0.8;
+      for (let k = 0; k < n; k++) {
+        const a = z.a + (n > 1 ? (k / (n - 1) - 0.5) * spread : 0) + shift * spread / Math.max(1, n - 1);
+        const sx = z.x + Math.cos(a) * (z.r + 6), sy = z.y + Math.sin(a) * (z.r + 6);
+        this.spits.push({ id: this.nextId++, x: sx, y: sy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: Z.SPIT_LIFE * 1.5, big: 1, dmg: 14 });
+      }
+      this.emit({ t: 'spit', id: z.id, x: Math.round(z.x), y: Math.round(z.y), a: Math.round(z.a * 100) / 100, n });
+    }
+    // runners crawl out around (x, y) and go straight for the survivors
+    brood(x, y, n, r) {
+      const hs = this.humans().filter(standing), d = this.diff();
+      for (let k = 0; k < n; k++) {
+        const a = this.rnd() * Math.PI * 2, px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+        if (pointBlocked(px, py, 14)) continue;
+        const z = this.spawnZombie(px, py, 1, d);
+        const h = hs.length ? hs[Math.floor(this.rnd() * hs.length)] : null;
+        if (h) { z.state = 2; z.hunt = h.id; z.lx = h.x; z.ly = h.y; z.searchT = 30; }
+      }
+    }
+    knock(p, a, dist) {
+      if (!standing(p) || p.inv > 0 && p.traitor) return;
+      for (let s = 0; s < 4; s++) { p.x += Math.cos(a) * dist / 4; p.y += Math.sin(a) * dist / 4; collideCircle(p, C.PR); }
+    }
+    bossDamage(z, dmg) {
+      const B = z.boss;
+      if (B.inv > 0) return 0;
+      if (B.mode === 'stun') dmg *= 2;
+      B.acc += Math.min(dmg, z.hp);
+      return dmg;
+    }
+    bossPhase(z) {
+      const B = z.boss;
+      if (z.hp <= 0 || B.ph >= 3 || z.hp > z.maxHp * (B.ph === 1 ? 0.66 : 0.33)) return;
+      B.ph++; B.mode = 'roar'; B.t = NEST.ROAR; B.inv = NEST.ROAR; z.act = ACT.SCREAM; B.cd = 0.5; B.sum = 2;
+      this.slowT = 0.8;
+      this.emit({ t: 'bphase', id: z.id, ph: B.ph, x: Math.round(z.x), y: Math.round(z.y) });
+      for (const p of this.humans()) if (standing(p)) this.knock(p, Math.atan2(p.y - z.y, p.x - z.x), 70);
+      this.lootDrop(); this.lootDrop();
+      this.brood(z.x, z.y, 2 + B.ph * 2, 120);
+    }
+    bossDown(z, by) {
+      const N = this.nest;
+      N.phase = 2; N.endT = 4.2; N.wipeT = 0.9; N.killer = by || 0; N.boss = null;
+      this.slowT = 2.2;
+      this.spits = [];
+      for (const p of this.players.values()) { p.offer = null; p.pendLv = 0; }
+      this.emit({ t: 'bossdie', x: Math.round(z.x), y: Math.round(z.y), by: by || 0 });
+      const tp = this.traitor != null && this.players.get(this.traitor);
+      if (tp && !tp.dead) { tp.hp = 0; tp.dead = true; tp.lives = 0; this.emit({ t: 'tdie', id: tp.id, x: Math.round(tp.x), y: Math.round(tp.y), fin: 1 }); }
+      else if (tp) tp.lives = 0;
+    }
+
+    // ---- the traitor: claws (fire), calls the horde (E / Q), can't be downed – only killed, and comes back
+    stepTraitor(p, inp, dt, d) {
+      const am = Math.hypot(inp.ax, inp.ay);
+      if (am > 0.15) p.a = Math.atan2(inp.ay, inp.ax);
+      else if (Math.hypot(inp.mx, inp.my) > 0.15) p.a = Math.atan2(inp.my, inp.mx);
+      p.clawCd -= dt; p.callCd -= dt;
+      if (p.hp < p.maxHp) { p.regenAcc += 5 * dt; if (p.regenAcc >= 1) { const h = Math.floor(p.regenAcc); p.regenAcc -= h; p.hp = Math.min(p.maxHp, p.hp + h); } }
+      if (inp.fire && p.clawCd <= 0) {
+        p.clawCd = NEST.T_CLAW_CD;
+        this.emit({ t: 'claw', id: p.id, x: Math.round(p.x), y: Math.round(p.y), a: Math.round(p.a * 100) / 100 });
+        for (const q of this.humans()) {
+          if (!standing(q) || Math.hypot(q.x - p.x, q.y - p.y) > NEST.T_CLAW_R + C.PR || Math.abs(angDiff(Math.atan2(q.y - p.y, q.x - p.x), p.a)) > 1) continue;
+          this.hurtPlayer(q, Math.round(NEST.T_CLAW * (0.8 + 0.2 * d.dmg)), d, 'tr');
+          this.knock(q, p.a, 26);
+        }
+      }
+      if ((inp.use || inp.wpn) && p.callCd <= 0) {
+        p.callCd = NEST.T_CALL_CD;
+        this.emit({ t: 'call', id: p.id, x: Math.round(p.x), y: Math.round(p.y) });
+        this.brood(p.x, p.y, 4, 70);
+      }
+    }
+    hurtTraitor(p, dmg, src, by) {
+      if (p.dead || p.inv > 0) return;
+      p.hp -= dmg;
+      this.emit({ t: 'phurt', id: p.id, x: p.x, y: p.y });
+      if (p.hp > 0) return;
+      p.hp = 0; p.dead = true; p.deaths++; p.respawnT = NEST.T_RESPAWN;
+      const k = this.players.get(by);
+      if (k) k.kills++;
+      this.emit({ t: 'tdie', id: p.id, x: Math.round(p.x), y: Math.round(p.y), by: by || 0 });
+    }
+
     snapshot() {
       MAP = this.map;
       const r = (v) => Math.round(v * 10) / 10;
@@ -2655,6 +3044,7 @@
         g: Object.assign({ w: this.wave, h: this.horde ? 1 : 0, o: this.over ? 1 : 0, n: this.zombies.length, sd: this.seed, f: this.flags, lv: this.level, im: this.imposter != null ? 1 : 0, pz: this.paused() ? 1 : 0, st: this.stage },
           this.post ? { po: { t: Math.round(this.post.t * 10) / 10, f: this.post.film, r: this.post.roster, v: this.post.vote ? { o: this.post.vote.open, l: Math.max(0, Math.ceil(this.post.vote.open + POST.VOTE - this.post.t)), n: this.post.vote.votes.size, r: this.post.vote.result } : 0 } } : null,
           this.stage === 1 ? { pr: Math.round(pathProgress(this.map, this.truck.x, this.truck.y) * 1000) / 1000 } : null,
+          this.stage === 3 && this.nest ? { ns: [this.nest.phase, Math.max(0, Math.ceil(NEST.FRENZY - this.nest.t)), this.nest.boss ? Math.round(1000 * this.nest.boss.hp / this.nest.boss.maxHp) : 0, this.nest.boss ? this.nest.boss.boss.ph : 0, this.nest.boss ? this.nest.boss.id : 0, this.traitor || 0, this.nest.boss && this.nest.boss.boss.mode === 'stun' ? 1 : 0] } : null,
           this.stage === 2 && this.base ? { ph: this.base.phase, tl: Math.ceil(this.base.phase === 0 ? ESC.PREP - this.base.t : this.base.phase === 1 ? ESC.FINAL - this.base.t : this.base.phase === 2 ? ESC.LAND_T - this.base.t : 0) } : null),
         p: [...this.players.values()].map((p) => ({
           id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp,
@@ -2665,6 +3055,7 @@
           cd: p.cards.join(''), mh: p.maxHp, mg: p.mag, sp: Math.round(p.spd * (p.slow || 1) * 1000) / 1000, fc: Math.round((p.wpn >= 0 ? WEAPONS[p.wpn].cd * Math.sqrt(p.fireMul) : C.FIRE_CD * p.fireMul) * 1000) / 1000,
           wp: p.weapon, wa: p.wpn, wt: p.wpn >= 0 ? Math.ceil(p.wpnT) : 0,
           vs: p.seat == null ? -1 : p.seat, ca: p.carry == null ? -1 : p.carry,
+          tr: p.traitor ? 1 : 0, tc: p.traitor ? Math.max(0, Math.ceil(p.callCd)) : 0,
         })),
         // the pickup: [x, y, angle*100, speed, hp %, parts installed, flags: 1 runs · 2 stalled · 4 parked, repair %]
         tr: this.truck ? [Math.round(this.truck.x), Math.round(this.truck.y), Math.round(this.truck.a * 100), Math.round(this.truck.v), Math.round((this.truck.hp / ESC.HP) * 100),
@@ -2707,7 +3098,7 @@
   const lampOn = (m, l) => !l.broken && (l.build != null ? !!m.builds[l.build].built : l.gen == null || !m.gens.length || !!m.gens[l.gen].on);
 
   return {
-    C, Z, ACT, KINDS, CARDS, POST, SABOTAGE, SAB_BASE, IMPOSTER_MIN, WEAPONS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_FLAGS, DEFAULT_SEED, LEVELS, DEFAULT_LEVEL, WEATHERS, WORLD, USE_R, ESC, SEATS, seatPos, truckDist, pathProgress,
+    C, Z, ACT, KINDS, CARDS, POST, NEST, SABOTAGE, SAB_BASE, IMPOSTER_MIN, WEAPONS, xpNeed, WAVES, FLAGS, FLAG_LIST, ALL_FLAGS, DEFAULT_FLAGS, DEFAULT_SEED, LEVELS, DEFAULT_LEVEL, WEATHERS, WORLD, USE_R, ESC, SEATS, seatPos, truckDist, pathProgress,
     get MAP() { return MAP; }, buildMap, useMap, applyMapState, lampOn, interiorAt, interactAt, rectDist,
     difficulty, pickKind, Game, movePlayer, collideCircle, lineOfSight, pointBlocked, sanitizeInput, mulberry32, angDiff, clamp,
   };

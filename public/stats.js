@@ -213,7 +213,7 @@
         }
       }
       if (nStand) B.hp += hpSum / nStand;
-      if (g.over) this.finish(g.won ? 'win' : 'overrun');
+      if (g.over && !(g.post && g.post.next)) this.finish(g.won ? 'win' : 'overrun'); // the escape goes on in the nest
     }
 
     flushBucket() {
