@@ -904,4 +904,58 @@ for (const e of [...g5.players.values(), ...g5.zombies]) assert.ok(isFinite(e.x)
   assert.ok(g3.post.vote.result && g3.post.vote.result.caught === 0, 'time out resolves the vote');
 }
 
+// network: a reconnect from the same device takes over its seat (no ghost player), a stale
+// connection leaving later changes nothing, silent players don't freeze the card pause
+{
+  const { Room } = require('../public/lobby.js');
+  const sent = [];
+  const mk = (id, cid) => ({ id, name: 'P' + id, cid, send(m) { sent.push([this.id, m.t]); }, kicked: 0, kick() { this.kicked++; } });
+  const room = new Room('TEST', {});
+  const a = mk(1, 'cid-aaaaaaaa'), b = mk(2, 'cid-bbbbbbbb');
+  room.join(a); room.join(b); room.start();
+  clearInterval(room.loop); room.loop = null;
+  const b2 = mk(7, 'cid-bbbbbbbb');
+  room.join(b2);
+  assert.strictEqual(room.members.size, 2, 'takeover: still two members');
+  assert.strictEqual(room.game.players.size, 2, 'takeover: still two players in the game');
+  assert.strictEqual(b2.id, 2, 'takeover: the new connection gets the old id');
+  assert.strictEqual(b.kicked, 1, 'takeover: the stale connection is closed');
+  assert.ok(sent.some(([id, t]) => id === 2 && t === 'hello'), 'takeover: new connection told its id');
+  room.leave(b); // the stale socket finally closes
+  assert.strictEqual(room.members.size, 2, 'stale leave is ignored');
+  room.drop(b2); // connection closed by accident: seat kept for a reconnect
+  assert.strictEqual(room.game.players.size, 2, 'dropped: seat kept during the grace period');
+  const b3 = mk(8, 'cid-bbbbbbbb');
+  room.join(b3);
+  assert.ok(b3.id === 2 && room.members.size === 2 && !b2.graceT, 'reconnect within the grace period takes the seat back');
+  room.leave(b3);
+  assert.strictEqual(room.game.players.size, 1, 'real leave removes the player');
+  // culling: zombies far away are not sent
+  room.join(mk(3, 'cid-cccccccc'));
+  const g = room.game; const p1 = g.players.get(1);
+  const snap = g.snapshot();
+  snap.z = [[901, p1.x + 50, p1.y, 0, 0, 0, 0], [902, p1.x + 5000, p1.y, 0, 0, 0, 0], [903, p1.x + 5000, p1.y, 0, 0, 7, 0]];
+  assert.deepStrictEqual(room.view(snap, 1).z.map((z) => z[0]), [901, 903], 'view: near zombies and the boss only');
+  room.stop();
+  // card pause: a player who sends nothing gets a card after 3 s instead of CARD_T
+  const gc = new Game({ seed: 5 });
+  gc.addPlayer(1, 'A'); gc.addPlayer(2, 'B');
+  for (const p of gc.players.values()) { p.pendLv = 1; gc.offerCards(p); }
+  assert.ok(gc.paused(), 'cards pause the round');
+  let tt = 0;
+  while (gc.paused() && tt < 40) { gc.pushInput(1, { pick: 1, seq: 1 }); gc.step(C.TICK); tt += C.TICK; }
+  assert.ok(tt < 4, `silent player auto-picks after ~3 s (took ${tt.toFixed(1)} s)`);
+  // a missed input: the player keeps moving, the late input doesn't move a second time
+  const gm = new Game({ seed: 5 });
+  const pm = gm.addPlayer(1, 'A'); pm.inv = 1e9;
+  const x0 = pm.x, y0 = pm.y;
+  gm.pushInput(1, { mx: 1, my: 0, seq: 1 }); gm.step(C.TICK);
+  gm.step(C.TICK); // input 2 is late
+  assert.strictEqual(pm.ext, 1, 'late input: moved ahead once');
+  gm.pushInput(1, { mx: 1, my: 0, seq: 2 }); gm.pushInput(1, { mx: 1, my: 0, seq: 3 }); gm.step(C.TICK);
+  assert.strictEqual(pm.ext, 0, 'late input settled');
+  const moved = Math.hypot(pm.x - x0, pm.y - y0), want = 3 * C.P_SPEED * C.TICK;
+  assert.ok(Math.abs(moved - want) < 1 || moved < want, `three inputs = three steps (${moved.toFixed(1)} vs ${want.toFixed(1)})`);
+}
+
 console.log(`sim ok – round: ${seen.over ? 'overrun at ' + seen.over.time + 's' : 'survived'}, max zombies ${maxZ}, slowest tick ${worst.toFixed(1)}ms, snapshot ${json.length}B, ${Date.now() - t0}ms total`);

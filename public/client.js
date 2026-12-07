@@ -41,6 +41,13 @@
   const nameInput = $('#in-name');
   nameInput.value = localStorage.getItem('zi-name') || '';
   const playerName = () => (nameInput.value.trim() || 'Survivor').slice(0, 14);
+  // device id for this tab: after a dropped connection the server gives us our old seat back
+  const deviceId = (() => {
+    let id = null;
+    try { id = sessionStorage.getItem('zi-cid'); } catch (e) { /* private mode */ }
+    if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); try { sessionStorage.setItem('zi-cid', id); } catch (e) { /* ignore */ } }
+    return id;
+  })();
   nameInput.addEventListener('change', () => { localStorage.setItem('zi-name', nameInput.value.trim()); net.send({ t: 'name', name: playerName() }); });
 
   // ============================================================ audio (synthesised, no assets)
@@ -1628,7 +1635,8 @@
       // reconcile: server position at last acked input + replay of unacked inputs
       this.pending = this.pending.filter((i) => i.seq > sp.ack);
       const pos = { x: sp.x, y: sp.y, spd: sp.sp };
-      for (const i of this.pending) ZSim.movePlayer(pos, i.mx, i.my, C.TICK);
+      // the server already moved us ahead for sp.ex inputs it hadn't received yet (lag compensation)
+      this.pending.forEach((i, j) => { if (j >= (sp.ex || 0)) ZSim.movePlayer(pos, i.mx, i.my, C.TICK); });
       const err = Math.hypot(pos.x - this.me.x, pos.y - this.me.y);
       if (err > 80) { this.me.x = this.me.px = pos.x; this.me.y = this.me.py = pos.y; }
       else if (err > 0.5) { this.me.x = lerp(this.me.x, pos.x, 0.35); this.me.y = lerp(this.me.y, pos.y, 0.35); }
@@ -1897,7 +1905,7 @@
 
   // Transport: 'ws' = dedicated server, 'p2p' = one player hosts in the browser (PeerJS), 'off' = solo only
   const net = {
-    ws: null, id: null, ok: false, retry: 0, mode: 'off',
+    ws: null, id: null, ok: false, retry: 0, mode: 'off', rtt: 0, lastMsg: 0, rejoin: null, rejoinT: 0,
     connect() {
       // server: ?server=… (testing) > config.js > same host that served the page
       const custom = (params.get('server') || window.ZI_SERVER || '').trim()
@@ -1908,24 +1916,57 @@
       let ws;
       try { ws = this.ws = new WebSocket(custom || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`); }
       catch (e) { return this.startP2P(); }
-      this.mode = 'ws';
-      this.status('', 'verbinde…');
+      this.mode = 'ws'; this.connT = performance.now();
+      if (!this.rejoin) this.status('', 'verbinde…');
       // free hosting sleeps when idle – tell the player why it takes a moment
       clearTimeout(this.wakeT);
       this.wakeT = setTimeout(() => { if (ws.readyState === 0) this.status('', 'Server wacht auf… (bis 1 Min)'); }, 3500);
-      ws.onopen = () => { clearTimeout(this.wakeT); this.everOpen = true; this.ok = true; this.retry = 0; this.status('ok', 'online'); this.send({ t: 'name', name: playerName() }); autoJoin(); };
-      ws.onclose = () => {
-        this.ok = false;
-        this.status('off', 'offline – nur Solo');
-        if (session && !session.local) { endSession(); show('screen-online'); toast('Verbindung verloren'); }
-        room = null;
-        clearTimeout(this.wakeT);
-        if (this.mode !== 'ws') return;
-        // server never reachable (down / free quota used up) → play peer-to-peer instead
-        if (!this.everOpen && this.retry >= 2 && window.Peer) { this.ws = null; return this.startP2P(); }
-        setTimeout(() => this.connect(), Math.min(8000, 1000 * 2 ** this.retry++));
+      ws.onopen = () => {
+        clearTimeout(this.wakeT); this.everOpen = true; this.ok = true; this.retry = 0; this.lastMsg = performance.now();
+        this.status('ok', 'Server');
+        this.send({ t: 'name', name: playerName() });
+        this.ping();
+        // dropped mid-game or in a room: back into the same seat (the server matches our device id)
+        if (this.rejoin) this.send({ t: 'join', code: this.rejoin, name: playerName(), cid: deviceId });
+        else autoJoin();
       };
-      ws.onmessage = (m) => this.onMessage(JSON.parse(m.data));
+      ws.onclose = () => this.lost(ws);
+      ws.onmessage = (m) => { this.lastMsg = performance.now(); this.onMessage(JSON.parse(m.data)); };
+    },
+    // connection gone (closed, or silent for too long): keep the game on screen and reconnect
+    lost(ws) {
+      if (ws !== this.ws) return;
+      ws.onclose = ws.onmessage = ws.onopen = null;
+      try { ws.close(); } catch (e) { /* ignore */ }
+      this.ws = null;
+      this.ok = false;
+      clearTimeout(this.wakeT);
+      if (room && this.everOpen) {
+        if (!this.rejoin) { this.rejoin = room.code; this.rejoinT = performance.now(); toast('Verbindung weg – verbinde neu…'); }
+        this.status('', 'verbinde neu…');
+      } else this.status('off', 'offline – nur Solo');
+      // give up on the old seat after 20 s
+      if (this.rejoin && performance.now() - this.rejoinT > 20000) this.giveUp('Verbindung verloren');
+      if (this.mode !== 'ws') return;
+      // server never reachable (down / free quota used up) → play peer-to-peer instead
+      if (!this.everOpen && this.retry >= 2 && window.Peer) return this.startP2P();
+      setTimeout(() => this.connect(), this.rejoin ? 400 : Math.min(8000, 1000 * 2 ** this.retry++));
+    },
+    giveUp(msg) {
+      this.rejoin = null;
+      room = null;
+      if (session && !session.local) { endSession(); show('screen-online'); }
+      if (msg) toast(msg);
+    },
+    // heartbeat: the server drops silent connections after 15 s; we notice a dead one after 6 s
+    ping() {
+      if (this.mode === 'p2p') return p2p.send({ t: 'ping', c: Math.round(performance.now()) });
+      const now = performance.now(), ws = this.ws;
+      if (this.rejoin && now - this.rejoinT > 20000) this.giveUp('Verbindung verloren');
+      if (!ws) return;
+      if (ws.readyState === 1 && now - this.lastMsg > 6000) return this.lost(ws);
+      if (ws.readyState === 0 && this.rejoin && now - this.connT > 6000) return this.lost(ws);
+      if (ws.readyState === 1) this.send({ t: 'ping', c: Math.round(now) });
     },
     startP2P() {
       if (!window.Peer || !window.ZLobby) { this.mode = 'off'; return this.status('off', 'nur Solo'); }
@@ -1940,13 +1981,25 @@
       if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(msg));
     },
     status(cls, text) { const el = $('#net-status'); el.className = 'dot ' + cls; el.textContent = text; },
+    // short label for the HUD: where the game runs and how fast the line is
+    label() {
+      const ms = this.rtt ? ` · ${Math.round(this.rtt)} ms` : '';
+      if (this.mode === 'ws') return this.ok ? 'SERVER' + ms : 'VERBINDE NEU…';
+      if (this.mode === 'p2p') return (p2p.room ? 'P2P · HOST' : 'P2P') + (p2p.room ? '' : ms);
+      return '';
+    },
     onMessage(m) {
       switch (m.t) {
         case 'hello': this.id = m.id; break;
         case 'rooms': renderRooms(m.list); break;
-        case 'room': onRoom(m); break;
+        case 'room':
+          if (this.rejoin) { this.rejoin = null; if (session && !session.local && m.state === 'game') toast('Wieder verbunden'); }
+          onRoom(m); break;
         case 'snap': if (session && !session.local) session.onSnap(m.s, m.me); break;
-        case 'error': toast(m.msg); break;
+        case 'pong': if (m.c != null) { const r = performance.now() - m.c; this.rtt = this.rtt ? this.rtt * 0.7 + r * 0.3 : r; } break;
+        case 'error':
+          if (this.rejoin && m.code === 'noroom') { this.giveUp('Raum gibt es nicht mehr'); break; }
+          toast(m.msg); break;
       }
     },
   };
@@ -1989,15 +2042,15 @@
         this.room.join(this.local);
       });
       peer.on('connection', (conn) => {
-        const m = { id: this.nextId++, name: 'Survivor', send: (msg) => { if (conn.open) conn.send(msg); } };
+        const m = { id: this.nextId++, name: 'Survivor', send: (msg) => { if (conn.open) conn.send(msg); }, kick: () => conn.close() };
         conn.on('open', () => m.send({ t: 'hello', id: m.id }));
         conn.on('data', (msg) => {
           if (!msg || typeof msg !== 'object' || !this.room) return;
-          if (msg.t === 'join') { m.name = cleanName(msg.name); if (!m.room) this.room.join(m); }
+          if (msg.t === 'join') { m.name = cleanName(msg.name); if (typeof msg.cid === 'string') m.cid = msg.cid.slice(0, 40); if (!m.room) this.room.join(m); }
           else if (msg.t === 'leave') { this.room.leave(m); conn.close(); }
           else if (m.room) { if (msg.t === 'name') m.name = cleanName(msg.name); this.room.handle(m, msg); }
         });
-        const drop = () => { if (this.room && m.room) this.room.leave(m); };
+        const drop = () => { if (this.room && m.room) this.room.drop(m); };
         conn.on('close', drop);
         conn.on('error', drop);
       });
@@ -2017,7 +2070,7 @@
         if (this.peer !== peer) return;
         const conn = (this.conn = peer.connect(P2P_PREFIX + code, { serialization: 'json', reliable: true }));
         const timer = setTimeout(() => { if (!conn.open && this.conn === conn) this.fail({ type: 'peer-unavailable' }); }, 15000);
-        conn.on('open', () => { clearTimeout(timer); net.status('ok', 'P2P · verbunden'); conn.send({ t: 'join', name: playerName() }); });
+        conn.on('open', () => { clearTimeout(timer); net.status('ok', 'P2P · verbunden'); conn.send({ t: 'join', name: playerName(), cid: deviceId }); });
         conn.on('data', (m) => net.onMessage(m));
         conn.on('close', () => {
           if (this.conn !== conn) return; // we left on purpose
@@ -2064,6 +2117,8 @@
     if (curScreen === 'screen-title') menuScreen = 'screen-online';
     const me = m.players.find((p) => p.id === net.id);
     if (m.state === 'game') {
+      // (re)joined as a new player (old seat already gone): restart the view with the new id
+      if (session && !session.local && session.myId !== net.id) endSession();
       if (!session || session.local) startSession(new NetSession(net.id));
       return;
     }
@@ -2092,6 +2147,7 @@
       ? m.players.length < 2 ? 'Lade Freunde mit dem Code ein – oder starte allein.' : allReady ? 'Alle bereit.' : 'Warte auf die anderen…'
       : 'Warte auf den Host…';
     if (isHost && net.mode === 'p2p') $('#room-hint').textContent += ' Du bist Host: lass das Spiel offen und im Vordergrund.';
+    $('#room-hint').textContent += net.mode === 'ws' ? ' · Läuft auf dem Server.' : net.mode === 'p2p' ? ' · Läuft P2P (ohne Server).' : '';
     // imposter mode: switched on/off right here before the round (host only), everybody sees the state
     const imp = !!((m.f == null ? ZSim.DEFAULT_FLAGS : m.f) & ZSim.FLAGS.IMPOSTER), ib = $('#btn-imposter');
     ib.classList.toggle('on', imp);
@@ -2112,7 +2168,7 @@
     if (!net.ok) return toast('Keine Verbindung zum Server');
     Sfx.init();
     if (net.mode === 'p2p') return p2p.join(code);
-    net.send({ t: 'join', code, name: playerName() });
+    net.send({ t: 'join', code, name: playerName(), cid: deviceId });
   }
   function autoJoin() {
     const code = new URLSearchParams(location.search).get('r');
@@ -2128,7 +2184,7 @@
     Sfx.init();
     localStorage.setItem('zi-name', nameInput.value.trim());
     if (net.mode === 'p2p') return p2p.host();
-    net.send({ t: 'create', name: playerName() });
+    net.send({ t: 'create', name: playerName(), cid: deviceId });
   });
   $('#btn-join').addEventListener('click', () => joinCode($('#in-code').value));
   $('#in-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinCode(e.target.value); });
@@ -3530,6 +3586,8 @@
     const mw = mini.width * mk, mh = mini.height * mk, mx = Math.round(W - 12 - mw), my = Math.round(top + 52);
     ctx.fillStyle = '#000'; ctx.fillRect(mx - 3, my - 3, mw + 6, mh + 6);
     ctx.globalAlpha = 0.85; ctx.drawImage(mini, mx, my, mw, mh); ctx.globalAlpha = 1;
+    // where the round runs (dedicated server or a player's browser) and the round-trip time
+    if (session && !session.local) { const nl = net.label(); if (nl) txt(nl, mx - 8, my, Math.max(12, Math.round(6 * U)), !net.ok ? '#ff3b3b' : net.rtt > 180 ? '#ffb547' : '#8b8f98', 'right'); }
     for (const [, kx, ky, w] of crates) { ctx.fillStyle = '#0a0a0e'; ctx.fillRect(mx + kx * MM * mk - 3, my + ky * MM * mk - 3, 6, 6); ctx.fillStyle = (ZSim.WEAPONS[w] || {}).col || '#ffd27a'; ctx.fillRect(mx + kx * MM * mk - 2, my + ky * MM * mk - 2, 4, 4); }
     for (const [, kx, ky] of pickups) if (Math.floor(t * 2) % 2) { ctx.fillStyle = '#ff3b5c'; ctx.fillRect(mx + kx * MM * mk - 2, my + ky * MM * mk - 2, 4, 4); }
     if (snap) for (const p of snap.p) {
@@ -3695,7 +3753,8 @@
   ZTitle.run(true);
   resize();
   net.connect();
+  setInterval(() => net.ping(), 2500);
   requestAnimationFrame(frame);
   // debug handle for automated tests
-  window.__zi = { get session() { return session; }, get snap() { return snap; }, get map() { return MAP; }, net };
+  window.__zi = { get session() { return session; }, get snap() { return snap; }, get map() { return MAP; }, get ents() { return ents; }, net };
 })();

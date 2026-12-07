@@ -1319,7 +1319,8 @@
       const p = this.players.get(id);
       if (!p) return;
       p.inputs.push(sanitizeInput(input));
-      if (p.inputs.length > 6) p.inputs.splice(0, p.inputs.length - 6);
+      p.idle = 0;
+      if (p.inputs.length > 12) p.inputs.splice(0, p.inputs.length - 12);
     }
 
     // every event also goes to an optional tracker (round statistics, see stats.js) – never sent to clients
@@ -1562,8 +1563,15 @@
     stepPlayer(p, dt, d) {
       // consume one queued input per tick (two when the client runs ahead), so the
       // client can replay exactly the same movement for prediction/reconciliation
-      const batch = p.inputs.length > 2 ? p.inputs.splice(0, 2) : p.inputs.length ? [p.inputs.shift()] : [p.last];
-      const inp = batch[batch.length - 1];
+      // No input arrived this tick (network hiccup): keep going with the last one so others see smooth
+      // movement, but remember the step (p.ext) – the late input then doesn't move a second time.
+      // The client knows p.ext from the snapshot and skips those steps when it replays (no rubber band).
+      const batch = p.inputs.length > 3 ? p.inputs.splice(0, 3) : p.inputs.length > 1 ? p.inputs.splice(0, 2) : p.inputs.length ? [p.inputs.shift()] : [];
+      const inp = batch.length ? batch[batch.length - 1] : p.last;
+      let moves = batch;
+      if (!batch.length) { if ((p.ext || 0) < 3) { moves = [p.last]; p.ext = (p.ext || 0) + 1; } }
+      else if (p.ext) { const skip = Math.min(p.ext, batch.length); moves = batch.slice(skip); p.ext -= skip; }
+      if (p.dead || p.down || p.evac) p.ext = 0; // not walking: nothing to settle later
       p.last = inp;
       p.ack = inp.seq;
       if (p.evac) { p.inv = 1; return; } // in the helicopter: safe, nothing to do
@@ -1609,7 +1617,8 @@
         this.emit({ t: 'life', id: p.id, x: k.x, y: k.y, n: p.lives });
       }
       const seated = p.seat != null;
-      if (!seated) for (const b of batch) movePlayer(p, b.mx, b.my, dt);
+      if (!seated) for (const b of moves) movePlayer(p, b.mx, b.my, dt);
+      else p.ext = 0;
       if (p.traitor) return this.stepTraitor(p, inp, dt, d);
       this.usePlayer(p, inp.use, dt);
       const am = Math.hypot(inp.ax, inp.ay);
@@ -1780,6 +1789,9 @@
         if (!p.offer) continue;
         const pick = batch.reduce((v, b) => b.pick || v, 0);
         if (multi) p.offerT -= dt;
+        // a player whose connection is gone sends nothing: don't freeze everybody for CARD_T seconds
+        p.idle = (p.idle || 0) + dt;
+        if (multi && p.idle > 3) p.offerT = 0;
         const o = p.offer.filter((ci) => ci < SAB_BASE); // stats never see the sabotage cards
         if (pick && pick <= p.offer.length) { if (p.offer[pick - 1] < SAB_BASE) this.track({ t: 'pick', id: p.id, c: p.offer[pick - 1], o }); this.takeCard(p, p.offer[pick - 1]); }
         else if (p.offerT <= 0) { this.track({ t: 'pick', id: p.id, c: p.offer[0], o, auto: 1 }); this.takeCard(p, p.offer[0]); }
@@ -3047,7 +3059,7 @@
           this.stage === 3 && this.nest ? { ns: [this.nest.phase, Math.max(0, Math.ceil(NEST.FRENZY - this.nest.t)), this.nest.boss ? Math.round(1000 * this.nest.boss.hp / this.nest.boss.maxHp) : 0, this.nest.boss ? this.nest.boss.boss.ph : 0, this.nest.boss ? this.nest.boss.id : 0, this.traitor || 0, this.nest.boss && this.nest.boss.boss.mode === 'stun' ? 1 : 0] } : null,
           this.stage === 2 && this.base ? { ph: this.base.phase, tl: Math.ceil(this.base.phase === 0 ? ESC.PREP - this.base.t : this.base.phase === 1 ? ESC.FINAL - this.base.t : this.base.phase === 2 ? ESC.LAND_T - this.base.t : 0) } : null),
         p: [...this.players.values()].map((p) => ({
-          id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp,
+          id: p.id, n: p.name, c: p.ci, x: r(p.x), y: r(p.y), a: Math.round(p.a * 100) / 100, hp: p.hp, ex: p.ext || 0,
           am: p.ammo, rl: p.reloadT > 0 ? 1 : 0, d: p.dead ? 1 : 0, rs: p.lives > 0 ? Math.ceil(p.respawnT) : -1, k: p.kills, inv: p.inv > 0 ? 1 : 0, ack: p.ack, cb: p.combo,
           u: p.useP ? Math.round(p.useP * 20) / 20 : 0,
           lv: p.lives, dn: p.down ? Math.ceil(p.bleedT) : 0, rv: p.revP ? Math.round(p.revP * 20) / 20 : 0,
