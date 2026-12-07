@@ -92,6 +92,8 @@
     RUNOVER_V: 130, CRASH_V: 230, REPAIR_T: 4, REPAIR_HP: 0.55,
     BUILD_T: 3, PREP: 60, FINAL: 150, PAD_R: 150, LAND_T: 7,
     MG_R: 560, MG_CD: 0.2, JUNK_HP: 12,
+    FLANK: 0.75, FLANK_IN: 190, FLANK_OUT: 260, // road packs: share that comes from the roadside, how far out
+    RUNOVER_SLOW: 0.88, // speed kept per zombie run over (ploughing through a crowd costs momentum)
   };
   // seats in truck space (x forward, y right): driver, passenger window, four on the bed
   const SEATS = [[34, -21], [34, 21], [-30, -24], [-30, 24], [-70, -24], [-70, 24]];
@@ -778,9 +780,9 @@
           for (const v of [-70, 70]) { const [x, y] = at(-60, v + (rnd() - 0.5) * 30); S(x - 13, y - 13, 26, 26, 'xbarrel', { hp: 2 }); }
           const [fx, fy] = at(-90, (rnd() < 0.5 ? -1 : 1) * 175);
           lights.push({ x: fx, y: fy, r: 240, kind: 'fire' }); S(fx - 15, fy - 15, 30, 30, 'barrel');
-          packs.push({ x: Math.round(cx + ux * 120), y: Math.round(cy + uy * 120), n: 3 + Math.round(prog * 5), p: prog });
+          packs.push({ x: Math.round(cx + ux * 120), y: Math.round(cy + uy * 120), n: 3 + Math.round(prog * 5), p: prog, ux, uy });
         } else { // a pack of the dead on the road
-          packs.push({ x: Math.round(cx), y: Math.round(cy), n: 5 + Math.round(rnd() * 5 + prog * 8), p: prog });
+          packs.push({ x: Math.round(cx), y: Math.round(cy), n: 5 + Math.round(rnd() * 5 + prog * 8), p: prog, ux, uy });
           if (rnd() < 0.5) { const [x, y] = at(0, (rnd() < 0.5 ? -1 : 1) * 190); lights.push({ x, y, r: 230, kind: 'fire' }); S(x - 15, y - 15, 30, 30, 'barrel'); }
         }
       }
@@ -2380,7 +2382,7 @@
           } else {
             this.emit({ t: 'runover', x: Math.round(z.x), y: Math.round(z.y), id: drv ? drv.id : 0 });
             this.damageZombie(z, 8, dir + side * 0.6, drv ? drv.id : 0, 'truck');
-            tr.v *= 0.95;
+            tr.v *= ESC.RUNOVER_SLOW;
           }
           if (z.hp > 0) { const a = Math.atan2(z.y - tr.y, z.x - tr.x); z.x += Math.cos(a) * (z.r - dd + 2); z.y += Math.sin(a) * (z.r - dd + 2); }
         } else {
@@ -2407,12 +2409,20 @@
           const pk = this.packs[i];
           if (Math.hypot(pk.x - tr.x, pk.y - tr.y) > 1400) continue;
           this.packs.splice(i, 1);
+          // most of the pack breaks out of the ditches on both sides and rushes the truck – the riders have to
+          // shoot them off the flanks; only a few stand on the road to be run over
+          const ux = pk.ux || 1, uy = pk.uy || 0, nx = -uy, ny = ux;
           for (let k = 0, n = Math.round(pk.n * this.crowd()); k < n; k++) {
-            const a = this.rnd() * Math.PI * 2, r = 40 + this.rnd() * 170, x = pk.x + Math.cos(a) * r, y = pk.y + Math.sin(a) * r;
+            let x, y, flank = false;
+            if (this.rnd() < ESC.FLANK) {
+              const side = this.rnd() < 0.5 ? -1 : 1, v = side * (ESC.FLANK_IN + this.rnd() * ESC.FLANK_OUT), u = -150 + this.rnd() * 650;
+              x = pk.x + ux * u + nx * v; y = pk.y + uy * u + ny * v; flank = true;
+            } else { const a = this.rnd() * Math.PI * 2, r = 40 + this.rnd() * 170; x = pk.x + Math.cos(a) * r; y = pk.y + Math.sin(a) * r; }
             if (pointBlocked(x, y, 16)) continue;
             const q = this.rnd(), P = pk.p;
-            const kind = q < 0.15 ? 3 : P > 0.2 && q < 0.27 ? 4 : P > 0.3 && q < 0.45 ? 1 : P > 0.5 && q < 0.53 ? 2 : P > 0.45 && q < 0.61 ? 5 : 0;
-            this.spawnZombie(x, y, kind, d);
+            const kind = q < 0.15 ? (flank ? 0 : 3) : P > 0.2 && q < 0.27 ? 4 : P > 0.3 && q < 0.45 ? 1 : P > 0.5 && q < 0.53 ? 2 : P > 0.45 && q < 0.61 ? 5 : 0;
+            const z = this.spawnZombie(x, y, kind, d);
+            if (flank && z) { z.state = 2; z.lx = tr.x; z.ly = tr.y; z.searchT = 30; }
           }
         }
         // forget the dead left far behind
