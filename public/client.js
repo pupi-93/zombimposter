@@ -373,7 +373,9 @@
   let truckE = null, items = [];
   let snap = null;
   let shake = 0, hurtFx = 0, gameTime = 0, hintT = 0, reloadStart = 0;
-  let lastGrowl = 0, banner = null;
+  let lastGrowl = 0, banner = null, bossCam = null, bossFloat = null;
+  const BOSS_S = 2.4; // the mother is drawn this much bigger than her sprite
+  const pname = (id) => { const p = snap && snap.p.find((q) => q.id === id); return p ? p.n : '?'; };
   // reward feedback ("juice"): floating numbers, XP orbs, combo counter, streak call-outs, hit-stop
   let wpnReq = false, beams = [], wpnFx = 0, wpnCol = '#ffd27a';
   let xpBar = { x: 40, y: 40 }, floats = [], orbs = [], announce = null, hitStop = 0, xpFlash = 0, orbN = 0, ambT = 3;
@@ -391,7 +393,7 @@
     bullets = []; particles = []; flashes = []; markers = [];
     spits = []; dying = []; rings = []; booms = []; smoke = []; heli = null; lightning = 0; roofA = new Map();
     truckE = null; items = [];
-    snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0; banner = null;
+    snap = null; shake = hurtFx = 0; hintT = 9; gameTime = 0; banner = null; bossCam = null; bossFloat = null;
     beams = []; wpnFx = 0; floats = []; orbs = []; announce = null; hitStop = 0; xpFlash = 0; combo.n = combo.t = combo.punch = combo.best = 0;
     if (!worldClean.width || worldClean.width !== world.width) buildStatic();
     else { wctx.globalCompositeOperation = 'copy'; wctx.drawImage(worldClean, 0, 0); wctx.globalCompositeOperation = 'source-over'; }
@@ -533,6 +535,7 @@
         break;
       }
       case 'zdie': {
+        if (ev.k === 7) break; // the mother: 'bossdie' does the show
         if (ev.k === 5) { if (ev.by === myId) myKill(ev); break; } // bloaters burst – handled by 'boom'
         const ze = ents.z.get(ev.id);
         blood(ev.x, ev.y, ev.a, ev.k === 2 ? 34 : 22);
@@ -589,7 +592,8 @@
         for (let i = 0; i < 3; i++) rings.push({ x: ev.x, y: ev.y, t: -i * 0.18, dur: 0.9, r: 260, c: '#e6dfd2', follow: z });
         Sfx.scream(Math.max(0.3, vol(ev.x, ev.y)));
         shake = Math.max(shake, 3); vibrate(30);
-        if (vol(ev.x, ev.y) > 0) toast('Ein Schreier ruft die Horde!', 1600);
+        if (ev.boss) { toast('Die Mutter ruft ihre Brut!', 1600); shake = Math.max(shake, 8); }
+        else if (vol(ev.x, ev.y) > 0) toast('Ein Schreier ruft die Horde!', 1600);
         break;
       }
       case 'door': {
@@ -798,6 +802,15 @@
         break;
       }
       case 'stage': {
+        if (ev.n === 3) {
+          endFlowReset(); hideResults();
+          const meTr = ev.tr && ev.tr === myId;
+          banner = meTr ? { title: 'DU BIST DER VERRÄTER', sub: 'Kämpf für die Mutter: Feuer = Krallen · E/Q = Horde rufen', t: 6, red: 1 }
+            : { title: 'DAS NEST', sub: 'Notlandung mitten im Nest! RAUSCH: doppelte XP, Waffen regnen vom Himmel', t: 5, red: 1 };
+          Sfx.horde(); shake = 16; hitStop = 0.15; vibrate([150, 60, 150, 60, 400]);
+          if (ev.tr && !meTr) endTimers.push(setTimeout(() => { banner = { title: 'VERRÄTER!', sub: `${pname(ev.tr)} hat sich verwandelt – und kämpft jetzt für die Zombies`, t: 4.5, red: 1, y: 0.3 }; Sfx.scream(1); }, 5200));
+          break;
+        }
         const T2 = [null, { title: 'RAUS AUS DER STADT', sub: 'Folgt der Straße zum Landeplatz. Fahrer: ausweichen! Alle anderen: schießen!' },
           { title: 'DER LANDEPLATZ', sub: `Baut die Base aus – in ${Math.round(ZSim.ESC.PREP)} s kommt die letzte Welle` }][ev.n];
         if (T2) banner = Object.assign({ t: 5 }, T2);
@@ -820,6 +833,76 @@
         rings.push({ x: ev.x, y: ev.y, t: 0, dur: 1.2, r: 220, c: '#dce6ff' });
         break;
       case 'reveal': Sfx.growl(0.8, 0.5); break;
+      // ---- level 3: the nest
+      case 'loot': {
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.6, r: 70, c: '#ffd27a' });
+        for (let i = 0; i < 16; i++) { const aa = Math.random() * 6.28, sp = 40 + Math.random() * 160; particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.5, max: 0.5, c: Math.random() < 0.5 ? '#ffd27a' : '#fff4b0', s: 2, glow: 1 }); }
+        dust(ev.x, ev.y, 10); Sfx.hammer(Math.max(0.3, vol(ev.x, ev.y)));
+        if (vol(ev.x, ev.y) > 0.3) floatText(ev.x, ev.y - 24, 'NACHSCHUB!', '#ffd27a', 7, 1.2);
+        break;
+      }
+      case 'boss':
+        banner = { title: 'DIE MUTTER', sub: 'Sie ist erwacht. Tötet sie – und alles hier stirbt mit ihr.', t: 4.5, red: 1 };
+        bossCam = { x: ev.x, y: ev.y, t: 2.4 };
+        Sfx.horde(); Sfx.scream(1); setTimeout(() => Sfx.growl(1, 0.35), 500); shake = 22; hitStop = 0.25; vibrate([300, 80, 300, 80, 600]);
+        for (let i = 0; i < 4; i++) rings.push({ x: ev.x, y: ev.y, t: -i * 0.25, dur: 1.2, r: 420, c: '#b8ff4a' });
+        break;
+      case 'bphase': {
+        banner = ev.ph === 2 ? { title: 'SIE WIRD WÜTEND', sub: 'Schneller · mehr Säure · mehr Brut', t: 2.6, red: 1, y: 0.3 } : { title: 'LETZTE PHASE', sub: 'Jetzt alles raushauen!', t: 2.6, red: 1, y: 0.3 };
+        Sfx.scream(1); Sfx.growl(1, 0.4); shake = 18; hitStop = 0.2; vibrate([200, 60, 300]);
+        for (let i = 0; i < 3; i++) rings.push({ x: ev.x, y: ev.y, t: -i * 0.2, dur: 1, r: 360, c: '#ff3b3b' });
+        break;
+      }
+      case 'slam': {
+        const v = vol(ev.x, ev.y);
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.5, r: ev.r, c: '#ff6a3a' }, { x: ev.x, y: ev.y, t: 0.08, dur: 0.6, r: ev.r * 0.7, c: '#d8c8a0' });
+        dust(ev.x, ev.y, 40); stampDebris(ev.x, ev.y);
+        Sfx.boom(Math.max(0.35, v * 0.9)); shake = Math.max(shake, 8 + 16 * v); if (v > 0.4) vibrate([90, 30, 90]);
+        break;
+      }
+      case 'charge': Sfx.growl(Math.max(0.4, vol(ev.x, ev.y)), 0.45); shake = Math.max(shake, 5); break;
+      case 'bossstun':
+        floatText(ev.x, ev.y - 70, 'BETÄUBT!', '#ffe14a', 11, 1.6);
+        banner = { title: 'BETÄUBT!', sub: 'DOPPELTER SCHADEN – JETZT!', t: 1.8, y: 0.3 };
+        rings.push({ x: ev.x, y: ev.y, t: 0, dur: 0.5, r: 120, c: '#ffe14a' });
+        dust(ev.x, ev.y, 30); Sfx.crash(1); shake = Math.max(shake, 14); hitStop = Math.max(hitStop, 0.12); vibrate([80, 40, 80]);
+        break;
+      case 'bdmg': { // damage numbers on the mother, merged so they don't flood the screen
+        const now = performance.now();
+        if (bossFloat && now - bossFloat.at < 160 && floats.includes(bossFloat.f)) { bossFloat.n += ev.n; bossFloat.f.str = String(Math.round(bossFloat.n)); bossFloat.f.t = Math.min(bossFloat.f.t, 0.1); }
+        else { const f = { x: ev.x + (Math.random() - 0.5) * 60, y: ev.y - 10, str: String(Math.max(1, Math.round(ev.n))), col: ev.s ? '#ffe14a' : '#ffffff', size: ev.s ? 10 : 8, t: 0, dur: 0.75, vx: (Math.random() - 0.5) * 40 }; floats.push(f); bossFloat = { f, n: ev.n, at: now }; }
+        break;
+      }
+      case 'bossdie': {
+        const kn = ev.by ? pname(ev.by) : '';
+        banner = { title: 'DIE MUTTER IST TOT!', sub: kn ? `Todesstoß: ${kn}` : 'Das Nest stirbt', t: 5 };
+        bossCam = { x: ev.x, y: ev.y, t: 2.2 };
+        hitStop = 0.6; shake = 30; vibrate([400, 100, 400, 100, 800]);
+        Sfx.boom(1); setTimeout(() => Sfx.boom(0.8), 250); setTimeout(() => Sfx.levelUp(), 900); setTimeout(() => Sfx.record(), 1500);
+        booms.push({ x: ev.x, y: ev.y, t: 0, s: 3 });
+        for (let i = 0; i < 5; i++) rings.push({ x: ev.x, y: ev.y, t: -i * 0.15, dur: 1.4, r: 700, c: i % 2 ? '#b8ff4a' : '#ffffff' });
+        for (let i = 0; i < 140; i++) { const aa = Math.random() * 6.28, sp = 100 + Math.random() * 600, r = Math.random(); particles.push({ x: ev.x, y: ev.y, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, life: 0.6 + Math.random() * 0.8, max: 1.4, c: r < 0.4 ? '#9b1616' : r < 0.75 ? '#9be83a' : '#eaff9a', s: 2 + Math.random() * 3, glow: r >= 0.4 ? 1 : 0 }); }
+        gibs(ev.x, ev.y, 0, 40, 6.28);
+        stampBloodArt(wctx, ap(ev.x), ap(ev.y), 60, Math.random, 1); stampAcid(ev.x, ev.y, 90);
+        break;
+      }
+      case 'claw': {
+        for (let i = 0; i < 10; i++) { const aa = ev.a + (i / 9 - 0.5) * 2; particles.push({ x: ev.x + Math.cos(aa) * 40, y: ev.y + Math.sin(aa) * 40, vx: Math.cos(aa) * 60, vy: Math.sin(aa) * 60, life: 0.15, max: 0.15, c: '#ff5050', s: 2, glow: 1 }); }
+        Sfx.hit(Math.max(0.3, vol(ev.x, ev.y))); if (ev.id === myId) shake = Math.max(shake, 3);
+        break;
+      }
+      case 'call':
+        for (let i = 0; i < 2; i++) rings.push({ x: ev.x, y: ev.y, t: -i * 0.2, dur: 0.8, r: 220, c: '#ff3b3b' });
+        Sfx.scream(Math.max(0.4, vol(ev.x, ev.y)));
+        if (ev.id !== myId) toast('Der Verräter ruft die Horde!', 1600); else shake = Math.max(shake, 6);
+        break;
+      case 'tdie': {
+        blood(ev.x, ev.y, Math.random() * 6.28, 30); gibs(ev.x, ev.y, 0, 14, 6.28); Sfx.zdie(1);
+        if (ev.fin) break;
+        if (ev.id === myId) { toast(`Erledigt – zurück am Nest in ${ZSim.NEST.T_RESPAWN} s`); shake = 14; vibrate([80, 60, 200]); }
+        else { floatText(ev.x, ev.y - 30, 'VERRÄTER ERLEDIGT!', '#5dff9b', 9, 1.5); if (ev.by === myId) { Sfx.levelUp(); vibrate([40, 30, 80]); } }
+        break;
+      }
       case 'reload': if (ev.id === myId) { reloadStart = performance.now(); Sfx.reload(); } break;
       case 'reloaded': if (ev.id === myId) Sfx.click(); break;
     }
@@ -1564,7 +1647,7 @@
       }
       // instant feedback for own shots (server stays authoritative for hits)
       this.fireCd -= C.TICK;
-      if (inp.fire && this.fireCd <= 0 && sp && ((sp.am > 0 && !sp.rl) || sp.wa >= 0)) {
+      if (inp.fire && this.fireCd <= 0 && sp && !sp.tr && ((sp.am > 0 && !sp.rl) || sp.wa >= 0)) {
         this.fireCd = sp.fc || C.FIRE_CD;
         const a = Math.hypot(inp.ax, inp.ay) > 0.15 ? Math.atan2(inp.ay, inp.ax) : (ents.p.get(this.myId) || {}).a || 0;
         const mpos = sp.vs >= 0 && truckE ? ZSim.seatPos(truckE, sp.vs) : this.me;
@@ -1618,8 +1701,9 @@
     endEv = ev;
     $('#pause').classList.add('hidden'); cardsEl.classList.add('hidden');
     const imp = !!(snap && snap.g.im);
-    const afterFilm = () => { if (endEv !== ev) return; if (imp) openVote(myId); else showResults(ev, myId); };
-    if (ev.win && window.ZOutro) {
+    const nest = ev.st === 3;
+    const afterFilm = () => { if (endEv !== ev) return; if (imp && !nest) openVote(myId); else if (!ev.next) showResults(ev, myId); else banner = { title: 'NOTLANDUNG!', sub: 'Der Heli wird getroffen …', t: 4, red: 1 }; };
+    if (ev.win && window.ZOutro && !nest) {
       const roster = ev.stats.map((p) => ({ id: p.id, n: p.n, c: C.COLORS[p.c] }));
       endTimers.push(setTimeout(() => ZOutro.play({ players: roster, twist: imp, sfx: Sfx }, afterFilm), 1200));
     } else endTimers.push(setTimeout(afterFilm, ev.win ? 2000 : 1500));
@@ -1654,7 +1738,7 @@
       $('#vote-tally').innerHTML = po.r.map((r) => [r, (v.r.tally.find((t) => t[0] === r.id) || [0, 0])[1]]).sort((a, b) => b[1] - a[1])
         .map(([r, n]) => `<li${r.id === v.r.imp ? ' class="imp"' : ''}><span class="swatch" style="color:${C.COLORS[r.c]}"></span>${esc(r.n)}<span class="state">${'▮'.repeat(n) || '–'}</span></li>`).join('');
       Sfx.record(); vibrate([200, 100, 200]);
-      endTimers.push(setTimeout(() => { $('#vote').classList.add('hidden'); if (endEv) showResults(endEv, myId); }, (ZSim.POST.REVEAL - 1) * 1000));
+      endTimers.push(setTimeout(() => { $('#vote').classList.add('hidden'); if (endEv && !endEv.next) showResults(endEv, myId); else if (endEv) banner = { title: 'NOTLANDUNG!', sub: v.r.caught ? 'Der Imposter ist enttarnt – aber er verwandelt sich …' : 'Der Heli wird getroffen …', t: 4, red: 1 }; }, (ZSim.POST.REVEAL - 1) * 1000));
     }
   }
   $('#vote-list').addEventListener('click', (e) => {
@@ -1673,10 +1757,15 @@
   function hideResults() { $('#results').classList.add('hidden'); clearInterval(resultsTimer); }
   function showResults(ev, myId) {
     const extra = Math.max(0, ev.time - C.ROUND);
-    $('#res-title').textContent = ev.win ? 'Gerettet!' : 'Überrannt';
-    $('#res-title').classList.toggle('win', !!ev.win);
-    $('#res-time').textContent = ev.win ? `Entkommen nach ${fmtTime(ev.time)}` : `Überlebt ${fmtTime(ev.time)}`;
-    $('#res-sub').textContent = ev.win ? 'Der Heli bringt euch raus. Ihr habt es geschafft.'
+    const nest = ev.st === 3, meTr = nest && ev.tr && ev.tr === myId;
+    const trWin = (ev.stats.find((p) => p.id === ev.tw) || {}).n;
+    const myWin = meTr ? !ev.win : !!ev.win;
+    $('#res-title').textContent = nest ? (meTr ? (myWin ? 'Verrat gelungen!' : 'Die Mutter fiel') : ev.win ? 'LEGENDE!' : 'Im Nest gefallen') : ev.win ? 'Gerettet!' : 'Überrannt';
+    $('#res-title').classList.toggle('win', myWin);
+    $('#res-time').textContent = nest ? `Gesamtzeit ${fmtTime(ev.time)}` : ev.win ? `Entkommen nach ${fmtTime(ev.time)}` : `Überlebt ${fmtTime(ev.time)}`;
+    $('#res-sub').textContent = nest ? (meTr ? (myWin ? 'Die Überlebenden sind gefallen. Das Nest gehört dir.' : 'Sie haben die Mutter getötet – und dich mit ihr.')
+      : ev.win ? 'Die Mutter ist tot. Das Nest ist ausgelöscht. Ihr seid Legenden.' : trWin ? `${trWin} – der Verräter – hat gewonnen.` : 'So nah dran. Die Mutter lebt.')
+      : ev.win ? 'Der Heli bringt euch raus. Ihr habt es geschafft.'
       : ev.st === 1 ? 'Auf der Landstraße erwischt.' : ev.st === 2 ? 'Am Landeplatz überrannt – so knapp.'
       : extra ? `davon ${fmtTime(extra)} gegen die Horde` : 'Die Horde hat euch sofort erwischt.';
     const stats = ev.stats.slice().sort((a, b) => b.k - a.k);
@@ -2164,6 +2253,7 @@
         const k2 = d > 1 ? Math.min(0.5, lim / d) : 0;
         fx += dx * k2; fy += dy * k2; look = 25; ck = 1 - Math.exp(-dt * 3);
       }
+      if (bossCam && (bossCam.t -= dt) > 0) { fx = bossCam.x; fy = bossCam.y; look = 0; ck = 1 - Math.exp(-dt * 5); }
       cam.x = lerp(cam.x, fx + Math.cos(la) * look, ck); cam.y = lerp(cam.y, fy + Math.sin(la) * look, ck);
     } else {
       cam.x = 3000 + Math.sin(t * 0.03) * 2600; cam.y = 1700 + Math.sin(t * 0.05) * 60;
@@ -2253,7 +2343,11 @@
       });
       for (const d of dying) draw.push(['d', d]);
       draw.sort((a, b) => a[1].y - b[1].y);
-      for (const [kind, e] of draw) if (kind !== 'd') ZSprites.draw(B, ZSprites.shadow(kind === 'z' ? e.k : 0), ap(e.x) - SZ + 2, ap(e.y) - SZ + 3);
+      for (const [kind, e] of draw) {
+        if (kind === 'd') continue;
+        if (kind === 'z' && e.k === 7) { const w = ZSprites.SIZE * BOSS_S, sh = ZSprites.shadow(7); if (sh) B.drawImage(sh, Math.round(ap(e.x) - w / 2 + 5), Math.round(ap(e.y) - w / 2 + 7), w, w); continue; }
+        ZSprites.draw(B, ZSprites.shadow(kind === 'z' ? e.k : 0), ap(e.x) - SZ + 2, ap(e.y) - SZ + 3);
+      }
       for (const [kind, e] of draw) {
         let spr;
         if (kind === 'd') {
@@ -2272,6 +2366,13 @@
           const lying = e.k === 3 && e.s === 0 && !pose; // crawlers play dead
           if (lying) pose = 'lie';
           const lunge = atk === 'a2' ? Math.sin(((0.15 - e.atkT) / 0.15) * Math.PI) * (e.k === 2 ? 5 : 8) : atk === 'a1' ? -2 : e.hitT > 0 ? -2 : 0;
+          if (e.k === 7) { // the mother: drawn big; trembles while winding up
+            const act = e.act === 4 || e.act === 5 ? 0 : e.act, wind = e.act === 4 || e.act === 5;
+            spr = ZSprites.zombie(e.a, { frame: e.act === 3 ? Math.floor(t * 16) % 2 : fr, chase: true, variant: e.hitT > 0.2 ? 'flash' : '', kind: 7, pose: wind ? 'a1' : pose, act });
+            const w = ZSprites.SIZE * BOSS_S, jx = wind || e.act === 3 ? (Math.random() - 0.5) * 4 : 0, jy = wind || e.act === 3 ? (Math.random() - 0.5) * 4 : 0;
+            if (spr) B.drawImage(spr, Math.round(ap(e.x + Math.cos(e.a) * lunge * 2) - w / 2 + jx), Math.round(ap(e.y + Math.sin(e.a) * lunge * 2) - w / 2 + jy), w, w);
+            continue;
+          }
           spr = ZSprites.zombie(e.a, { frame: e.act === 3 ? Math.floor(t * 16) % 2 : fr, chase: e.s === 1, variant: e.hitT > 0.17 ? 'flash' : lying ? 'dead' : '', kind: e.k, pose, act: e.act });
           ZSprites.draw(B, spr, ap(e.x + Math.cos(e.a) * lunge + ox) - SZ, ap(e.y + Math.sin(e.a) * lunge + oy) - SZ);
         } else {
@@ -2288,6 +2389,13 @@
           const fr = walkFrame(e, e.x, e.y, ZSprites.cycleOf(kind, e.k), t);
           const reload = e.data.rl ? 1 + (Math.floor(t * 3) % 2) : 0;
           if (e.data.vs === 0) continue; // the driver sits under the cab roof
+          if (e.data.tr) { // the traitor: a pale mutant in a black hood, red aura
+            const x = ap(e.x), y = ap(e.y), pu = 0.5 + 0.5 * Math.sin(t * 6);
+            pellipse(B, x, y + 4, 13 + pu * 2, 7 + pu, `rgba(255,40,40,${0.25 + 0.2 * pu})`);
+            spr = ZSprites.zombie(e.a, { frame: fr, chase: true, variant: e.hurtT > 0 ? 'flash' : '', kind: 8 });
+            if (spr) { const w = ZSprites.SIZE * 1.25; B.drawImage(spr, Math.round(x - w / 2), Math.round(y - w / 2), w, w); }
+            continue;
+          }
           spr = ZSprites.survivor(e.a, fr, C.COLORS[e.data.c] || '#ffffff', e.hurtT > 0 ? 'hurt' : '', { recoil: e.recoilT > 0, reload });
           ZSprites.draw(B, spr, ap(e.x) - SZ, ap(e.y) - SZ);
           if (e.data.ca >= 0) drawPartIcon(B, e.data.ca, ap(e.x), ap(e.y) - 15 - (Math.floor(t * 4) % 2));
@@ -2387,7 +2495,8 @@
     }
     // acid globs: wobbling green blobs with a dripping trail
     for (const sp of spits) {
-      const [sx0, sy0, vx, vy] = sp, sx = (sx0 + vx * bt) * A, sy = (sy0 + vy * bt) * A, l = Math.hypot(vx, vy) || 1;
+      const [sx0, sy0, vx, vy, big] = sp, sx = (sx0 + vx * bt) * A, sy = (sy0 + vy * bt) * A, l = Math.hypot(vx, vy) || 1;
+      if (big) { pcircle(B, Math.round(sx), Math.round(sy), 6, 'rgba(150,255,60,0.35)'); B.fillStyle = '#9be83a'; B.fillRect(Math.round(sx) - 2, Math.round(sy) - 2, 4, 4); }
       B.fillStyle = 'rgba(150,255,60,0.25)'; B.fillRect(Math.round(sx) - 3, Math.round(sy) - 3, 6, 6);
       for (let i = 1; i < 6; i++) { B.fillStyle = `rgba(120,220,40,${0.6 - i * 0.1})`; B.fillRect(Math.round(sx - (vx / l) * i * 2), Math.round(sy - (vy / l) * i * 2), 1, 1); }
       B.fillStyle = '#c8ff6a'; B.fillRect(Math.round(sx) - 1, Math.round(sy) - 1, 2 + (Math.floor(t * 20) % 2), 2);
@@ -2752,10 +2861,29 @@
     const hidden = (x, y) => { const it = MAP.interiors.length ? ZSim.interiorAt(x, y) : null; return it && it.roof && it !== viewIt && (roofA.get(it.id) || 0) > 0.5; };
     for (const z of ents.z.values()) {
       if (hidden(z.x, z.y)) continue;
-      const c = Math.cos(z.a), s = Math.sin(z.a), sc = ZSprites.scaleOf(z.k);
+      const c = Math.cos(z.a), s = Math.sin(z.a), sc = ZSprites.scaleOf(z.k) * (z.k === 7 ? BOSS_S : 1);
       const at = (u, v) => [Math.round(z.x * A + c * u * sc - s * v * sc), Math.round(z.y * A + s * u * sc + c * v * sc)];
+      if (z.k === 7) {
+        const blink = Math.floor(t * 12) % 2;
+        if (z.act === 4) { // slam wind-up: the danger zone on the ground
+          const R0 = ZSim.NEST.SLAM_R * A, n = 72;
+          pcircle(B, ap(z.x), ap(z.y), Math.round(R0), `rgba(255,40,20,${blink ? 0.18 : 0.1})`);
+          B.fillStyle = blink ? '#ff3b3b' : '#a01818';
+          for (let i = 0; i < n; i++) { if (i % 2) continue; const aa = (i / n) * Math.PI * 2; B.fillRect(Math.round(ap(z.x) + Math.cos(aa) * R0) - 1, Math.round(ap(z.y) + Math.sin(aa) * R0) - 1, 2, 2); }
+        } else if (z.act === 5) { // charge: the lane she's about to run down
+          const L = 520, wd = 50;
+          for (let d = 60; d < L; d += 14) for (const side of [-1, 1]) {
+            const px = z.x + c * d - s * wd * side, py = z.y + s * d + c * wd * side;
+            B.fillStyle = blink ? '#ff3b3b' : '#a01818'; B.fillRect(ap(px) - 1, ap(py) - 1, 2, 2);
+          }
+          for (let d = 80; d < L; d += 60) { const px = z.x + c * d, py = z.y + s * d; B.fillStyle = `rgba(255,60,40,${blink ? 0.7 : 0.35})`; B.fillRect(ap(px) - 2, ap(py) - 2, 4, 4); }
+        } else if (z.act === 1) {
+          const [gx, gy] = at(5, 0);
+          pcircle(B, gx, gy, 16, `rgba(150,255,60,${blink ? 0.4 : 0.25})`);
+        }
+      }
       // telegraphs that have to read in the dark: spitter's glowing throat, bloater's blinking fuse
-      if (z.act === 1) {
+      if (z.act === 1 && z.k !== 7) {
         const [gx, gy] = at(5.3, -0.4);
         pcircle(B, gx, gy, 4, 'rgba(150,255,60,0.35)');
         B.fillStyle = Math.floor(t * 16) % 2 ? '#d8ff8a' : '#9be83a'; B.fillRect(gx - 1, gy - 1, 3, 3);
@@ -2766,6 +2894,7 @@
       }
       if (z.s !== 1) continue;
       const [eu, ev0, esp] = ZSprites.eyesOf(z.k);
+      if (z.k === 7) { for (const k of [-1, 1]) { const [ex, ey] = at(eu, ev0 + esp * k); pcircle(B, ex, ey, 4, 'rgba(255,0,0,0.35)'); B.fillStyle = '#ff3a22'; B.fillRect(ex - 1, ey - 1, 3, 3); } continue; }
       for (const k of [-1, 1]) {
         const u = eu * sc, v = (ev0 + esp * k) * sc;
         const ex = Math.round(z.x * A + c * u - s * v), ey = Math.round(z.y * A + s * u + c * v);
@@ -3067,7 +3196,8 @@
     for (const [id, e] of ents.p) {
       if (id === myId || !e.data || e.data.d || e.data.ev) continue;
       const s = worldToScreen(e.x, e.y);
-      txt(e.data.n, s.x, s.y - 20 * U, Math.max(14, Math.round(8 * U)), C.COLORS[e.data.c], 'center');
+      txt(e.data.n, s.x, s.y - 20 * U, Math.max(14, Math.round(8 * U)), e.data.tr ? '#ff3b3b' : C.COLORS[e.data.c], 'center');
+      if (e.data.tr) pixText('VERRÄTER', s.x, s.y - 30 * U, Math.round(5 * U), '#ff3b3b', 'center');
       if (e.data.dn && Math.floor(gameTime * 3) % 3) pixText(`HILFE ${e.data.dn}`, s.x, s.y - 32 * U, Math.round(6 * U), '#ff3b3b', 'center');
     }
   }
@@ -3212,6 +3342,30 @@
       pixText('LANDSTRASSE', W / 2, cy, big, '#e8e6df', 'center'); cy += 11 * U;
       bar(g.pr || 0, '#9be33a');
       txt(`Landeplatz ${Math.round((g.pr || 0) * 100)} %`, W / 2, cy, small, '#8b8f98', 'center'); cy += small;
+    } else if (st === 3) {
+      const [nph, fl, bh, bp, , trId, stun] = g.ns || [0, 0, 0, 0, 0, 0, 0];
+      if (nph === 0) {
+        if (blink || fl > 10) pixText('RAUSCH!', W / 2, cy, big, '#ffb547', 'center');
+        cy += 11 * U;
+        txt(`Doppelte XP · Die Mutter erwacht in ${fmtTime(fl)}`, W / 2, cy, small, '#e8e6df', 'center'); cy += small;
+        bar(1 - fl / ZSim.NEST.FRENZY, '#ffb547');
+      } else if (nph === 1) {
+        pixText('DIE MUTTER', W / 2, cy, big, bp === 3 ? (blink ? '#ff3b3b' : '#ff8a6a') : '#ff6a8a', 'center'); cy += 11 * U;
+        const bw = Math.min(W * 0.6, 200 * U), bx = W / 2 - bw / 2;
+        ctx.fillStyle = '#0a0a0e'; ctx.fillRect(bx - U, cy - U, bw + 2 * U, 8 * U);
+        ctx.fillStyle = '#3a1020'; ctx.fillRect(bx, cy, bw, 6 * U);
+        const f = clamp(bh / 1000, 0, 1);
+        ctx.fillStyle = stun && blink ? '#ffe14a' : bp === 3 ? '#ff3b3b' : bp === 2 ? '#ff6a3a' : '#c84aa0'; ctx.fillRect(bx, cy, Math.round(bw * f), 6 * U);
+        ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(bx, cy, Math.round(bw * f), U);
+        ctx.fillStyle = '#0a0a0e'; for (const q of [0.66, 0.33]) ctx.fillRect(Math.round(bx + bw * q), cy - U, U, 8 * U);
+        cy += 10 * U;
+        if (stun) { if (blink) txt('BETÄUBT – DOPPELTER SCHADEN!', W / 2, cy, small, '#ffe14a', 'center'); cy += small; }
+        else { txt(`Phase ${bp}/3`, W / 2, cy, small, '#8b8f98', 'center'); cy += small; }
+      } else {
+        pixText('SIE IST TOT!', W / 2, cy, big, '#5dff9b', 'center'); cy += 11 * U;
+      }
+      if (me && me.tr && nph < 2) { txt(me.tc ? `Horde rufen in ${me.tc} s` : 'E / Q: HORDE RUFEN', W / 2, cy, small, me.tc ? '#8b8f98' : '#ff3b3b', 'center'); cy += small; }
+      else if (trId && nph < 2 && me && !me.tr) { txt(`Verräter: ${pname(trId)}`, W / 2, cy, small, '#ff6a6a', 'center'); cy += small; }
     } else {
       const lines = [['BASE AUSBAUEN', `Heli in ${fmtTime((g.tl || 0) + ZSim.ESC.FINAL + ZSim.ESC.LAND_T)} · Bauplätze mit E halten`, '#9be33a'],
         ['LETZTE WELLE', `Heli in ${fmtTime((g.tl || 0) + ZSim.ESC.LAND_T)}`, '#ff3b3b'], ['HELI IM ANFLUG', 'Haltet durch!', '#ffd27a'], ['ALLE AUFS HELIPAD!', 'Jeder, der noch steht, muss drauf', '#5dff9b'], ['ABFLUG', 'In Sicherheit…', '#dce6ff']][Math.min(4, g.ph || 0)];

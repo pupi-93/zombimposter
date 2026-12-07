@@ -108,6 +108,10 @@
     { skin: '#9a9a5a', skinD: '#6e6e3c', shirt: '#4a4a32', shirtD: '#333322', hi: '#c8c878', sc: 0.95, stride: 2.6, sway: 1.3, limp: 0.4, lean: 0.8, arm: 1, eye: [3.2, -0.5, 1.2] },
     { skin: '#8a8f6a', skinD: '#636848', shirt: '#55503c', shirtD: '#3c382a', hi: '#b9bf8a', sc: 1.15, stride: 1.8, sway: 1.7, limp: 0.7, lean: 0, arm: 0.6, eye: [7, 0, 0.9] },
     { skin: '#c4bcae', skinD: '#968e80', shirt: '#3d3346', shirtD: '#2a2331', hi: '#e6dfd2', sc: 0.92, stride: 3.2, sway: 0.8, limp: 0.8, lean: 0.6, arm: 1.6, eye: [3.2, -0.5, 1.2] },
+    // 7: the mother (end boss, drawn ×2.4): bruised purple flesh, a back full of glowing pustules
+    { skin: '#7a4a6e', skinD: '#4e2a48', shirt: '#5a2a3e', shirtD: '#3a1828', hi: '#b07aa0', sc: 1.45, stride: 2.2, sway: 1.4, limp: 0.4, lean: 0.4, arm: 1.1, eye: [3.2, -0.5, 1.4] },
+    // 8: the traitor: pale mutant in a black hood, long claws
+    { skin: '#d8e0c8', skinD: '#9aa68a', shirt: '#7a1418', shirtD: '#4a0a0e', hi: '#eef2e0', sc: 1.02, stride: 3.6, sway: 0.5, limp: 0.1, lean: 1, arm: 2, eye: [3.2, -0.5, 1.2] },
   ];
   const BLOOD = '#6a1212', ZBOOT = '#4a4232', ZBOOT_L = '#625843', ACID = '#7fd62a', ACID_L = '#b8ff4a', MOUTH = '#170c0c';
 
@@ -169,6 +173,8 @@
       if (scream && inEll(hu, hv, 3, -0.5, 1.3, 1.6)) return '#2a0606'; // wide-open mouth
       if (!scream && hu > 2.6 && Math.abs(Math.abs(hv + 0.5) - 1.2) < 0.6) return dead ? '#2a1a1a' : MOUTH;
       if (k === 6 && hu < 1.4) return hash(Math.round(hu), Math.round(hv * 3), 2) > 0.5 ? '#1c1716' : '#302825'; // hair
+      if (k === 8 && hu < 2) return hu < 0.6 ? '#0a0a0e' : '#1c1c24'; // hood
+      if (k === 7 && hu < 0.4 && hash(Math.round(hu * 2), Math.round(hv * 2), 23) > 0.6) return '#d6ff6a'; // pustules on the skull
       const n = hash(Math.round(hu * 2), Math.round(hv * 2), 7);
       if (n > 0.86) return P.hi;
       if (n < 0.1) return k === 4 ? ACID : BLOOD;
@@ -177,10 +183,15 @@
     // screamer: long hair hanging down the back
     if (k === 6 && inEll(hu + (dead ? 0 : 0.4 * q), hv, -2, -0.5, 2.8, 2.3)) return hash(Math.round(hu), Math.round(hv * 3), 2) > 0.5 ? '#1c1716' : '#302825';
     // torn shirt with blood (brutes: bloated belly, screamers: gaunt, spitters: acid stains)
-    const bw = k === 2 ? 4.6 : k === 6 ? 3.1 : 3.8, bl = k === 6 ? 5.4 : 6.4;
+    const bw = k === 2 ? 4.6 : k === 7 ? 5 : k === 6 ? 3.1 : 3.8, bl = k === 6 ? 5.4 : k === 7 ? 7 : 6.4;
     const [bu, bv2] = rot(u - lean * 0.4, tv, dead ? 0 : 0.1 * q);
     if (inEll(bu, bv2, -0.4, 0, bw, bl)) {
       const n = hash(Math.round(bu + 20), Math.round(bv2 + 20), 3);
+      if (k === 7) { // the mother's back: a field of glowing, swollen pustules
+        if (bu < 0.5 && n > 0.62) return n > 0.85 ? '#eaff9a' : '#9be83a';
+        if (n < 0.1) return BLOOD;
+        return bu < -2 ? P.shirtD : P.skin;
+      }
       if (n < 0.13) return k === 4 ? (n < 0.06 ? ACID : '#5f7a1c') : BLOOD;
       if (n > 0.9) return P.skinD;
       return bv2 > 2.6 ? P.shirtD : P.shirt;
@@ -479,7 +490,7 @@
     for (const t of tints || []) warmS(t);
     for (const k of kinds || []) warmZ(k);
   }
-  const SHADOW = [1, 0.9, 1.45, 0.85, 0.95, 1.35, 0.9];
+  const SHADOW = [1, 0.9, 1.45, 0.85, 0.95, 1.35, 0.9, 1.5, 1];
   function shadowSprite(kind) {
     const key = 'shadow|' + (kind || 0);
     let s = cache.get(key);
@@ -489,7 +500,7 @@
   const scaleOf = (kind) => ZPAL[kind || 0].sc;
   const eyesOf = (kind) => ZPAL[kind || 0].eye;
   // world units travelled per full walk cycle (matches the stride length on screen)
-  const cycleOf = (type, kind) => (type === 'p' ? 88 : [56, 92, 78, 44, 60, 52, 80][kind || 0]);
+  const cycleOf = (type, kind) => (type === 'p' ? 88 : [56, 92, 78, 44, 60, 52, 80, 70, 90][kind || 0]);
 
   root.ZSprites = { SIZE, FRAMES, survivor: survivorSprite, zombie: zombieSprite, tick, draw, pending, prewarm, shadow: shadowSprite, scaleOf, eyesOf, cycleOf, shade, hash };
 

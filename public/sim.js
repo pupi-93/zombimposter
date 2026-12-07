@@ -3063,7 +3063,7 @@
         it: this.items.filter((q) => q.by == null).map((q) => [q.id, q.k, q.x, q.y]),
         // compact: [id, x, y, angle*100, state, kind, act]
         z: this.zombies.map((z) => (z.burnT > 0 ? [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind, z.act, 1] : [z.id, Math.round(z.x), Math.round(z.y), Math.round(z.a * 100), z.state, z.kind, z.act])),
-        s: this.spits.map((s) => [Math.round(s.x), Math.round(s.y), Math.round(s.vx), Math.round(s.vy)]),
+        s: this.spits.map((s) => (s.big ? [Math.round(s.x), Math.round(s.y), Math.round(s.vx), Math.round(s.vy), 1] : [Math.round(s.x), Math.round(s.y), Math.round(s.vx), Math.round(s.vy)])),
         // world state: doors (0 open, 1 closed, 2 barricaded, 3 broken), barrels blown, generators on, alarms, medicine
         m: {
           d: MAP.doors.map((s) => s.st).join(''), b: MAP.barrels.map((s) => (s.gone ? 1 : 0)).join(''),
